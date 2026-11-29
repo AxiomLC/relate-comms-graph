@@ -26,7 +26,9 @@ export function useActivity() {
       at: new Date(),
       ...entry,
     };
-    setEntries((prev) => [...prev.slice(-(MAX - 1)), next]);
+    // Newest at the top: prepend, then drop the overflow past MAX. Oldest-first made a
+    // fresh row appear at the bottom, out of reach of the eye once the box was near full.
+    setEntries((prev) => [next, ...prev.slice(0, MAX - 1)]);
     return next.id;
   }, []);
 

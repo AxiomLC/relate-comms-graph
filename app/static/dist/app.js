@@ -14680,9 +14680,9 @@
       method: "POST",
       body: JSON.stringify({ write_enabled: writeEnabled, confirm: true })
     }),
-    chat: ({ message, messages = [], writeEnabled = false }) => request("/api/chat", {
+    chat: ({ message, messages = [], model = null, tool = null }) => request("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ message, messages, write_enabled: writeEnabled })
+      body: JSON.stringify({ message, messages, model, tool })
     }),
     chatHealth: () => request("/api/chat/health"),
     ingest: (payload) => request("/api/ingest", { method: "POST", body: JSON.stringify(payload) }),
@@ -15257,7 +15257,7 @@
         at: /* @__PURE__ */ new Date(),
         ...entry
       };
-      setEntries((prev) => [...prev.slice(-(MAX - 1)), next]);
+      setEntries((prev) => [next, ...prev.slice(0, MAX - 1)]);
       return next.id;
     }, []);
     const clear = (0, import_react2.useCallback)(() => setEntries([]), []);
@@ -15758,6 +15758,14 @@
   var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
+  var TOOL_PILL_NAMES = [
+    "search_fulltext",
+    "search_vector",
+    "search_messages",
+    "evidence_counts",
+    "thread_arc",
+    "message_view"
+  ];
   function newSessionId() {
     return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -15783,11 +15791,16 @@
     const [busy, setBusy] = (0, import_react6.useState)(false);
     const [error, setError] = (0, import_react6.useState)(null);
     const [health, setHealth] = (0, import_react6.useState)(null);
+    const [model, setModel] = (0, import_react6.useState)(null);
+    const [tool, setTool] = (0, import_react6.useState)("auto");
     const bodyRef = (0, import_react6.useRef)(null);
     (0, import_react6.useEffect)(() => {
       let cancelled = false;
       api.chatHealth().then((result) => {
-        if (!cancelled) setHealth(result);
+        if (!cancelled) {
+          setHealth(result);
+          setModel((current) => current || result.model || null);
+        }
       }).catch((err) => {
         if (!cancelled) setHealth({ ok: false, error: err.message });
       });
@@ -15823,7 +15836,12 @@
       const history = transcript.map((turn) => ({ role: turn.role, content: turn.content }));
       const started = performance.now();
       try {
-        const result = await api.chat({ message: text + hint, messages: history });
+        const result = await api.chat({
+          message: text + hint,
+          messages: history,
+          model,
+          tool
+        });
         for (const call of result.tool_calls || []) {
           onActivity?.({
             source: "chat",
@@ -15866,17 +15884,45 @@
       } finally {
         setBusy(false);
       }
-    }, [input, busy, transcript, context, onResults, onActivity]);
+    }, [input, busy, transcript, context, onResults, onActivity, model, tool]);
     const clear = () => {
       setTranscript([]);
       setError(null);
       localStorage.setItem(SESSION_KEY, newSessionId());
     };
     const disabled = health && !health.ok;
+    const modelChoices = health?.available_models?.length ? health.available_models : health?.configured_models ?? [];
+    const toolChoices = ["auto", ...TOOL_PILL_NAMES];
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "pane-header", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "pane-title", children: "AI" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "pill", title: health?.host || "", children: health?.ok ? health.model : disabled ? "offline" : "\u2026" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "chat-controls", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            "select",
+            {
+              className: "chat-control",
+              title: "Model for the next turn",
+              value: model || "",
+              disabled: disabled || busy,
+              onChange: (event) => setModel(event.target.value || null),
+              children: [
+                !model && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "default" }),
+                modelChoices.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: name, children: name }, name))
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "select",
+            {
+              className: "chat-control",
+              title: tool === "auto" ? "Let the model choose the tool" : `Always run ${tool} \u2014 the model is only asked to answer from its result`,
+              value: tool,
+              disabled: disabled || busy,
+              onChange: (event) => setTool(event.target.value),
+              children: toolChoices.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: name, children: name === "auto" ? "auto tool" : name }, name))
+            }
+          )
+        ] }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { marginLeft: "auto", display: "flex", gap: 4 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { className: "ghost icon", onClick: clear, title: "Clear the transcript", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Trash, { size: 13 }) }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(

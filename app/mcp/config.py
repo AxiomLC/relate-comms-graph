@@ -117,9 +117,10 @@ def resolve(presented: str | None = None) -> str | None:
 
 # How long a heartbeat counts as "an MCP client is connected". The server touches the
 # file on every tool call, so a session that is open but idle for longer than this reads
-# as gone. Long enough to survive a slow ingest, short enough that a crashed client does
-# not leave the badge lit forever.
-HEARTBEAT_TTL_SECONDS = 120
+# as gone. The UI polls `/api/health` every 10 s; a 15 s TTL means the badge goes dark
+# roughly one poll after the last tool call, which is the UX wanted here (a visible
+# on/off, not a "forgotten" light that lingers for two minutes).
+HEARTBEAT_TTL_SECONDS = 15
 
 
 def heartbeat_path() -> Path:

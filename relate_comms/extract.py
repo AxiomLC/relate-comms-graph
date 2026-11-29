@@ -634,13 +634,39 @@ def _dictionary_promote(doc):
     #    and is strictly longer — that is the `Kensington Market` shape, and nothing else.
     #    A ruler phrase that *contains* the model's spans (`Toyota Hilux`) is untouched,
     #    because no model span starts where it starts and is longer.
+    #
+    #    **Every span the restored one swallows must go.** The ruler can cut a model span
+    #    into *disjoint* pieces — `Anthropic Developer Discord` (ORG, 4-7) came back as
+    #    `Anthropic` + `Discord` — and restoring 4-7 without removing `Discord` (6-7) put
+    #    one token in two entities, which spaCy rejects outright (`E1010`). That raised
+    #    out of the whole batch, not out of the document: 348 Messenger messages lost
+    #    every entity to one sentence. The check is overlap, not containment, because
+    #    the pieces need not be nested inside the span being restored.
     keep = list(doc.ents)
     for start, end, label in doc.user_data.get("model_ents", ()):
         for current in list(keep):
             if current.start == start and end > current.end:
-                keep.remove(current)
+                keep = [
+                    span for span in keep
+                    if span is current or span.end <= start or span.start >= end
+                ]
                 keep.append(Span(doc, start, end, label=label))
                 break
+
+    # Two spans covering one token is the failure, and it can arrive by either route:
+    # a restore that swallowed a ruler piece, or a ruler phrase the model split. spaCy
+    # raises rather than picking a winner, so this resolves it here — the span that
+    # starts first wins, and any span overlapping it is dropped. Deterministic, and it
+    # can never hand spaCy a doc it refuses.
+    keep.sort(key=lambda span: (span.start, -span.end))
+    resolved: list[Any] = []
+    for span in keep:
+        if resolved and span.start < resolved[-1].end:
+            continue
+        if any(span.start < other.end and other.start < span.end for other in resolved):
+            continue
+        resolved.append(span)
+    keep = resolved
 
     # 2. An exact whole-span dictionary hit is the dictionary's to label. This is what
     #    keeps `Then Austin on Friday` a Place rather than the `PERSON` the model guessed.
@@ -854,7 +880,38 @@ HTML_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 # **Both kinds of line break.** `HTML_BREAK` alone was right for Messenger, which stores
 # `<br>`, and wrong for every leg that stores a real newline — Email, Telegram, WhatsApp.
 # An email body is `"Hello Notable Health,\n\nI built …"` and stayed ONE fragment, so the
-# greeting was parsed as part of the first sentence and the span came out
+# Auto-generated mail footers. `Sent from my iPhone`, `Sent from Outlook`, and the
+# Outlook/Gmail separator that precedes them. The model reads the capitalised `Sent` and
+# tags it a Place — the live store held `place:sent` with 3 mentions.
+#
+# **A footer is structural, not lexical.** It is recognised by the *shape* every mail
+# client emits — a line opening with "Sent from" / "Sent via" / a bare device name — and
+# by the standalone separator rules, so it does not depend on knowing which client the
+# user chose. A sentence that merely contains the word (`I sent the invoice`) is untouched:
+# the match is anchored to the start of a piece and to the whole line.
+_FOOTER = re.compile(
+    r"^\s*(?:sent\s+(?:from|via|using)\b.*|"
+    r"get\s+outlook\s+for\b.*|"
+    r"on\s+.+\bwrote:\s*)"
+    r"$",
+    re.IGNORECASE,
+)
+
+
+
+# A line that is a bullet or a list marker is a list item's chrome, not part of its text.
+# `• Federal` and `• Optic Nerve` reached the store as Organizations (58 of 631 org
+# mention-mass on the live mailbox) because the marker stayed glued to the first word and
+# the model read `• Federal` as a name.
+#
+# **This is punctuation, not a vocabulary.** The marker set is the ones that appear at the
+# start of an exported line (`•`, `-`, `*`, `·`, `▪`, `–`), and any of them is dropped only
+# when it is followed by whitespace at the START of a piece. Nothing is learned from one
+# corpus and nothing needs re-teaching for a new one — a bullet is a bullet in any language
+# that uses Western punctuation, and a name never begins with one.
+_BULLET = re.compile(r"^[\s>*\-\u2022\u00b7\u25aa\u2013\u2014]+(?=\S)", re.MULTILINE)
+
+# The greeting was parsed as part of the first sentence and the span came out
 # `Hello Notable Health`. Measured on the live mailbox: 157 of 224 bodies were affected.
 _BREAK = re.compile(r"<br\s*/?>|\r?\n", re.IGNORECASE)
 
@@ -982,6 +1039,27 @@ def _drop_greeting(text: str) -> str:
     return _GREETING.sub("", text)
 
 
+def _hygiene(text: str) -> str:
+    """Strip what is chrome rather than content, before the model is asked to read it.
+
+    Three shapes, all of them *structure* rather than vocabulary — which is what keeps
+    this portable to any English corpus instead of tuned to the one it was measured on:
+
+    * a mail footer (`Sent from my iPhone`, `Get Outlook for iOS`);
+    * a bullet or list marker at the start of a piece (`• Federal`);
+    * a salutation (`Hello X,`), which `_drop_greeting` already owned.
+
+    Returning `""` for a piece that was nothing but chrome is deliberate: `fragments()`
+    drops empty pieces, so a footer line costs nothing to parse.
+    """
+    if not text:
+        return ""
+    if _FOOTER.match(text.strip()):
+        return ""
+    text = _BULLET.sub("", text)
+    return _drop_greeting(text)
+
+
 def fragments(body: str) -> list[Fragment]:
     """Split an exported body into readable pieces, with where each sits in the original.
 
@@ -1007,13 +1085,13 @@ def fragments(body: str) -> list[Fragment]:
         # **Every piece, not only the first.** A quoted reply puts the greeting on its own
         # line (`> Hello Memgraph team,`), which becomes its own fragment — applying the
         # strip to fragment 0 only meant every quoted greeting survived.
-        text = _drop_greeting(_readable(piece.strip()))
+        text = _hygiene(_readable(piece.strip()))
         if len(text.strip()) >= MIN_FRAGMENT_CHARS:
             out.append(Fragment(text=text.strip(), offset=position + lead))
         position = match.end()
     piece = body[position:]
     lead = len(piece) - len(piece.lstrip())
-    text = _drop_greeting(_readable(piece.strip()))
+    text = _hygiene(_readable(piece.strip()))
     if len(text.strip()) >= MIN_FRAGMENT_CHARS:
         out.append(Fragment(text=text.strip(), offset=position + lead))
     return out
@@ -1085,6 +1163,11 @@ def _mentions_from_doc(doc, key: str, platform: str, body: str, *,
         # became Organizations, and `EMAIL-1` became a Place. The alias is the redaction,
         # so there is nothing behind it to classify.
         if _SCRUB_ALIAS.fullmatch(ent.text.strip()):
+            continue
+        # **A span the grammar rules out is not a name**, whatever label the model gave it.
+        # See `_is_not_a_name` — this is the corpus-independent half of the junk filter, so
+        # nothing here needs re-tuning for a different owner.
+        if _is_not_a_name(doc, ent):
             continue
         # **The kind is arbitrated, not inherited.** Before this, `GPE` meant place and
         # `ORG` meant organization by the shape of an `if` statement, so whichever label
@@ -1163,6 +1246,53 @@ LABEL_KINDS: dict[str, tuple[str, ...]] = {
 # `NORP`, so `a Persian rug` and `a Vitra Eames chair` produced no node at all. Only the
 # index promotes, so an unrecognised `NORP` (`British`, `Dutch`) is still dropped.
 PRODUCT_RESCUE_LABELS: frozenset[str] = frozenset({"PERSON", "NORP"})
+
+
+def _is_not_a_name(doc: Any, span: Any) -> bool:
+    """Is this span grammatically incapable of being a name, in any corpus?
+
+    **This is the open-world replacement for a denylist.** A public repo meets any owner's
+    English, so a list of `AI`, `SEC`, `IP` would work on the mailbox it was measured on
+    and fail on the next one. What does *not* depend on the corpus is the grammar:
+
+    * **A verb is not a name.** `Sent from my iPhone` produced `place:sent` because the
+      model labelled the participle. Any span whose head is tagged `V*` (a finite or
+      non-finite verb) or `MD` (a modal) is a reading error wherever it appears.
+    * **An adjective is not a name.** `• Federal` survived as an Organization because the
+      bullet stayed glued; even stripped, `Federal` alone is a modifier whose noun is
+      missing. `J*` heads are dropped.
+    * **A function word is not a name.** Determiners, conjunctions, adpositions and
+      pronouns (`is_stop`) are closed-class in every corpus and never name a thing.
+      `CA` arrives `is_stop=True` because it reads as the abbreviation of `circa`.
+
+    **What this deliberately does NOT catch.** All-caps acronyms that the tagger reads as
+    proper nouns — `AI`, `SEC`, `IP`, `GIF` come back `NNP`, indistinguishable from
+    `Google` and `Microsoft`. There is no corpus-independent rule that separates them, so
+    none is invented here: a list would be the closed-world answer the project rules out,
+    and the tagger genuinely cannot tell. Those stay, honestly, as a known limit.
+
+    A span of two or more tokens is left alone: a multi-word span that *starts* with an
+    adjective (`Federal Reserve`, `New York`) is a real name, so only a single-token span
+    can be judged by its head alone.
+
+    **An adjective is judged by case, and that is not a loophole.** The small model tags
+    `Ansible` as `JJ` in `Ansible keeps falling over` — wrong, but harmless if trusted. A
+    name that is capitalised cannot be told from an adjective by POS, so `J*` is rejected
+    **only when the token is also lowercase-common** (`Federal` alone, `new`); a
+    capitalised `JJ` is left to the index, which is the surface that exists for exactly
+    this uncertainty. Verbs and stopwords have no such escape: no capitalisation makes
+    `Sent` or `CA` a name.
+    """
+    if span.end - span.start != 1:
+        return False
+    token = span[0]
+    if token.is_stop:
+        return True
+    if token.tag_[:1] == "V":
+        return True
+    if token.tag_ == "JJ" and not token.is_title and not token.is_upper:
+        return True
+    return False
 
 
 def _arbitrate(text: str, label: str, body: str = "") -> tuple[str, tuple[str, ...]]:

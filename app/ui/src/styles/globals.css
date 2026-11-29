@@ -296,6 +296,30 @@ textarea::placeholder {
   flex: 0 0 auto;
 }
 
+/* The model and tool selectors in the chat header. Small, quiet controls that sit
+   where the model pill used to be. A model switch is hot: it is sent to Ollama on
+   the next request, no server restart needed. */
+.chat-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-control {
+  font-size: 9.5px;
+  color: var(--text);
+  background: rgb(5 7 10 / 0.8);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 2px 8px;
+  max-width: 150px;
+}
+
+.chat-control:disabled {
+  opacity: 0.6;
+}
+
 .pane-title {
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -379,11 +403,17 @@ textarea::placeholder {
 }
 
 .activity-rows {
+  /* Auto-expand up to the cap (tall enough for ~7 two-line rows), then scroll. A
+     hard 160px cap with overflow-y:auto was cut long rows, and with the rows forced
+     to `white-space: nowrap` it compressed them into one-liners instead of wrapping.
+     Fitting the cap to the viewport keeps it from swamping a small window. */
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 160px;
+  min-height: 0;
+  max-height: min(40vh, 320px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 8px;
   background: rgb(5 7 10 / 0.82);
   border: 1px solid var(--hairline);
@@ -393,14 +423,16 @@ textarea::placeholder {
 
 .activity-row {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 6px;
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Wrap, never cram. The old `white-space: nowrap; overflow: hidden; ellipsis`
+     compressed long rows into one truncated line; wrapping lets the box widen (it
+     flexes with the panel) instead of shrinking the text. */
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .activity-row.error .activity-text {
@@ -434,8 +466,9 @@ textarea::placeholder {
 }
 
 .activity-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: break-word;
 }
 
 .activity-ms {

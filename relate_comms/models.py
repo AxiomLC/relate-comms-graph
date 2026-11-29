@@ -18,13 +18,20 @@ trusting the default on hard input.
 """
 from __future__ import annotations
 
-# The model used unless a caller explicitly asks for another.
-DEFAULT_MODEL = "qwen3.5:4b" # qwen3.5:4b  lfm2.5:8b
-
-# **Currently the same as DEFAULT_MODEL**, because the default was switched to qwen.
-# Kept as a separate name so `pick()` still has a second rung: when the default moves
-# back to lfm2.5:8b, this is the denser model for `thread_summary` / `semantic_pii`.
-FALLBACK_MODEL = "qwen3.5:4b"  # lfm2.5:8b
+# **Models the chat may use.** Numbered rather than `default`/`fallback` because the
+# UI offers them in a dropdown: 1 is the chat default, 2 and 3 are alternates a user
+# can pick for a turn. The tuple is the single source for both `pick()` and the
+# `/api/chat` health->models list, so a model swap is one line here.
+MODELS = (
+    # 1 — default chat model. Dense-answer MoE; always calls tools but is slow on a
+    #     CPU-only box because it emits a thinking chain before every tool decision.
+    "lfm2.5:8b",
+    # 2 — much faster on CPU (smaller weights) but `think:false` makes it skip tools
+    #     unless the prompt demands one. Good when the user pins a tool via the UI.
+    "qwen3:1.7b",
+    # 3 — fallback for long-form tasks where consistency beats speed.
+    "qwen3.5:4b",
+)
 
 EMBED_MODEL = "embeddinggemma"
 
@@ -61,12 +68,12 @@ KEEP_ALIVE = -1
 def pick(task: str, explicit: str | None = None) -> str:
     """Choose a model for a task.
 
-    Default is the MoE for everything - fast and good enough on the samples we have.
-    Use FALLBACK_MODEL when the task needs maximum consistency over speed.
+    `explicit` wins (the UI dropdown). Default is index 0 of `MODELS`. The two
+    long-form tasks prefer the dense model (index 2) because a wrong structured
+    answer is expensive and they value consistency over speed.
     """
     if explicit:
         return explicit
     if task in {"thread_summary", "semantic_pii"}:
-        # Fewer items, more tokens each, and a wrong answer is expensive.
-        return FALLBACK_MODEL
-    return DEFAULT_MODEL
+        return MODELS[2]
+    return MODELS[0]

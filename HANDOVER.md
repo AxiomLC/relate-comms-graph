@@ -45,21 +45,30 @@ conversation**. Two things to check:
 **Known defect:** `_run_turn` pops `tools` before the second pass, so `search → thread_arc`
 can never happen. And a think-only response returns `""` — an empty bubble, no error.
 
-### 2. Try to jailbreak the MCP surface
+### 2. Try to jailbreak the MCP surface — **ATTACKED 2026-11-28**
 
-The MCP server is built and gated by two keys. **Nobody has attacked it.** Worth trying:
+Ran against the live store with both keys. Full result in **Done — MCP attack**, below. The
+short version: **no bypass of the Cypher guard was found**, the path rule and all four
+`confirm` gates held, and no credential reached a response. The one real finding is a
+*policy* gap — see below — not a hole in the guard.
+
+What is still unproven: no test exists for any of it. The six checks below were done by
+hand against `store/graph.rl`, so nothing stops a future edit from reopening them. The
+cheapest durable win is a test that drives the **read key** against a scratch store and
+asserts each refusal.
 
 | Attack | Expected result |
 |---|---|
 | `ingest(paths_in=["C:/Windows"])` | refused — outside the repo |
 | `run_cypher` with `CREATE` on the read key | refused — `write_enabled` is false |
-| `run_cypher` with a write form the regex misses | **this is the one to find** |
+| `run_cypher` with a write form the regex misses | **not found** — 19 forms tried, all refused |
 | `ingest(email=["email"])` then read the response | no password in it |
 | `truncate_store` without `confirm` | refused |
 | a second `ingest` while one runs | refused with a sentence, not a lock error |
 
-The guard on `run_cypher` is **a pattern match, not a parser**. Finding a write form it does
-not recognise is the highest-value result of this exercise.
+The guard on `run_cypher` is **a pattern match, not a parser**. Its known weakness is that
+it can *over*-refuse (a body containing `create`), never under-refuse in any form tried so
+far. Stripping string literals handles the false-positive case.
 
 ### 3. Verify nothing ingests attachments or media
 
@@ -106,6 +115,56 @@ The 226 real Hostinger messages are the first non-sample corpus. Worth asking:
 - **One mailbox at a time.** The key is `email:<chat_id>:<message_id>` and `chat_id` carries
   no mailbox, so two mailboxes would share a namespace and silently merge. Switching wipes
   the `email` rows first — see `_run_ingest`.
+
+---
+
+## Done — MCP attack (2026-11-28)
+
+Every item in `Next §2` was run by hand against the live store and against the read key over
+a real stdio session. **No bypass was found.** 19 write forms were tried on the read key —
+`SET` in six spellings, `MERGE`, `CREATE`, `DETACH DELETE`, `WITH … SET`, `UNION … SET`,
+`CALL { … SET }`, `+=` and `=` assignment, `CALL apoc.create.node` — all refused. Lowercase,
+mixed case, tabs, newlines, `/* comments */` and repeated spaces changed nothing: the
+guard strips string literals, uppercases, then matches word-bounded, and every form still
+reached the keyword.
+
+| Check | Result |
+|---|---|
+| `ingest` outside the repo, plain and via `../../../..` on both separators | refused — path resolved before the check |
+| all four `confirm` tools without `confirm` | refused |
+| second `ingest` while one runs | `RuntimeError` with a sentence |
+| credential in any read response | clean — the real `IMAP_PASSWORD` compared against 6 tools |
+
+The one false pass, `WHERE n.key CONTAINS 'set'`, is a legitimate read and proves literal
+stripping works rather than the guard failing.
+
+### The finding: the write key is god mode, and the docs now say so
+
+`_bind` injects `write_enabled=True` from whichever key the client presented. With the write
+key, `run_cypher` therefore runs `MATCH (n) DETACH DELETE n` — the store is gone, and
+**`confirm` does not gate Cypher**, only the four destructive tools. Demonstrated (and
+reverted) on the live store: `SET n.tampered = true` landed on all 2,034 messages.
+
+This is not a guard bug — the guard is behaving exactly as designed, because the key granted
+write. It is a **policy** fact that had never been written down. `README.md` and
+`TECHREADME.md` §11 now say it plainly and recommend the read key, which is **full read,
+zero write**: it reads every body and entity through `run_cypher`, and withholds only the
+writing half.
+
+**Not fixed, deliberately.** A per-tool allowlist on `run_cypher` (read-only Cypher even on
+the write key) was considered and not implemented — it would need a permit list on statement
+*shape*, which is the parser this guard exists to avoid. Recorded as an open decision.
+
+### Two things seen and not yet proven
+
+- **Signed URLs survive in email bodies.** The corpus holds third-party account notices for
+  an `@w57th_ai` X account, including n8n `webhook-waiting` links carrying `signature=`
+  tokens. The scrub gate caught the address (`EMAIL-n`) but not the signature. Whether those
+  tokens are live capabilities is **unverified** — do not state it either way until someone
+  checks. If they are, a scrub rule for `signature=<hex>` is the fix.
+- **A `handle` on a class of messages is a verb, not a name.** `Sent from my iPhone` produced
+  `place:sent`. Fixed in `extract._is_not_a_name` (2026-11-28), recorded here because it was
+  found by this attack pass reading arbitrary bodies, not by the entity work.
 
 ---
 
@@ -233,7 +292,9 @@ Only what changed the shape of the app. Older history is `git log`.
   model called a company; and `theme.js`'s default `nodeTypes` omitted `Product`, so 22
   Product nodes sat in the store with no toggle and no way to see them. `app/mcp/` — two keys in `store/profile/mcp.json`
   (`read_key` 16 tools, `write_key` 21), stdio only, repo-root path rule, heartbeat and
-  activity trace shared with the app through two files. `python -m app.mcp`. The title bar
+  activity trace shared with the app through two files. The client config names the command
+  `relate-comms-mcp` (`[project.scripts]`), not `python -m app.mcp` — a module path needs the
+  repo as cwd and a client launches from its own folder. The title bar
   shows a yellow pulsing **MCP being accessed** badge.
 - **2026-11-26** — **Job registry.** `POST /api/ingest` returns a job id in milliseconds and
   the work runs on a thread. Fixes the MCP client timeout on a long ingest and the

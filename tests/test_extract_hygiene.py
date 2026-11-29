@@ -110,3 +110,61 @@ def test_a_scrub_alias_never_becomes_an_entity():
     ])
     for m in mentions:
         assert "EMAIL" not in m.text.upper()
+
+
+# ------------------------------------------------------------------ structure, not vocabulary
+
+def test_a_bullet_marker_is_not_part_of_the_name():
+    """`• Federal` and `• Optic Nerve` reached the store as Organizations (58 mentions).
+
+    The marker is punctuation, so the name survives and only the chrome is dropped — this
+    is what makes the rule portable to any corpus rather than a list of one mailbox's words.
+    """
+    assert _texts("• Optic Nerve is hiring.") == ["Optic Nerve is hiring."]
+    assert _texts("- Memgraph shipped") == ["Memgraph shipped"]
+    assert _texts("• Federal funding") == ["Federal funding"]
+
+
+def test_a_mail_footer_is_not_a_sentence():
+    """`Sent from my iPhone` produced `place:sent` with 3 mentions on the live store."""
+    assert _texts("just sent it over.<br>Sent from my iPhone") == ["just sent it over."]
+    assert _texts("ok\nGet Outlook for iOS") == ["ok"]
+
+
+def test_the_word_sent_inside_a_sentence_is_untouched():
+    """The footer rule is anchored to a whole line — `I sent the invoice` must survive."""
+    assert _texts("I sent the invoice yesterday.") == ["I sent the invoice yesterday."]
+
+
+def test_a_verb_or_function_word_cannot_be_a_name_whatever_its_label():
+    """Corpus-independent: no capitalisation makes `Sent` or `CA` a name.
+
+    This is the open-world half of the junk filter. It reads grammar, not a word list, so
+    the same rule holds for an owner whose mail this repository has never seen.
+    """
+    mentions = extract.extract([
+        ("k1", "email", "Sent from my iPhone"),
+        ("k2", "sms", "meet me in San Jose, CA"),
+    ])
+    assert not [m for m in mentions if m.text.strip().casefold() == "sent"]
+
+
+def test_a_capitalised_adjective_is_left_to_the_index():
+    """`Ansible` is tagged `JJ` by the small model; it is still a name.
+
+    Rejecting every `JJ` span broke this (`test_products.py` pinned it). Case is the line:
+    a lowercase modifier (`Federal` alone) is not a name, a capitalised one is uncertain
+    and belongs to the product index, which exists for exactly that.
+    """
+    found = [m.text for m in extract.extract(
+        [("k", "p", "Ansible keeps falling over.")]) if m.kind == "product"]
+    assert found == ["Ansible"]
+
+
+def test_a_multi_word_name_starting_with_an_adjective_survives():
+    """`Federal Reserve` and `New York` are names; only a single-token head is judged."""
+    mentions = extract.extract([("k", "email",
+                                "Federal Reserve meets in New York on Monday.")])
+    texts = {m.text for m in mentions}
+    assert "Federal Reserve" in texts
+    assert "New York" in texts

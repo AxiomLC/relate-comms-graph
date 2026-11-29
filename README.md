@@ -259,7 +259,7 @@ functions and differ only in policy:
 relate_comms/tools.py   REGISTRY — 19 tools
         |
         +-- app/routers/*.py     the UI's HTTP routes
-        +-- app/routers/chat.py  the AI chat: 6 tools + write toggle
+        +-- app/routers/chat.py  the AI chat: 6 read-only tools + platform filter
         +-- app/mcp/server.py    MCP: all 19 + two keys + a path rule
 ```
 
@@ -284,18 +284,56 @@ Without it, typing a correspondent's name found nothing.
 
 ### MCP — your IDE's agent
 
-`python -m app.mcp` speaks MCP over stdio, so Zed, Claude Code, or any MCP client can read the
-graph. **Two keys** live in `store/profile/mcp.json`:
+`relate-comms-mcp` speaks MCP over **stdio**: your IDE launches it, it lives as long as the
+session, and it dies with it. **It is not part of `start.bat`** — there is no port and no
+service to keep running. **Two keys** live in `store/profile/mcp.json`:
 
 | Key | Grants |
 |---|---|
-| `read_key` | 16 tools — read only |
-| `write_key` | 21 tools — read + write |
+| `read_key` | 16 tools — **full read, zero write** |
+| `write_key` | 21 tools — read + write, including Cypher that can delete the graph |
+
+**Use `read_key` unless the agent must ingest.** It reads everything — every message,
+sender and entity, plus `run_cypher` for queries — but cannot modify or delete a row.
+`write_key` sets write access for the whole surface, so `run_cypher` may `DETACH DELETE`
+the store; `confirm` does not protect against that.
+
+**Keys are generated on the first connection**, not at install: nothing prompts you. So
+install in two steps — add the config below, start the client once, then paste a key from
+the `mcp.json` it wrote. To rotate, delete that file.
+
+Install once so the command exists anywhere on the machine:
+
+```bash
+pip install -e ".[app]"
+```
+
+Then paste the config for your client. The only thing to change is the key:
+
+**Zed** — `~/.config/zed/settings.json` (Windows: `%APPDATA%\Zed\settings.json`), under
+`context_servers`:
 
 ```json
-{ "command": "python", "args": ["-m", "app.mcp"],
-  "env": { "RELATE_MCP_KEY": "r_…" } }
+"relate-comms-graph": {
+  "command": "relate-comms-mcp",
+  "env": { "RELATE_MCP_KEY": "r_…" }
+}
 ```
+
+**Claude Desktop** — `claude_desktop_config.json`:
+
+```json
+{ "mcpServers": { "relate-comms": {
+  "command": "relate-comms-mcp",
+  "env": { "RELATE_MCP_KEY": "r_…" } } } }
+```
+
+**Claude Code** — `claude mcp add relate-comms relate-comms-mcp -e RELATE_MCP_KEY=r_…`
+
+> **Why a command and not `python -m app.mcp`.** The client launches the server from *its own*
+> folder, not the repo, so a module path cannot be found. `pip` records the real location of
+> `relate-comms-mcp` at install time, which is why it works from anywhere. Restart the client
+> fully (not just a window reload) after editing its config.
 
 No key, or a wrong one, refuses to start. `ingest` is bounded to paths inside the repo, and
 the mailbox credentials are used inside the process — never returned in a response, a tool

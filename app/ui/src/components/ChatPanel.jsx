@@ -20,6 +20,17 @@ import { api } from "../lib/api.js";
 const SESSION_KEY = "relate.chat.session";
 const TRANSCRIPT_KEY = "relate.chat.transcript";
 
+// The read tools worth pinning from the UI. Each is cheap to call directly and has
+// no scary signature. `auto` (the default) leaves the choice to the model.
+const TOOL_PILL_NAMES = [
+  "search_fulltext",
+  "search_vector",
+  "search_messages",
+  "evidence_counts",
+  "thread_arc",
+  "message_view",
+];
+
 function newSessionId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -47,6 +58,11 @@ export default function ChatPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [health, setHealth] = useState(null);
+  // The model dropdown defaults to the server's chosen model; a change sends the
+  // name on the next request. The tool selector is "auto" (the model picks) until
+  // the user pins one.
+  const [model, setModel] = useState(null);
+  const [tool, setTool] = useState("auto");
   const bodyRef = useRef(null);
 
   // Ask Ollama once on mount. A false `ok` disables the box and says why — the
@@ -56,7 +72,12 @@ export default function ChatPanel({
     api
       .chatHealth()
       .then((result) => {
-        if (!cancelled) setHealth(result);
+        if (!cancelled) {
+          setHealth(result);
+          // Seed the dropdown with the server's default once, only if the user has
+          // not already picked a model this session.
+          setModel((current) => current || result.model || null);
+        }
       })
       .catch((err) => {
         if (!cancelled) setHealth({ ok: false, error: err.message });
@@ -108,7 +129,12 @@ export default function ChatPanel({
     const started = performance.now();
 
     try {
-      const result = await api.chat({ message: text + hint, messages: history });
+      const result = await api.chat({
+        message: text + hint,
+        messages: history,
+        model,
+        tool,
+      });
 
       // One row per tool the model actually called, so the trace names the surface
       // and the tool rather than saying "chat happened".
@@ -159,7 +185,7 @@ export default function ChatPanel({
     } finally {
       setBusy(false);
     }
-  }, [input, busy, transcript, context, onResults, onActivity]);
+  }, [input, busy, transcript, context, onResults, onActivity, model, tool]);
 
   const clear = () => {
     setTranscript([]);
@@ -168,14 +194,49 @@ export default function ChatPanel({
   };
 
   const disabled = health && !health.ok;
+  // Only models Ollama actually has — a pick that is not installed would 404.
+  const modelChoices = health?.available_models?.length
+    ? health.available_models
+    : health?.configured_models ?? [];
+  const toolChoices = ["auto", ...TOOL_PILL_NAMES];
 
   return (
     <>
       <div className="pane-header">
         <span className="pane-title">AI</span>
-        <span className="pill" title={health?.host || ""}>
-          {health?.ok ? health.model : disabled ? "offline" : "…"}
-        </span>
+        <div className="chat-controls">
+          <select
+            className="chat-control"
+            title="Model for the next turn"
+            value={model || ""}
+            disabled={disabled || busy}
+            onChange={(event) => setModel(event.target.value || null)}
+          >
+            {!model && <option value="">default</option>}
+            {modelChoices.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="chat-control"
+            title={
+              tool === "auto"
+                ? "Let the model choose the tool"
+                : `Always run ${tool} — the model is only asked to answer from its result`
+            }
+            value={tool}
+            disabled={disabled || busy}
+            onChange={(event) => setTool(event.target.value)}
+          >
+            {toolChoices.map((name) => (
+              <option key={name} value={name}>
+                {name === "auto" ? "auto tool" : name}
+              </option>
+            ))}
+          </select>
+        </div>
         <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
           <button className="ghost icon" onClick={clear} title="Clear the transcript">
             <Trash2 size={13} />

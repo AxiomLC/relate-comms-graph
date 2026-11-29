@@ -144,7 +144,7 @@ same functions and differ only in *policy*:
 relate_comms/tools.py   REGISTRY — 19 tools, one definition each
         |
         +-- app/routers/*.py     the UI's HTTP routes
-        +-- app/routers/chat.py  _CHAT_TOOLS (6) + write toggle + platform filter
+        +-- app/routers/chat.py  _CHAT_TOOLS (6, read-only) + platform filter
         +-- app/mcp/server.py    all 19 + two keys + repo-root path rule
 ```
 
@@ -229,7 +229,10 @@ a speed bump.
 
 `_CHAT_TOOLS` is **6** tools (`evidence_counts`, `search_vector`, `search_fulltext`,
 `thread_arc`, `message_view`, `run_cypher`) because a local 8B model given 19 overlapping
-options picks the wrong one. `ingest` joins only when the UI write toggle is on.
+options picks the wrong one. **The chat is read-only, permanently** — there is no write
+toggle to flip `ingest` in, and none will be added; writing from a conversational box is the
+one place a misread model turn costs data. `ingest` lives on the Ingest modal and the MCP
+write key instead.
 
 **Open defect:** one tool round only, and an empty reply is silent. `_run_turn` pops `tools`
 before the second pass, so `search → thread_arc` can never happen.

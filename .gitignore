@@ -79,6 +79,8 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+# Editable-install build artifact (from `pip install -e`), generated, never source
+relate_comms.egg-info/
 
 # OS
 Thumbs.db

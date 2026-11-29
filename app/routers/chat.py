@@ -48,7 +48,6 @@ _CHAT_TOOLS = (
 # Tool results are fed back to the model as text. A 1,546-node slice or 200 message
 # bodies will blow the context and the model starts answering a different question.
 MAX_TOOL_CHARS = 4000
-_WRITE_CHAT_TOOLS = ("ingest",)
 
 SYSTEM_PROMPT = """You answer questions about the user's own message history, which is \
 stored as a graph in a local database.
@@ -92,7 +91,9 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     messages: list[ChatMessage] = Field(default_factory=list)
     model: str | None = None
-    write_enabled: bool = False
+    # A tool the user pinned in the UI. `None`/"auto" = the model picks; any real
+    # name = called directly, no decision pass. Read tools only, enforced by `_call_tool`.
+    tool: str | None = None
 
 
 @router.get("/health")
@@ -115,7 +116,12 @@ def health() -> dict:
         "host": OLLAMA_HOST,
         "model": model,
         "model_available": model in names,
+        # The models the UI dropdown offers. `configured` is the tuple from
+        # models.py; `available` restricts it to what Ollama actually has installed,
+        # so a model the user picks is never a 404.
         "models": names,
+        "configured_models": list(models.MODELS),
+        "available_models": [m for m in models.MODELS if m in names],
     }
 
 
@@ -128,8 +134,6 @@ def chat(request: ChatRequest) -> dict:
     """
     model = models.pick("chat", request.model)
     allowed = list(_CHAT_TOOLS)
-    if request.write_enabled:
-        allowed += list(_WRITE_CHAT_TOOLS)
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += [{"role": m.role, "content": m.content} for m in request.messages]
@@ -137,12 +141,29 @@ def chat(request: ChatRequest) -> dict:
 
     trace: list[dict[str, Any]] = []
     try:
-        reply = _run_turn(model, messages, allowed, request.write_enabled, trace)
-    except httpx.HTTPError as exc:
+        reply = _run_turn(model, messages, allowed, trace, request.tool)
+    except httpx.ConnectError:
         raise tools.ToolError(
-            f"Ollama is not reachable at {OLLAMA_HOST} ({type(exc).__name__}). "
+            f"Ollama is not reachable at {OLLAMA_HOST}. "
             "Start it with `ollama serve`, or use the graph without chat."
-        ) from exc
+        ) from None
+    except httpx.TimeoutException:
+        raise tools.ToolError(
+            f"Ollama at {OLLAMA_HOST} did not answer within the timeout. "
+            "It may still be loading the model, or be busy."
+        ) from None
+    except httpx.HTTPStatusError as exc:
+        # A reachable Ollama that answers with a non-2xx is a different problem from
+        # "not reachable": almost always an unknown model name (404), occasionally a
+        # 400. Say what happened so a typo like `qlfm2.5:8b` is not reported as a
+        # down switch.
+        status = exc.response.status_code if exc.response is not None else "?"
+        raise tools.ToolError(
+            f"Ollama answered {status} at {OLLAMA_HOST} ({exc.response.text[:120]!r}). "
+            f"Check the model name in relate_comms/models.py."
+        ) from None
+    except httpx.HTTPError as exc:
+        raise tools.ToolError(f"Ollama request failed: {type(exc).__name__}: {exc}") from exc
 
     return {"reply": reply, "tool_calls": trace, "model": model}
 
@@ -151,13 +172,25 @@ def _run_turn(
     model: str,
     messages: list[dict[str, Any]],
     allowed: list[str],
-    write_enabled: bool,
     trace: list[dict[str, Any]],
+    pinned_tool: str | None = None,
 ) -> str:
     """Ask the model; if it calls tools, run them and ask once more.
 
     One tool round only. A local model given an unbounded loop will keep calling
     tools until the context runs out, and the user is waiting.
+
+    **The chat is read-only, permanently.** It has never had a UI write toggle, so
+    `_CHAT_TOOLS` is the whole surface — there is no branch here that could grant
+    `ingest`, and none should be added. Writing from a conversational box is the one
+    place a misread model turn costs data.
+
+    **`pinned_tool` skips the decision pass.** When the user picks a tool in the UI,
+    the model is not asked to choose — it did, by the human. `search_fulltext` and
+    `search_messages` take a `query`, so the user's message becomes that argument;
+    other read tools are called with no arguments. This is the fast path: one
+    deterministic call instead of the thinking chain a local model spends on every
+    choice. `"auto"` or `None` is the normal two-pass path.
     """
     payload = {
         "model": model,
@@ -168,6 +201,24 @@ def _run_turn(
         "options": models.OPTIONS,
         "tools": [_ollama_tool(name) for name in allowed],
     }
+
+    # Fast path: a human pinned the tool. No model turn to choose it.
+    if pinned_tool and pinned_tool != "auto":
+        if pinned_tool not in allowed:
+            raise tools.ToolError(f"tool {pinned_tool!r} is not available in this session")
+        query = messages[-1]["content"] if messages else ""
+        args: dict[str, Any] = {}
+        if pinned_tool in {"search_fulltext", "search_messages", "search_vector"}:
+            args["query"] = query
+        result = _call_tool(pinned_tool, args, allowed)
+        trace.append({"name": pinned_tool, "args": args, "result": result})
+        reply_in = dict(messages[-1])
+        reply_in.update({"role": "tool", "content": _for_model(pinned_tool, result)})
+        payload["messages"] = [*messages, reply_in]
+        payload.pop("tools", None)
+        final = _post(payload)
+        return _strip_thinking((final.get("message") or {}).get("content") or "")
+
     data = _post(payload)
     message = data.get("message") or {}
 
@@ -179,7 +230,7 @@ def _run_turn(
     for call in calls:
         name = (call.get("function") or {}).get("name", "")
         arguments = (call.get("function") or {}).get("arguments") or {}
-        result = _call_tool(name, arguments, allowed, write_enabled)
+        result = _call_tool(name, arguments, allowed)
         trace.append({"name": name, "args": arguments, "result": result})
         messages.append({
             "role": "tool",
@@ -249,7 +300,7 @@ def _post(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _call_tool(
-    name: str, arguments: dict[str, Any], allowed: list[str], write_enabled: bool,
+    name: str, arguments: dict[str, Any], allowed: list[str],
 ) -> Any:
     """Run one tool call. A failure becomes text the model can read, not a 500."""
     if name not in allowed:
@@ -259,8 +310,6 @@ def _call_tool(
         return {"error": f"unknown tool {name!r}"}
 
     kwargs = dict(arguments)
-    if tool.access is not tools.Access.READ:
-        kwargs["write_enabled"] = write_enabled
     try:
         return tool.fn(**kwargs)
     except tools.ToolError as exc:

@@ -26,7 +26,9 @@ per-surface constant, not a registry property.
 - inherit the UI's platform filter — a separate process has no UI state to inherit
 - accept a `paths_in` outside the repo — `ingest.stage()` copies any path on disk
 
-Run it with `python -m app.mcp`.
+Run it with `relate-comms-mcp` — the console command declared in `pyproject.toml`
+(`app.mcp.server:main`). `python -m app.mcp` is the same server and is fine from the repo
+root, but an MCP client launches from its own folder, where a module path cannot resolve.
 """
 from __future__ import annotations
 

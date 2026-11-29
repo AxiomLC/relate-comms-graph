@@ -249,6 +249,24 @@ textarea::placeholder {
   border-bottom: 1px solid var(--hairline);
   flex: 0 0 auto;
 }
+.chat-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.chat-control {
+  font-size: 9.5px;
+  color: var(--text);
+  background: rgb(5 7 10 / 0.8);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 2px 8px;
+  max-width: 150px;
+}
+.chat-control:disabled {
+  opacity: 0.6;
+}
 .pane-title {
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -320,8 +338,10 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 160px;
+  min-height: 0;
+  max-height: min(40vh, 320px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 8px;
   background: rgb(5 7 10 / 0.82);
   border: 1px solid var(--hairline);
@@ -330,14 +350,13 @@ textarea::placeholder {
 }
 .activity-row {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 6px;
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .activity-row.error .activity-text {
   color: var(--orange-text, #d97a2b);
@@ -365,8 +384,9 @@ textarea::placeholder {
   border-color: rgb(217 83 79 / 0.5);
 }
 .activity-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: break-word;
 }
 .activity-ms {
   flex: 0 0 auto;

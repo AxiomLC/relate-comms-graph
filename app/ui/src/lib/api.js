@@ -145,10 +145,10 @@ export const api = {
       body: JSON.stringify({ write_enabled: writeEnabled, confirm: true }),
     }),
 
-  chat: ({ message, messages = [], writeEnabled = false }) =>
+  chat: ({ message, messages = [], model = null, tool = null }) =>
     request("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ message, messages, write_enabled: writeEnabled }),
+      body: JSON.stringify({ message, messages, model, tool }),
     }),
 
   chatHealth: () => request("/api/chat/health"),

@@ -300,6 +300,42 @@ def test_a_longer_name_is_not_truncated_by_a_shorter_dictionary_entry():
     assert [(m.text, m.kind) for m in found] == [("Kensington Market", "organization")]
 
 
+def test_a_ruler_span_inside_a_restored_span_does_not_raise():
+    """One sentence must not cost a whole batch its entities.
+
+    **Measured 2026-11-28.** The ruler cut `Anthropic Developer Discord` (one ORG span)
+    into `Anthropic` + `Discord`. Restoring the model's full span left `Discord`
+    overlapping it, spaCy refused the doc (`E1010`), and because `extract.extract()`
+    takes a whole platform's messages in one `nlp.pipe`, the raise escaped the batch —
+    `ingest` caught it as a warning and **all 348 Messenger messages silently kept zero
+    entities** while every other platform looked healthy.
+
+    The overlap is resolved rather than raised: the span that starts first wins.
+    """
+    found = extract.extract([("k", "messenger",
+                              "I'm onsite at Anthropic Developer Discord all week.")])
+    assert [(m.text, m.kind) for m in found] == [
+        ("Anthropic Developer Discord", "organization")
+    ]
+
+
+def test_a_message_that_used_to_raise_does_not_take_its_neighbours_with_it():
+    """The blast radius was the batch, not the message — that is the thing to pin.
+
+    A crash is caught one level up and turned into a warning, so the failure mode is
+    **silence**, not an error. Extracting a list that contains the offender must still
+    return the other messages' entities.
+    """
+    rows = [
+        ("k1", "messenger", "I'm onsite at Anthropic Developer Discord all week."),
+        ("k2", "messenger", "flying out to Lisbon next month."),
+        ("k3", "messenger", "Rotary Club are reviewing the contract now."),
+    ]
+    found = {(m.text, m.kind) for m in extract.extract(rows)}
+    assert ("Lisbon", "place") in found
+    assert ("Rotary Club", "organization") in found
+
+
 def test_a_dictionary_phrase_beats_the_models_split():
     """A multi-word product must match as a phrase, not as two half-names.
 

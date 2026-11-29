@@ -47,6 +47,11 @@ dev = [
 
 [project.scripts]
 relate-comms = "relate_comms.cli:main"
+# The MCP surface as a command that works from ANY folder. An MCP client (Zed,
+# Claude Desktop, Claude Code) launches this process from its own directory, so
+# `python -m app.mcp` — which needs the repo as the working directory — is never
+# what the client config should say. `pip install` records the real location here.
+relate-comms-mcp = "app.mcp.server:main"
 
 [tool.setuptools.packages.find]
 include = ["relate_comms*", "app*"]
