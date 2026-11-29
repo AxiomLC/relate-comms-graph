@@ -7,7 +7,9 @@ and `UIREADME.md` (UI). Fixed work gets one line; pending work keeps its detail.
 
 ## Where it stands
 
-`pytest tests -q` → **594 passed, 10 skipped, 0 failures**. App runs: `start.bat` → `127.0.0.1:8100`.
+`pytest tests -q -m ""` → **654 passed, 10 skipped, 0 failures**. Fast lane (`pytest -q`,
+~25 s) is the default; see `tests/README.md` for which lane an edit needs. App runs:
+`start.bat` → `127.0.0.1:8100`.
 
 The long-standing `canon` camelCase failure is **fixed** (2026-11-27): a camel boundary
 is a word break only for a `person`, or for an `org`/`product` name the vocabulary
@@ -27,6 +29,15 @@ tools.evidence_counts()          # or: MATCH (n:<Kind>) RETURN count(n)
 **Built and working:** seven platform legs, body-entity extraction (Place / Organization /
 Product), delta ingest, BM25 + vector search with name matching and body screening, the job
 registry, the MCP surface, and the spool scaffold.
+
+**Chat and KB (2026-11-29).** The chat is now four self-sufficient tools (`kb`,
+`search_fulltext`, `search_vector`, `run_cypher`) — `thread_arc` and `message_view` were
+removed because they need a key from a previous call and the chat allows one round; opening a
+thread is the Viewer's click. A pinned tool narrows the list to one and the model still writes
+the arguments. `relate_comms/kb.py` is new: 14 app-spec topics plus live store stats in one
+call, version-stamped `2.0`. The old **Log** modal is now **KB** and sits between Gravity and
+Utilities. The empty-reply bug (a thinking-only reply returned as a blank bubble) is fixed in
+`chat()`. Chat history sent to the model is budgeted at 5 turns / 3,000 chars.
 
 ---
 

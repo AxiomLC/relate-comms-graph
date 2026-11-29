@@ -153,6 +153,10 @@ export const api = {
 
   chatHealth: () => request("/api/chat/health"),
 
+  // The whole Knowledge Base, for the KB modal. The chat's `kb` tool returns one
+  // section; this returns all of them, because a human is reading.
+  kb: () => request("/api/kb"),
+
   ingest: (payload) =>
     request("/api/ingest", { method: "POST", body: JSON.stringify(payload) }),
 

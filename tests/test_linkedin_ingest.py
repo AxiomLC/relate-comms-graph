@@ -20,6 +20,8 @@ from relate_comms import ingest as ingest_module
 from relate_comms import writer
 from relate_comms.adapters import linkedin
 
+pytestmark = pytest.mark.slow
+
 # The sample world the app generates, committed to `spool/real/` so these tests run on
 # any clone. Not a personal export.
 REAL = (Path(__file__).resolve().parents[1] / "spool" / "real" / "linkedin"

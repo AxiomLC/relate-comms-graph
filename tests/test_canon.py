@@ -13,6 +13,13 @@ import pytest
 
 from relate_comms import canon
 
+# **`products` must be imported, not just available.** `canon` alone cannot split
+# `CocaCola` into `coca cola` — the camel boundary is a dictionary fact, and the
+# dictionary is populated by `products.register_camel()` at import time. Without this
+# line the product tests below pass or fail depending on whether some *other* test
+# file happened to import `products` first, which is a flake, not a rule.
+from relate_comms import products  # noqa: F401  (registers the camel vocabulary)
+
 
 # --------------------------------------------------------------------- person: exact
 

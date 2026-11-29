@@ -62,10 +62,12 @@ walkable structure:
 - **The UI** — search and traverse. Three search modes (BM25, semantic, raw Cypher), a
   click-through viewer, and a canvas where a merged node draws a grey glyph and an orange
   halo: the visual claim that two spellings are one person.
-- **A local AI chat** — a model on your own machine answers by calling the toolset. Every
+| **A local AI chat** — a model on your own machine answers by calling the toolset. Every
   answer comes from a tool call, and the trace of what it asked is shown beside the reply.
+  It also answers questions about the app itself — how to export a platform, what is
+  scrubbed, whether the data is safe — from the same `kb` tool.
 - **MCP** — your IDE's agent (Zed, Claude Code, anything that speaks MCP) reads the same
-  graph through the same 19 tools, behind **two keys**: a read key and a write key.
+  graph through the same 20 tools, behind **two keys**: a read key and a write key.
 
 ---
 
@@ -256,18 +258,18 @@ Every capability is a plain function in `relate_comms/tools.py`. Three surfaces 
 functions and differ only in policy:
 
 ```
-relate_comms/tools.py   REGISTRY — 19 tools
+relate_comms/tools.py   REGISTRY — 20 tools
         |
         +-- app/routers/*.py     the UI's HTTP routes
-        +-- app/routers/chat.py  the AI chat: 6 read-only tools + platform filter
-        +-- app/mcp/server.py    MCP: all 19 + two keys + a path rule
+        +-- app/routers/chat.py  the AI chat: 4 read-only tools + platform filter
+        +-- app/mcp/server.py    MCP: all 20 + two keys + a path rule
 ```
 
-**19 tools**, by access:
+**20 tools**, by access:
 
 | Access | Tools |
 |---|---|
-| **READ** | `graph_slice` `thread_arc` `search_fulltext` `search_vector` `search_messages` `message_view` `types_present` `evidence_counts` `embed_status` `screen_body` `run_cypher` `preview_ingest` `verify_ingest` |
+| **READ** | `graph_slice` `thread_arc` `search_fulltext` `search_vector` `search_messages` `message_view` `types_present` `evidence_counts` `kb` `embed_status` `screen_body` `run_cypher` `preview_ingest` `verify_ingest` |
 | **WRITE** | `embed_messages` `ingest` |
 | **DESTRUCTIVE** | `flush_embeddings` `truncate_store` `prune_spool` `delete_spool` |
 
@@ -290,8 +292,8 @@ service to keep running. **Two keys** live in `store/profile/mcp.json`:
 
 | Key | Grants |
 |---|---|
-| `read_key` | 16 tools — **full read, zero write** |
-| `write_key` | 21 tools — read + write, including Cypher that can delete the graph |
+| `read_key` | 17 tools — **full read, zero write** |
+| `write_key` | 22 tools — read + write, including Cypher that can delete the graph |
 
 **Use `read_key` unless the agent must ingest.** It reads everything — every message,
 sender and entity, plus `run_cypher` for queries — but cannot modify or delete a row.
@@ -392,7 +394,7 @@ repo, and it is the reason this one can be demoed without anyone's real history.
 
 ## Status
 
-Working prototype. `pytest tests -q` → **594 passed, 10 skipped, 0 failures**.
+Working prototype. `pytest tests -q -m ""` → **654 passed, 10 skipped, 0 failures**.
 
 **Built:** seven adapters + live IMAP, parallel parse → resolve → scrub → serialised write →
 verify → prune, body-entity extraction (Place / Organization / Product), delta ingest, BM25 +

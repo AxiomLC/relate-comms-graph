@@ -20,16 +20,25 @@ import { api } from "../lib/api.js";
 const SESSION_KEY = "relate.chat.session";
 const TRANSCRIPT_KEY = "relate.chat.transcript";
 
-// The read tools worth pinning from the UI. Each is cheap to call directly and has
-// no scary signature. `auto` (the default) leaves the choice to the model.
-const TOOL_PILL_NAMES = [
-  "search_fulltext",
-  "search_vector",
-  "search_messages",
-  "evidence_counts",
-  "thread_arc",
-  "message_view",
+// **The pins, and the rule behind them.** A pin narrows the tool list to one; the model
+// still writes the arguments. So a pin is only useful for a tool whose arguments the
+// model can derive from a sentence — a search term, a Cypher query, a KB topic.
+//
+// `thread_arc` and `message_view` are absent because they need a key from a previous
+// call, and the chat allows one round. `search_messages` is absent because
+// `search_fulltext` supersedes it and two search pins side by side is a coin flip.
+//
+// `label` is what the user reads; `value` is the real tool name the server receives.
+const TOOL_PINS = [
+  { value: "search_fulltext", label: "Search", hint: "Exact words — BM25 over message bodies" },
+  { value: "search_vector", label: "Semantic", hint: "Meaning — needs embeddings" },
+  { value: "run_cypher", label: "Cypher", hint: "Structural query — the model writes the Cypher" },
+  { value: "kb", label: "KB", hint: "Store stats and how this app works" },
 ];
+
+// `-auto-` is the escape hatch, and it sits last on purpose: the default reading order
+// is "pin something", and handing the choice back to the model is the exception.
+const AUTO_TOOL = { value: "auto", label: "-auto-" };
 
 function newSessionId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -43,6 +52,35 @@ function loadTranscript() {
   } catch {
     return [];
   }
+}
+
+/**
+ * The turns the model is allowed to see, newest first, within a character budget.
+ *
+ * **Budget by characters, not turns.** A single `thread_arc` result is 50 messages of
+ * text — worth more tokens than forty short turns — so a turn count bounds nothing.
+ * The transcript in `localStorage` keeps everything; only what goes to the model is
+ * trimmed.
+ *
+ * Newest first, then reversed, because the recent turns are the ones that resolve
+ * "the other David" or "and the risk?". An older turn is already answered; keeping it
+ * costs context and, on a weak model, actively hurts.
+ *
+ * A turn is never split: if the next one would overflow, the window stops there. Half a
+ * question is worse than no question.
+ */
+function historyWindow(transcript, { maxTurns, maxChars }) {
+  const kept = [];
+  let used = 0;
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    const turn = transcript[i];
+    const content = turn.content || "";
+    if (kept.length >= maxTurns) break;
+    if (kept.length && used + content.length > maxChars) break;
+    kept.push({ role: turn.role, content });
+    used += content.length;
+  }
+  return kept.reverse();
 }
 
 export default function ChatPanel({
@@ -125,7 +163,7 @@ export default function ChatPanel({
         `"${context.label}". This is context, not a filter — answer from the whole store.]`
       : "";
 
-    const history = transcript.map((turn) => ({ role: turn.role, content: turn.content }));
+    const history = historyWindow(transcript, theme.chat.history);
     const started = performance.now();
 
     try {
@@ -198,7 +236,12 @@ export default function ChatPanel({
   const modelChoices = health?.available_models?.length
     ? health.available_models
     : health?.configured_models ?? [];
-  const toolChoices = ["auto", ...TOOL_PILL_NAMES];
+  // Pins first, `-auto-` last. The option list is built here rather than in JSX so the
+  // order is one fact, not two places to keep in step.
+  const toolChoices = [...TOOL_PINS, AUTO_TOOL];
+  const pinnedHint =
+    TOOL_PINS.find((pin) => pin.value === tool)?.hint ||
+    "Let the model choose the tool";
 
   return (
     <>
@@ -220,19 +263,23 @@ export default function ChatPanel({
             ))}
           </select>
           <select
-            className="chat-control"
+            className={`chat-control${tool === "auto" ? " auto" : ""}`}
             title={
               tool === "auto"
                 ? "Let the model choose the tool"
-                : `Always run ${tool} — the model is only asked to answer from its result`
+                : `${pinnedHint} — the model still writes the arguments`
             }
             value={tool}
             disabled={disabled || busy}
             onChange={(event) => setTool(event.target.value)}
           >
-            {toolChoices.map((name) => (
-              <option key={name} value={name}>
-                {name === "auto" ? "auto tool" : name}
+            {toolChoices.map((choice) => (
+              <option
+                key={choice.value}
+                value={choice.value}
+                className={choice.value === "auto" ? "auto" : undefined}
+              >
+                {choice.label}
               </option>
             ))}
           </select>

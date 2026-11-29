@@ -59,6 +59,7 @@ _READ_TOOLS = (
     "message_view",
     "types_present",
     "evidence_counts",
+    "kb",
     "preview_ingest",
     "verify_ingest",
     "run_cypher",

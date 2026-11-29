@@ -14685,6 +14685,9 @@
       body: JSON.stringify({ message, messages, model, tool })
     }),
     chatHealth: () => request("/api/chat/health"),
+    // The whole Knowledge Base, for the KB modal. The chat's `kb` tool returns one
+    // section; this returns all of them, because a human is reading.
+    kb: () => request("/api/kb"),
     ingest: (payload) => request("/api/ingest", { method: "POST", body: JSON.stringify(payload) }),
     /**
      * Copy picked files into the spool. The browser can hand over contents but never a
@@ -15108,8 +15111,18 @@
     },
     /* --------------------------------------------------------------------- chat */
     chat: {
-      maxTranscript: 40
+      maxTranscript: 40,
       // turns kept in localStorage before the oldest is dropped
+      // **What the model sees, which is not the same thing.** The transcript above is
+      // for the user and the Viewer; this is the context window sent to Ollama on every
+      // turn. Budgeted by characters as well as turns, because one `thread_arc` result
+      // is worth more tokens than forty short exchanges — a turn count alone bounds
+      // nothing. On an 8B model with `num_ctx 8192`, 4k chars of history plus the prompt
+      // plus a tool result is already most of the budget.
+      history: {
+        maxTurns: 5,
+        maxChars: 3e3
+      }
     }
   };
   function cloneTheme(theme = THEME) {
@@ -15541,8 +15554,26 @@
   __iconData2.node;
   var ArrowRight = createLucideIcon(__iconData2);
 
-  // node_modules/lucide-react/dist/esm/icons/corner-down-right.mjs
+  // node_modules/lucide-react/dist/esm/icons/book-open.mjs
   var __iconData3 = {
+    name: "book-open",
+    size: 24,
+    node: [
+      ["path", { d: "M12 5v16", key: "1f6ucr" }],
+      [
+        "path",
+        {
+          d: "M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z",
+          key: "1fyvmf"
+        }
+      ]
+    ]
+  };
+  __iconData3.node;
+  var BookOpen = createLucideIcon(__iconData3);
+
+  // node_modules/lucide-react/dist/esm/icons/corner-down-right.mjs
+  var __iconData4 = {
     name: "corner-down-right",
     size: 24,
     node: [
@@ -15550,11 +15581,11 @@
       ["path", { d: "M4 4v7a4 4 0 0 0 4 4h12", key: "z08zvw" }]
     ]
   };
-  __iconData3.node;
-  var CornerDownRight = createLucideIcon(__iconData3);
+  __iconData4.node;
+  var CornerDownRight = createLucideIcon(__iconData4);
 
   // node_modules/lucide-react/dist/esm/icons/file-up.mjs
-  var __iconData4 = {
+  var __iconData5 = {
     name: "file-up",
     size: 24,
     node: [
@@ -15570,21 +15601,21 @@
       ["path", { d: "m15 15-3-3-3 3", key: "15xj92" }]
     ]
   };
-  __iconData4.node;
-  var FileUp = createLucideIcon(__iconData4);
+  __iconData5.node;
+  var FileUp = createLucideIcon(__iconData5);
 
   // node_modules/lucide-react/dist/esm/icons/loader-circle.mjs
-  var __iconData5 = {
+  var __iconData6 = {
     name: "loader-circle",
     size: 24,
     node: [["path", { d: "M21 12a9 9 0 1 1-6.219-8.56", key: "13zald" }]],
     aliases: ["loader-2"]
   };
-  __iconData5.node;
-  var LoaderCircle = createLucideIcon(__iconData5);
+  __iconData6.node;
+  var LoaderCircle = createLucideIcon(__iconData6);
 
   // node_modules/lucide-react/dist/esm/icons/orbit.mjs
-  var __iconData6 = {
+  var __iconData7 = {
     name: "orbit",
     size: 24,
     node: [
@@ -15595,11 +15626,11 @@
       ["circle", { cx: "5", cy: "19", r: "2", key: "v8kfzx" }]
     ]
   };
-  __iconData6.node;
-  var Orbit = createLucideIcon(__iconData6);
+  __iconData7.node;
+  var Orbit = createLucideIcon(__iconData7);
 
   // node_modules/lucide-react/dist/esm/icons/palette.mjs
-  var __iconData7 = {
+  var __iconData8 = {
     name: "palette",
     size: 24,
     node: [
@@ -15616,11 +15647,11 @@
       ["circle", { cx: "8.5", cy: "7.5", r: ".5", fill: "currentColor", key: "fotxhn" }]
     ]
   };
-  __iconData7.node;
-  var Palette = createLucideIcon(__iconData7);
+  __iconData8.node;
+  var Palette = createLucideIcon(__iconData8);
 
   // node_modules/lucide-react/dist/esm/icons/rotate-ccw.mjs
-  var __iconData8 = {
+  var __iconData9 = {
     name: "rotate-ccw",
     size: 24,
     node: [
@@ -15628,11 +15659,11 @@
       ["path", { d: "M3 3v5h5", key: "1xhq8a" }]
     ]
   };
-  __iconData8.node;
-  var RotateCcw = createLucideIcon(__iconData8);
+  __iconData9.node;
+  var RotateCcw = createLucideIcon(__iconData9);
 
   // node_modules/lucide-react/dist/esm/icons/search.mjs
-  var __iconData9 = {
+  var __iconData10 = {
     name: "search",
     size: 24,
     node: [
@@ -15640,11 +15671,11 @@
       ["circle", { cx: "11", cy: "11", r: "8", key: "4ej97u" }]
     ]
   };
-  __iconData9.node;
-  var Search = createLucideIcon(__iconData9);
+  __iconData10.node;
+  var Search = createLucideIcon(__iconData10);
 
   // node_modules/lucide-react/dist/esm/icons/send.mjs
-  var __iconData10 = {
+  var __iconData11 = {
     name: "send",
     size: 24,
     node: [
@@ -15658,11 +15689,11 @@
       ["path", { d: "m21.854 2.147-10.94 10.939", key: "12cjpa" }]
     ]
   };
-  __iconData10.node;
-  var Send = createLucideIcon(__iconData10);
+  __iconData11.node;
+  var Send = createLucideIcon(__iconData11);
 
   // node_modules/lucide-react/dist/esm/icons/sliders-horizontal.mjs
-  var __iconData11 = {
+  var __iconData12 = {
     name: "sliders-horizontal",
     size: 24,
     node: [
@@ -15677,11 +15708,11 @@
       ["path", { d: "M8 12H3", key: "a7s4jb" }]
     ]
   };
-  __iconData11.node;
-  var SlidersHorizontal = createLucideIcon(__iconData11);
+  __iconData12.node;
+  var SlidersHorizontal = createLucideIcon(__iconData12);
 
   // node_modules/lucide-react/dist/esm/icons/sparkles.mjs
-  var __iconData12 = {
+  var __iconData13 = {
     name: "sparkles",
     size: 24,
     node: [
@@ -15698,20 +15729,8 @@
     ],
     aliases: ["stars"]
   };
-  __iconData12.node;
-  var Sparkles = createLucideIcon(__iconData12);
-
-  // node_modules/lucide-react/dist/esm/icons/terminal.mjs
-  var __iconData13 = {
-    name: "terminal",
-    size: 24,
-    node: [
-      ["path", { d: "M12 19h8", key: "baeox8" }],
-      ["path", { d: "m4 17 6-6-6-6", key: "1yngyt" }]
-    ]
-  };
   __iconData13.node;
-  var Terminal = createLucideIcon(__iconData13);
+  var Sparkles = createLucideIcon(__iconData13);
 
   // node_modules/lucide-react/dist/esm/icons/trash.mjs
   var __iconData14 = {
@@ -15758,14 +15777,13 @@
   var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
-  var TOOL_PILL_NAMES = [
-    "search_fulltext",
-    "search_vector",
-    "search_messages",
-    "evidence_counts",
-    "thread_arc",
-    "message_view"
+  var TOOL_PINS = [
+    { value: "search_fulltext", label: "Search", hint: "Exact words \u2014 BM25 over message bodies" },
+    { value: "search_vector", label: "Semantic", hint: "Meaning \u2014 needs embeddings" },
+    { value: "run_cypher", label: "Cypher", hint: "Structural query \u2014 the model writes the Cypher" },
+    { value: "kb", label: "KB", hint: "Store stats and how this app works" }
   ];
+  var AUTO_TOOL = { value: "auto", label: "-auto-" };
   function newSessionId() {
     return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }
@@ -15777,6 +15795,19 @@
     } catch {
       return [];
     }
+  }
+  function historyWindow(transcript, { maxTurns, maxChars }) {
+    const kept = [];
+    let used = 0;
+    for (let i = transcript.length - 1; i >= 0; i -= 1) {
+      const turn = transcript[i];
+      const content = turn.content || "";
+      if (kept.length >= maxTurns) break;
+      if (kept.length && used + content.length > maxChars) break;
+      kept.push({ role: turn.role, content });
+      used += content.length;
+    }
+    return kept.reverse();
   }
   function ChatPanel({
     theme,
@@ -15833,7 +15864,7 @@
       const hint = context?.label ? `
 
 [The user is currently looking at ${context.nodeType || "node"} "${context.label}". This is context, not a filter \u2014 answer from the whole store.]` : "";
-      const history = transcript.map((turn) => ({ role: turn.role, content: turn.content }));
+      const history = historyWindow(transcript, theme.chat.history);
       const started = performance.now();
       try {
         const result = await api.chat({
@@ -15892,7 +15923,8 @@
     };
     const disabled = health && !health.ok;
     const modelChoices = health?.available_models?.length ? health.available_models : health?.configured_models ?? [];
-    const toolChoices = ["auto", ...TOOL_PILL_NAMES];
+    const toolChoices = [...TOOL_PINS, AUTO_TOOL];
+    const pinnedHint = TOOL_PINS.find((pin) => pin.value === tool)?.hint || "Let the model choose the tool";
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "pane-header", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "pane-title", children: "AI" }),
@@ -15914,12 +15946,20 @@
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
             "select",
             {
-              className: "chat-control",
-              title: tool === "auto" ? "Let the model choose the tool" : `Always run ${tool} \u2014 the model is only asked to answer from its result`,
+              className: `chat-control${tool === "auto" ? " auto" : ""}`,
+              title: tool === "auto" ? "Let the model choose the tool" : `${pinnedHint} \u2014 the model still writes the arguments`,
               value: tool,
               disabled: disabled || busy,
               onChange: (event) => setTool(event.target.value),
-              children: toolChoices.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: name, children: name === "auto" ? "auto tool" : name }, name))
+              children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "option",
+                {
+                  value: choice.value,
+                  className: choice.value === "auto" ? "auto" : void 0,
+                  children: choice.label
+                },
+                choice.value
+              ))
             }
           )
         ] }),
@@ -16135,10 +16175,6 @@
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("button", { className: "ghost", onClick: () => onOpenModal("log"), title: "Evidence and logs", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Terminal, { size: 13 }),
-        " Log"
-      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("button", { className: "ghost", onClick: () => onOpenModal("ingest"), title: "Bring in an export", children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Upload, { size: 13 }),
         " Ingest"
@@ -16164,6 +16200,18 @@
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Orbit, { size: 13 }),
             " Gravity"
+          ]
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        "button",
+        {
+          className: "ghost",
+          onClick: () => onOpenModal("kb"),
+          title: "Knowledge Base \u2014 what is stored, and how this app works",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(BookOpen, { size: 13 }),
+            " KB"
           ]
         }
       ),
@@ -19838,13 +19886,14 @@
     );
   }
 
-  // app/ui/src/components/modals/LogModal.jsx
+  // app/ui/src/components/modals/KBModal.jsx
   var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
-  function LogModal({ onClose }) {
+  function KBModal({ onClose }) {
     const health = useFetch(() => api.health(), []);
     const stats = useFetch(() => api.stats(), []);
     const types = useFetch(() => api.types(), []);
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Modal, { title: "Evidence", onClose, side: true, children: [
+    const kb = useFetch(() => api.kb(), []);
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Modal, { title: "Knowledge Base", onClose, side: true, children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Store" }),
       health.loading && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "empty", children: "Reading\u2026" }),
       health.error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "error", children: health.error }),
@@ -19892,7 +19941,23 @@
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Edges" }),
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dl", { className: "kv", children: types.data.edge_types.map((type) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Row, { label: type.type, value: formatCount(type.count) }, type.type)) })
         ] })
-      ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("h2", { className: "section", children: [
+        "App",
+        kb.data && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "kb-version", children: [
+          " ",
+          "v",
+          kb.data.app_version,
+          " \xB7 ",
+          kb.data.app_spec_date
+        ] })
+      ] }),
+      kb.loading && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "empty", children: "Reading\u2026" }),
+      kb.error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "error", children: kb.error }),
+      kb.data && kb.data.app_sections.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("details", { className: "kb-section", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("summary", { children: entry.title }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "kb-doc", children: entry.doc })
+      ] }, entry.id))
     ] });
   }
   function Stat({ label, value }) {
@@ -20438,7 +20503,7 @@
           }
         ) })
       ] }),
-      modal === "log" && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LogModal, { onClose: () => setModal(null) }),
+      modal === "kb" && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(KBModal, { onClose: () => setModal(null) }),
       modal === "ingest" && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(IngestModal, { onClose: () => setModal(null), onIngested }),
       modal === "canvas" && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
         CanvasModal,
@@ -20544,6 +20609,7 @@ lucide-react/dist/esm/Icon.mjs:
 lucide-react/dist/esm/createLucideIcon.mjs:
 lucide-react/dist/esm/icons/arrow-left.mjs:
 lucide-react/dist/esm/icons/arrow-right.mjs:
+lucide-react/dist/esm/icons/book-open.mjs:
 lucide-react/dist/esm/icons/corner-down-right.mjs:
 lucide-react/dist/esm/icons/file-up.mjs:
 lucide-react/dist/esm/icons/loader-circle.mjs:
@@ -20554,7 +20620,6 @@ lucide-react/dist/esm/icons/search.mjs:
 lucide-react/dist/esm/icons/send.mjs:
 lucide-react/dist/esm/icons/sliders-horizontal.mjs:
 lucide-react/dist/esm/icons/sparkles.mjs:
-lucide-react/dist/esm/icons/terminal.mjs:
 lucide-react/dist/esm/icons/trash.mjs:
 lucide-react/dist/esm/icons/upload.mjs:
 lucide-react/dist/esm/icons/x.mjs:

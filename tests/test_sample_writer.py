@@ -29,6 +29,8 @@ from relate_comms.adapters import (  # noqa: E402
 import sample_writer  # noqa: E402
 from sample_writer import config, plan as plan_module, world as world_module  # noqa: E402
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture(scope="module")
 def generated():

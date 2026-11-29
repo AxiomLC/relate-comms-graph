@@ -87,7 +87,8 @@ back; importing the library must not pull in FastAPI.
 | `link.py` | **Cross-connect.** `link(conn)` — union-find fold over phone / email / name / fuzzy. Runs once at the end of `ingest()`. Owns `merged_by`. |
 | `scrub.py` | `Verdict` (keep/hide/block), `AliasMap` (memory-only), Luhn check. |
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
-| `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `search_messages` (legacy substring scan), `embed_status`, `embed_messages`. |
+| `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `search_messages` (legacy substring scan), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
+| `kb.py` | **The Knowledge Base.** `SECTIONS` (14 topics, each ≤1,000 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
 | `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
 
@@ -96,8 +97,8 @@ back; importing the library must not pull in FastAPI.
 | File | Role |
 |---|---|
 | `main.py` | FastAPI app, `ToolError` → 400, static mount, `/` serves `index.html`. |
-| `routers/system.py` | `/api/health`, `/stats`, `/types`, `GET|POST /platforms`. |
-| `routers/graph.py` · `search.py` · `chat.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search` · Ollama loopback, one tool round. |
+| `routers/system.py` | `/api/health`, `/stats`, `/types`, `/kb`, `GET|POST /platforms`. |
+| `routers/graph.py` · `search.py` · `chat.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search` · Ollama loopback, one tool round, four read-only tools. |
 | `routers/ingest.py` | `/api/ingest` (**returns a job id**), `/upload` (file or folder picker → spool), `/preview` (read-only: size + duplicate), `/env` (what is saved, **never the password**), `/truncate` (destructive), `/verify`, `/prune`, `/jobs/{id}`. |
 | `jobs.py` | The job registry. `start()` runs work on a thread and returns immediately; `status()` reports it. One job at a time. Exists because an ingest holds the store for its whole duration (Relate is single-writer) and every other surface would otherwise fail with `storage locked`. |
 | `mcp/` | **The MCP surface.** `config.py` (two keys, path rule, heartbeat, activity trace), `server.py` (allowlist, `_bind`, ingest guard, `main`), `__main__.py` (`python -m app.mcp`). The shipped command is `relate-comms-mcp` (`pyproject.toml`). §11. |
@@ -107,7 +108,7 @@ back; importing the library must not pull in FastAPI.
 
 React 19 + esbuild. `dist/app.js` is **committed** so a clone runs without npm.
 
-**The UI is its own guide:** [`UIREADME.md`](UIREADME.md) — component map, the five modals,
+**The UI is its own guide:** [`UIREADME.md`](UIREADME.md) — component map, the six modals,
 the activity trace, the badge, and every Cytoscape/fcose trap that cost a day each.
 
 What matters from the backend's side: `theme.js` holds every tunable and only the user's
@@ -118,7 +119,7 @@ compiled into the bundle.
 ## 3. Schema and the tool layer
 
 **Moved to [`SCHEMA.md`](SCHEMA.md)** — the store's data model (every node and edge type,
-the property rules, the locked thread-title format) and the 19-tool registry with its three
+the property rules, the locked thread-title format) and the 20-tool registry with its three
 bindings.
 
 That file is the one to read before writing a query or adding a tool. This one covers the
@@ -322,7 +323,8 @@ python -m sample_writer add --seed 5     # write alongside out/, no clobber
 python -m sample_writer append           # same world, later END (delta testing)
 python -m sample_writer clean            # wipe out/
 
-python -m pytest tests -q        # 594 passed, 10 skipped, 0 failures
+python -m pytest tests -q -m ""   # 654 passed, 10 skipped, ~82 s — the whole suite
+python -m pytest -q              # the fast lane, ~25 s — see tests/README.md
 
 npm install && npm run build     # -> app/static/dist/app.js
 npm run watch                    # rebuild on save, no server
@@ -556,9 +558,10 @@ current.
 | Doc | What it is |
 |---|---|
 | [`TECHREADME.md`](TECHREADME.md) | this file — the pipeline, the modules, the invariants |
-| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the 19-tool registry |
+| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the 20-tool registry |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 | [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
+| [`PARAMS.md`](PARAMS.md) | the chat/KB design record, with verified edit sites |
 
 **Adjacent, current:** [`sample_writer/README.md`](sample_writer/README.md) (every knob and
 the `append` cycle) · [`tests/README.md`](tests/README.md) (payloads, wiring a new format) ·

@@ -365,6 +365,16 @@ export const THEME = {
   /* --------------------------------------------------------------------- chat */
   chat: {
     maxTranscript: 40, // turns kept in localStorage before the oldest is dropped
+    // **What the model sees, which is not the same thing.** The transcript above is
+    // for the user and the Viewer; this is the context window sent to Ollama on every
+    // turn. Budgeted by characters as well as turns, because one `thread_arc` result
+    // is worth more tokens than forty short exchanges — a turn count alone bounds
+    // nothing. On an 8B model with `num_ctx 8192`, 4k chars of history plus the prompt
+    // plus a tool result is already most of the budget.
+    history: {
+      maxTurns: 5,
+      maxChars: 3000,
+    },
   },
 };
 

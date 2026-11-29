@@ -23,6 +23,8 @@ import pytest
 from relate_comms import ingest, tools, writer
 from relate_comms.schema import Chat, IngestResult, Message, make_key
 
+pytestmark = pytest.mark.slow
+
 _BASE = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 
 

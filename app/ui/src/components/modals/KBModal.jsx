@@ -3,19 +3,29 @@ import { formatBytes, formatCount } from "../../lib/format.js";
 import Modal, { useFetch } from "./Modal.jsx";
 
 /**
- * The evidence panel — the hackathon entry (TECHREADME.md §5).
+ * The Knowledge Base — what is in the store, and how this app works.
  *
- * "We withheld 98 phone numbers, 21 emails, 17 card numbers" is the claim, and it
- * has to be visible without opening a settings page. This modal is that claim plus
- * the store's own numbers, so a judge can check them against the graph.
+ * Two halves, one modal, because they answer the same question from different sides:
+ *
+ *   top     the store's own numbers — counts, withheld aliases, platforms, types
+ *   bottom  the app spec — every topic the chat's `kb` tool can read, in full
+ *
+ * **The evidence half is the hackathon entry.** "We withheld 98 phone numbers" is the
+ * claim, and it has to be visible without opening a settings page.
+ *
+ * **The spec half is the same text the AI answers from.** It is collapsed by default:
+ * 14 open sections is a wall of text, and the user came here for one of them. The
+ * version stamp is on screen so a user can tell when the AI is working from a stale
+ * copy — it is the same string the model sees.
  */
-export default function LogModal({ onClose }) {
+export default function KBModal({ onClose }) {
   const health = useFetch(() => api.health(), []);
   const stats = useFetch(() => api.stats(), []);
   const types = useFetch(() => api.types(), []);
+  const kb = useFetch(() => api.kb(), []);
 
   return (
-    <Modal title="Evidence" onClose={onClose} side>
+    <Modal title="Knowledge Base" onClose={onClose} side>
       <h2 className="section">Store</h2>
       {health.loading && <div className="empty">Reading…</div>}
       {health.error && <div className="error">{health.error}</div>}
@@ -105,6 +115,26 @@ export default function LogModal({ onClose }) {
           </div>
         </div>
       )}
+
+      {/* The app spec. Same text the chat's `kb` tool serves, so a user can read what
+          the AI would answer — and notice when the two disagree. */}
+      <h2 className="section">
+        App
+        {kb.data && (
+          <span className="kb-version">
+            {" "}v{kb.data.app_version} · {kb.data.app_spec_date}
+          </span>
+        )}
+      </h2>
+      {kb.loading && <div className="empty">Reading…</div>}
+      {kb.error && <div className="error">{kb.error}</div>}
+      {kb.data &&
+        kb.data.app_sections.map((entry) => (
+          <details key={entry.id} className="kb-section">
+            <summary>{entry.title}</summary>
+            <div className="kb-doc">{entry.doc}</div>
+          </details>
+        ))}
     </Modal>
   );
 }

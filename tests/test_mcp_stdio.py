@@ -21,6 +21,8 @@ pytest.importorskip("mcp")
 from mcp import ClientSession, StdioServerParameters  # noqa: E402
 from mcp.client.stdio import stdio_client  # noqa: E402
 
+pytestmark = pytest.mark.slow
+
 
 def _params(key: str | None, store) -> StdioServerParameters:
     env = dict(os.environ)

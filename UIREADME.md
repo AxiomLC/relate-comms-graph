@@ -36,7 +36,7 @@ app/ui/src/
 `build` runs `build:css` as a second step — before that existed, a new CSS rule silently
 never reached the browser because `index.html` loads `dist/app.css` separately.
 
-### The five modals, and what each owns
+### The six modals, and what each owns
 
 | Modal | Owns |
 |---|---|
@@ -44,8 +44,17 @@ never reached the browser because `index.html` loads `dist/app.css` separately.
 | | **Truncate** empties the graph (and always its `ingested.json`), keeping `identity.json` and the spool. **Spool delete** empties `spool/real/` and keeps the graph. Two buttons, two decisions. |
 | **Canvas** | sort, limit, per-kind visibility radios, hide-silent-threads. Applied on **Re-run layout** |
 | **Gravity** | fcose physics sliders. Same apply model as Canvas |
+| **KB** | the evidence panel (`/api/health`, `/api/stats`, `/api/types`) **plus** the whole app spec from `/api/kb`, one collapsed `<details>` per topic, version-stamped |
 | **Utilities** | platform filter (narrows every surface), embed status, Embed now / Delete embeds |
-| **Log** | static read of `/api/health`, `/api/stats`, `/api/types`. Slated for a generated KB |
+
+**KB sits between Gravity and Utilities in the title bar** — it is reference material, read
+once and left alone, so it belongs with the "look at the app" controls rather than up with
+the actions (AI, Ingest). It replaced the old **Log** button, which showed the same evidence
+half without the spec.
+
+**The KB modal and the chat's `kb` tool are not the same call.** The tool returns one
+section, because a model must never be handed the whole spec; the modal returns all of them,
+because a human is reading. Same data, different truncation — do not merge the two paths.
 
 **Canvas and Gravity hold their values and apply on a button.** They do not write on every
 slider move — that was a double-fetch bug (`App.jsx` watched the filter *and* the modal called

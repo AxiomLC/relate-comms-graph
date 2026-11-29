@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from relate_comms import ingest as ingest_module
 from relate_comms import manifest
+
+pytestmark = pytest.mark.slow
 
 
 def _telegram(path, marker: str):

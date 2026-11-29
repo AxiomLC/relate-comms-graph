@@ -18,6 +18,8 @@ from relate_comms.adapters import telegram
 from relate_comms.paths import spool_dir, fixture
 from relate_comms.schema import make_key
 
+pytestmark = pytest.mark.slow
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DUMMY = str(fixture("telegram", "bulk").parent)

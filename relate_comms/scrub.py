@@ -44,12 +44,19 @@ class Verdict(str, Enum):
 
 
 # Data classes the gate can treat. Values are defaults; a caller may override any.
+#
+# **`attachment_filenames` is KEEP, and that is a correction, not an oversight.** It used
+# to be HIDE, which ran the email regex over the path — and a Telegram photo path is
+# `photos/photo_90000@10-11-2026_12-00-00.jpg`, which looks exactly like an address. Every
+# filename in the store was destroyed to `photos/EMAIL-1`, and 34 fake emails were counted
+# as withheld. A filename is metadata the user needs to find their own file, the bytes are
+# never copied, and the path is not message content. Scrubbing it protected nothing.
 DEFAULT_POLICY: dict[str, Verdict] = {
     "phones": Verdict.HIDE,
     "emails": Verdict.HIDE,
     "addresses": Verdict.HIDE,
     "card_numbers": Verdict.HIDE,
-    "attachment_filenames": Verdict.HIDE,
+    "attachment_filenames": Verdict.KEEP,
 }
 
 # Ordered: longer/more specific patterns first, so an email is not eaten as a name.

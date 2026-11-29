@@ -1,0 +1,122 @@
+"""The Knowledge Base tool — stats plus app documentation, in one call.
+
+The shape is the point: a model asked "how many messages do I have" reads `stats` and
+ignores the sections; a model asked "how do I export my LinkedIn" reads the sections and
+ignores the stats. One call answers either, so the chat prompt never carries the spec.
+
+Two things these tests pin, both of which would fail silently:
+
+1. **The index carries no documents.** If `index()` leaked `doc`, every stats question
+   would pay for 14 documents and `_for_model()` would truncate the result at 4,000 chars
+   — the model would then be reading a cut-off spec instead of a count.
+2. **Every document fits the budget.** A `doc` over ~1,000 chars is silently shortened by
+   the chat's serialiser, and a shortened doc is worse than a short one.
+"""
+from __future__ import annotations
+
+import pytest
+
+from relate_comms import kb, tools
+
+# The chat serialises a tool result at 4,000 chars and states that it truncated. A single
+# document must fit well inside that, or the model reads half an answer.
+DOC_BUDGET = 1000
+
+
+def test_the_index_carries_no_documents():
+    """A stats question must not pay for the whole spec."""
+    for entry in kb.index():
+        assert set(entry) == {"id", "title", "gist"}
+        assert "doc" not in entry
+
+
+def test_every_section_has_a_unique_non_empty_id():
+    ids = [s["id"] for s in kb.SECTIONS]
+    assert len(ids) == len(set(ids))
+    assert all(i.strip() for i in ids)
+
+
+def test_every_document_fits_the_budget():
+    """Over budget means the chat silently truncates it mid-sentence."""
+    for entry in kb.SECTIONS:
+        assert len(entry["doc"]) <= DOC_BUDGET, (
+            f"{entry['id']} is {len(entry['doc'])} chars, over the {DOC_BUDGET} budget"
+        )
+
+
+def test_every_section_has_a_title_and_a_gist():
+    for entry in kb.SECTIONS:
+        assert entry["title"].strip()
+        assert entry["gist"].strip()
+        # A gist is one line — a second line means it is a document in disguise.
+        assert "\n" not in entry["gist"]
+
+
+def test_section_returns_one_document():
+    found = kb.section("linkedin-export")
+    assert found["id"] == "linkedin-export"
+    assert "doc" in found
+    assert "LinkedIn" in found["doc"]
+
+
+def test_section_is_case_and_space_insensitive():
+    """A model that writes `LinkedIn-Export` must not get an error."""
+    assert kb.section("  LinkedIn-Export  ")["id"] == "linkedin-export"
+
+
+def test_an_unknown_section_lists_the_known_ones():
+    """The error has to be actionable — the model retries with an id it was given."""
+    with pytest.raises(tools.ToolError) as caught:
+        kb.section("how-do-i-export")
+
+    message = str(caught.value)
+    assert "no KB section" in message
+    assert "linkedin-export" in message
+
+
+def test_kb_returns_stats_and_the_index(store):
+    """The default call: live stats, the section index, and a version stamp."""
+    payload = kb.kb()
+
+    # The conftest `store` fixture is the three-message WhatsApp chat.
+    assert payload["stats"]["messages"] == 3
+    assert payload["stats"]["as_of"].endswith("Z")
+    assert payload["app_version"] == kb.APP_VERSION
+    assert payload["app_spec_date"] == kb.APP_SPEC_DATE
+    assert len(payload["app_sections"]) == len(kb.SECTIONS)
+    assert all("doc" not in s for s in payload["app_sections"])
+
+
+def test_kb_with_a_section_returns_exactly_that_one(store):
+    payload = kb.kb("privacy")
+
+    assert len(payload["app_sections"]) == 1
+    assert payload["app_sections"][0]["id"] == "privacy"
+    assert "doc" in payload["app_sections"][0]
+    # Stats are still there — the call is one payload, not a mode switch.
+    assert payload["stats"]["messages"] == 3
+
+
+def test_the_tool_wrapper_is_registered_and_read_only():
+    """`kb` is the tool name; `evidence_counts` stays the stats implementation."""
+    assert "kb" in tools.REGISTRY
+    assert tools.REGISTRY["kb"].access is tools.Access.READ
+    assert "evidence_counts" in tools.REGISTRY
+
+    result = tools.kb()
+    assert result["stats"]["messages"] >= 0
+    assert result["app_sections"]
+
+
+def test_the_tool_schema_exposes_only_section():
+    """`section` is the one argument; nothing else may be settable by a model."""
+    schema = tools.REGISTRY["kb"].schema
+    assert list(schema["parameters"]["properties"]) == ["section"]
+    assert schema["parameters"]["required"] == []
+
+
+def test_the_description_tells_a_model_when_to_call_it():
+    """The docstring IS the tool description, so it has to carry the routing rule."""
+    description = tools.REGISTRY["kb"].schema["description"]
+    assert "app itself" in description
+    assert "counts of what is stored" in description

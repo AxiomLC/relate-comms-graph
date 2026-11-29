@@ -1,10 +1,10 @@
 import { useState } from "react";
 import {
+  BookOpen,
   Orbit,
   Palette,
   SlidersHorizontal,
   Sparkles,
-  Terminal,
   Upload,
 } from "lucide-react";
 
@@ -148,9 +148,6 @@ export default function CommandBar({
       >
         <Sparkles size={13} /> AI
       </button>
-      <button className="ghost" onClick={() => onOpenModal("log")} title="Evidence and logs">
-        <Terminal size={13} /> Log
-      </button>
       <button className="ghost" onClick={() => onOpenModal("ingest")} title="Bring in an export">
         <Upload size={13} /> Ingest
       </button>
@@ -171,6 +168,16 @@ export default function CommandBar({
         title="Gravity — force simulation and label threshold, live"
       >
         <Orbit size={13} /> Gravity
+      </button>
+      {/* **KB sits after Gravity and before Utilities.** It is reference material — read
+          once, then left alone — so it belongs beside the other "look at the app"
+          controls rather than up with the actions (AI, Ingest). */}
+      <button
+        className="ghost"
+        onClick={() => onOpenModal("kb")}
+        title="Knowledge Base — what is stored, and how this app works"
+      >
+        <BookOpen size={13} /> KB
       </button>
       {/* Icon only, by request: the title bar is already dense, and this control
           is used far less often than the ones beside it. */}

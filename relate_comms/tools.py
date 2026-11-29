@@ -32,7 +32,7 @@ pass it deliberately for `prune_spool`, and the docstring says so.
 WHAT IS IMPLEMENTED (2026-11-15)
 --------------------------------
 READ   graph_slice, thread_arc, search_messages, message_view,
-       types_present, evidence_counts, run_cypher
+       types_present, evidence_counts, kb, run_cypher
 WRITE  ingest, verify_ingest
 DESTR. prune_spool
 
@@ -1918,6 +1918,26 @@ def evidence_counts() -> dict[str, Any]:
     }
 
 
+def kb(section: str | None = None) -> dict[str, Any]:
+    """Store stats and app documentation, in one call.
+
+    Call this for **any question about the app itself** — how to export a platform, what
+    is scrubbed, how to connect a mailbox, whether the data is safe, how to start it —
+    and for **counts of what is stored** (messages, threads, correspondents,
+    attachments, withheld aliases, per-platform totals).
+
+    Returns `stats` (read from the store now, stamped `as_of`) plus `app_sections`, which
+    is an index of topics by default. Pass `section` with an id from that index to read
+    one topic in full. Read `stats` and ignore the sections, or the reverse — you do not
+    need both.
+    """
+    # Imported here, not at module level: `kb.py` imports `tools` for `evidence_counts`
+    # and `ToolError`, so a top-level import in both directions would be circular.
+    from . import kb as kb_module
+
+    return kb_module.kb(section)
+
+
 # Statements that would mutate the store. The connection is opened read-only, so
 # the engine refuses these anyway — this list exists to turn an engine error into
 # a sentence a model can act on.
@@ -2331,6 +2351,7 @@ def _register_all() -> None:
         (message_view, Access.READ),
         (types_present, Access.READ),
         (evidence_counts, Access.READ),
+        (kb, Access.READ),
         # READ, but it takes `write_enabled` so a write statement can be gated by the
         # surface rather than by the regex alone. The guard is a speed bump; the
         # surface's write toggle is the protection.

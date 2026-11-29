@@ -11,6 +11,8 @@ import pytest
 
 from relate_comms import paths, tools
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture()
 def spool(tmp_path, monkeypatch):

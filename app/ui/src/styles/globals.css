@@ -320,6 +320,49 @@ textarea::placeholder {
   opacity: 0.6;
 }
 
+/* `-auto-` is the exception, not the default path: dashed and muted so the eye reads
+   the four pins first. A solid control beside four solid ones would look like a fifth
+   pin, which is the one thing it is not. */
+.chat-control.auto {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.chat-control option.auto {
+  color: var(--muted);
+}
+
+/* The KB modal's app-spec half. Collapsed by default: 14 open sections is a wall of
+   text, and the user opened this for one of them. */
+.kb-version {
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.kb-section {
+  border-bottom: 1px solid var(--hairline);
+  padding: 6px 0;
+}
+
+.kb-section summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.kb-section summary:hover {
+  color: var(--orange-text, #d97a2b);
+}
+
+.kb-doc {
+  white-space: pre-wrap;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  padding: 6px 0 2px 12px;
+}
+
 .pane-title {
   font-size: 10.5px;
   letter-spacing: 0.08em;

@@ -12,7 +12,7 @@ import Viewer from "./components/Viewer.jsx";
 import CanvasModal from "./components/modals/CanvasModal.jsx";
 import GravityModal from "./components/modals/GravityModal.jsx";
 import IngestModal from "./components/modals/IngestModal.jsx";
-import LogModal from "./components/modals/LogModal.jsx";
+import KBModal from "./components/modals/KBModal.jsx";
 
 import UtilitiesModal from "./components/modals/UtilitiesModal.jsx";
 
@@ -481,7 +481,7 @@ export default function App() {
         </aside>
       </div>
 
-      {modal === "log" && <LogModal onClose={() => setModal(null)} />}
+      {modal === "kb" && <KBModal onClose={() => setModal(null)} />}
       {modal === "ingest" && (
         <IngestModal onClose={() => setModal(null)} onIngested={onIngested} />
       )}

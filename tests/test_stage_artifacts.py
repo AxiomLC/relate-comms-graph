@@ -10,6 +10,8 @@ import pytest
 
 from relate_comms import ingest, paths
 
+pytestmark = pytest.mark.slow
+
 
 def _tree(root, *names):
     for name in names:

@@ -18,6 +18,8 @@ import pytest
 from relate_comms import imap_state, ingest as ingest_module, writer
 from relate_comms.schema import Chat, IngestResult, Message
 
+pytestmark = pytest.mark.slow
+
 
 def _result(platform: str = "email", n: int = 3, day: int = 0) -> IngestResult:
     result = IngestResult(platform=platform, export_path=f"imap://{platform}")

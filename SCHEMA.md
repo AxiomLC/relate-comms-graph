@@ -141,7 +141,7 @@ unknown kind raises rather than falling through to the `person` branch.
 same functions and differ only in *policy*:
 
 ```
-relate_comms/tools.py   REGISTRY — 19 tools, one definition each
+relate_comms/tools.py   REGISTRY — 20 tools, one definition each
         |
         +-- app/routers/*.py     the UI's HTTP routes
         +-- app/routers/chat.py  _CHAT_TOOLS (6, read-only) + platform filter
@@ -151,11 +151,11 @@ relate_comms/tools.py   REGISTRY — 19 tools, one definition each
 **`Tool.schema` is derived from the signature**, in the shape Ollama and MCP both accept.
 A tool's **docstring is its description** — editing it changes what a model sees.
 
-### The 19 tools, by access
+### The 20 tools, by access
 
 | Access | Tools |
 |---|---|
-| **READ** | `graph_slice` `thread_arc` `search_messages` `search_fulltext` `search_vector` `embed_status` `screen_body` `message_view` `types_present` `evidence_counts` `run_cypher` `preview_ingest` `verify_ingest` |
+| **READ** | `graph_slice` `thread_arc` `search_messages` `search_fulltext` `search_vector` `embed_status` `screen_body` `message_view` `types_present` `evidence_counts` `kb` `run_cypher` `preview_ingest` `verify_ingest` |
 | **WRITE** | `embed_messages` `ingest` |
 | **DESTRUCTIVE** | `flush_embeddings` `truncate_store` `prune_spool` `delete_spool` |
 
@@ -178,6 +178,7 @@ flush_embeddings(*, write_enabled=False, confirm=False)   # rebuild, reclaims di
 screen_body(body) -> (keep, reason)   # subject+predicate test, fails open
 message_view(message_key)
 types_present()   evidence_counts()   run_cypher(query, params, *, limit=500, write_enabled=False)
+kb(section=None)   # stats + app-spec index; `section` returns one doc in full
 ingest(...)   preview_ingest(which)   verify_ingest(which)
 truncate_store(...)   prune_spool(older_than_days, ...)   delete_spool(...)
 
@@ -227,15 +228,28 @@ a speed bump.
 
 ### The chat surface
 
-`_CHAT_TOOLS` is **6** tools (`evidence_counts`, `search_vector`, `search_fulltext`,
-`thread_arc`, `message_view`, `run_cypher`) because a local 8B model given 19 overlapping
-options picks the wrong one. **The chat is read-only, permanently** — there is no write
-toggle to flip `ingest` in, and none will be added; writing from a conversational box is the
-one place a misread model turn costs data. `ingest` lives on the Ingest modal and the MCP
-write key instead.
+`_CHAT_TOOLS` is **4** tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher`) because
+a local 8B model given 19 overlapping options picks the wrong one. **The chat is read-only,
+permanently** — there is no write toggle to flip `ingest` in, and none will be added; writing
+from a conversational box is the one place a misread model turn costs data. `ingest` lives on
+the Ingest modal and the MCP write key instead.
 
-**Open defect:** one tool round only, and an empty reply is silent. `_run_turn` pops `tools`
-before the second pass, so `search → thread_arc` can never happen.
+**`thread_arc` and `message_view` are deliberately absent.** Both need a key from a previous
+call, and the chat allows one tool round — the model would have to invent a `thread_key`.
+Opening a thread is the Viewer's job: a result row already calls `/api/thread/{key}` on
+click, deterministically, with no model in the path. **MCP keeps both**, because an IDE agent
+has its own loop and its own history.
+
+**A pinned tool narrows the list to one; it does not bypass the model.** The model still
+reads the user's sentence and writes the arguments — English → Cypher, English → search term,
+English → which KB section. What it stops doing is *choosing* the tool, which is the slow part
+on a CPU-only box. `-auto-` hands the choice back.
+
+**`kb` is one call with two payloads.** `stats` (live, stamped `as_of`) and `app_sections`
+(an index by default, one full document when `section` is passed). A stats question reads
+`stats` and ignores the sections; an app question reads the sections. The prompt carries the
+topic ids so the model can name a section on its first call — the one-round limit makes a
+second call impossible.
 
 **`think: false` is a no-op on `lfm2.5:8b`** — Liquid AI's table says the model cannot switch
 thinking off. What matters is `num_predict` (unset lets reasoning eat the budget and return

@@ -1,6 +1,63 @@
 # tests/
 
-`python -m pytest tests -q` → **501 passed, 10 skipped**, ~71 s.
+## Which tests to run — read this first
+
+**Do not run the whole suite for every edit.** It is 654 tests and ~82 s, and 75 s of that
+is ingest, adapters and subprocesses that a UI, chat, tool-signature or MCP-binding change
+cannot possibly affect. Run the lane that matches what you touched.
+
+```bash
+python -m pytest -q                 # fast lane, ~25 s — the default
+python -m pytest -q -m slow         # only the slow lane
+python -m pytest -q -m ""           # everything, before calling a step done
+```
+
+`addopts = "-m 'not slow'"` in `pyproject.toml` makes the fast lane the default, so a bare
+`pytest` never pays for a world rebuild. `-m ""` is the escape hatch that deselects nothing.
+
+### Pick by what you changed
+
+| You changed | Run | Time |
+|---|---|---|
+| `app/ui/src/**` (any `.jsx`, `.css`, `theme.js`) | **no test exists** — `npm run build` is the check | 2 s |
+| `app/routers/chat.py` | `tests/test_chat.py` | 0.2 s |
+| `relate_comms/tools.py` (search, slice, cypher) | `test_tools.py test_search.py test_cypher_guard.py` | 7 s |
+| `app/mcp/**` | `test_mcp_server.py test_mcp_config.py test_mcp_activity.py` | 1 s |
+| `app/jobs.py` | `test_jobs.py` | 0.2 s |
+| `relate_comms/canon.py` | `test_canon.py test_canon_wiring.py test_products.py` | 6 s |
+| `relate_comms/extract.py` | `test_extract_places.py test_extract_hygiene.py` | 7 s |
+| `relate_comms/link.py` | `test_link.py` | 4 s |
+| `relate_comms/scrub.py` | `test_scrub.py` | 0.1 s |
+| one adapter (`adapters/*.py`) | that adapter's `test_<platform>_ingest.py` | 2 s |
+| `relate_comms/ingest.py` | `test_ingest_pipeline.py test_delta.py test_stage_artifacts.py` | 35 s |
+| `sample_writer/**` | `test_sample_writer.py` | 7 s |
+| **anything in `PARAMS.md`** | the 8-file set below | **8 s** |
+
+**The `PARAMS.md` set** — chat, tools, search, cypher guard, jobs, MCP server/config/activity:
+
+```bash
+python -m pytest -q tests/test_chat.py tests/test_tools.py tests/test_search.py \
+  tests/test_cypher_guard.py tests/test_jobs.py tests/test_mcp_server.py \
+  tests/test_mcp_config.py tests/test_mcp_activity.py
+```
+
+127 tests, 8 s. None of them touches an adapter, an extractor or the sample world.
+
+### The rule
+
+1. **Targeted file(s) while iterating.** Seconds, not minutes.
+2. **`pytest -q` (fast lane) before you call a step done.** 25 s.
+3. **`pytest -q -m ""` before a rebuild, a release, or a change to `ingest.py`,
+   `writer.py`, `canon.py`, `extract.py` or `link.py`.** Those are the files where a
+   change in one place breaks a test three files away.
+
+**Why 25 s and not 5 s:** almost all of the fast lane is import time — `relate_comms.tools`
+pulls in `extract` → `spacy` → `torch`, ~2.1 s per process. Every individual test in the
+lane is under 0.6 s. The cost is startup, not tests.
+
+---
+
+`python -m pytest tests -q -m ""` → **654 passed, 10 skipped**, ~82 s.
 
 Two kinds of test live here, and they answer different questions:
 
@@ -76,8 +133,8 @@ it pins "we do not guess".
 
 ## Speed
 
-The suite is ~88 s, dominated by `spacy.load` and by whole-world generation, not by test
-count. Two rules keep it there:
+The full suite is ~82 s, dominated by `spacy.load` and by whole-world generation, not by
+test count. Two rules keep it there:
 
 - **Never call `spacy.load` in a test.** Use `extract._ensure_model()` (cached per
   process), or a module-scoped fixture. A bare `spacy.load` costs ~1 s each time.

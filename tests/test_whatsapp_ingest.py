@@ -21,6 +21,8 @@ from relate_comms import writer
 from relate_comms.adapters import whatsapp, whatsapp_html
 from relate_comms.paths import spool_dir
 
+pytestmark = pytest.mark.slow
+
 # The sample world the app generates, committed to `spool/real/`. The HTML dialect is
 # what the generator writes, so `whatsapp_html` reads it — `whatsapp.parse` expects a
 # native `chat.txt`, which this archive does not contain.

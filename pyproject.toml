@@ -58,6 +58,23 @@ include = ["relate_comms*", "app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# **Two lanes, and the fast one is the default.**
+#
+# `slow` marks anything that builds a store from scratch, reads `spool/real/`, or
+# spawns a subprocess: the adapters, the ingest pipeline, sample_writer, MCP stdio.
+# Those are ~75 s of the suite and none of them can be affected by a change to the
+# chat, a modal, a tool signature or an MCP binding.
+#
+#   python -m pytest -q              # fast lane, ~10 s — use while iterating
+#   python -m pytest -q -m slow      # only the slow lane
+#   python -m pytest -q -m ""        # everything, before calling a step done
+#
+# `-m ""` is the escape hatch: an empty marker expression deselects nothing, which
+# is how you ask for the whole suite without editing this file.
+markers = [
+    "slow: builds a store, reads spool/real/, or spawns a process (~75 s)",
+]
+addopts = "-m 'not slow'"
 
 [tool.ruff]
 line-length = 100

@@ -12,6 +12,8 @@ Three things this file must get right:
 
 The tool loop is deliberately small: one round of tool calls, then a final answer.
 A local 8B model that is allowed to chain ten tool calls will chain ten tool calls.
+That is affordable here because every tool in `_CHAT_TOOLS` is self-sufficient — none
+needs a key from a previous call, so one round is enough.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import httpx
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from relate_comms import kb as kb_module
 from relate_comms import models, tools
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -31,54 +34,59 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 TIMEOUT = httpx.Timeout(connect=3.0, read=180.0, write=10.0, pool=3.0)
 
-# Tools the chat may call. Read-only by default; write tools are added only when the
-# user has flipped the toggle, and `prune_spool` is never offered — a model must not
-# be one word away from deleting the user's downloads.
-# Fewer tools, better selection. A local model given seven overlapping options picks
-# the wrong one; given six distinct ones it mostly does not. `types_present` is
-# deliberately absent — the prompt no longer mentions it either.
+# Tools the chat may call. **Four, and every one of them is self-sufficient.**
+#
+# Fewer tools, better selection: a local 8B model given seven overlapping options picks
+# the wrong one; given four distinct ones it mostly does not.
+#
+# **`thread_arc` and `message_view` are deliberately absent.** Both need a key from a
+# previous call, which the chat's single tool round cannot supply — the model would have
+# to invent a `thread_key`. Opening a thread is the Viewer's job: a result row already
+# calls `/api/thread/{key}` on click, deterministically, with no model in the path. MCP
+# keeps both, because an IDE agent has its own loop and its own history (§11).
+#
+# `graph_slice` is absent for a different reason: it is the canvas payload (1,546 nodes),
+# not something an 8B model can read. `run_cypher` covers structural questions.
+# `types_present` is absent because the prompt never mentions it.
 _CHAT_TOOLS = (
-    "evidence_counts", "search_vector", "search_fulltext", "thread_arc",
-    "message_view", "run_cypher",
+    "kb", "search_vector", "search_fulltext", "run_cypher",
 )
-
-# `graph_slice` is deliberately absent: it is the canvas payload (1,546 nodes), not
-# something an 8B model can read. `run_cypher` covers structural questions.
 
 # Tool results are fed back to the model as text. A 1,546-node slice or 200 message
 # bodies will blow the context and the model starts answering a different question.
 MAX_TOOL_CHARS = 4000
 
-SYSTEM_PROMPT = """You answer questions about the user's own message history, which is \
+# **The KB topic ids, in the prompt.** The chat allows one tool round, so the model
+# cannot call `kb()` for the index and then `kb(section=...)` for the document — it has
+# to name the section on the first call. Listing the ids costs ~150 chars and removes
+# the need for a second round entirely.
+#
+# Built from `kb.index()` rather than typed out, so adding a section to `kb.py` cannot
+# leave the prompt pointing at a topic that no longer exists.
+_KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
+
+SYSTEM_PROMPT = f"""You answer questions about the user's own message history, which is \
 stored as a graph in a local database.
 
-WHICH TOOL TO USE
-- "how many messages / threads / people do I have" -> evidence_counts
-- "find messages about X"                         -> search_vector FIRST
-- the user misspells a name or word                -> search_vector (it tolerates \
-slips; search_fulltext does not)
-- an exact word or phrase, or search_vector says \
-no embeddings exist                              -> search_fulltext
-- "show me the conversation with X"               -> search_vector first, then \
-thread_arc with the thread_key it returns
-- "what did they say" (one message)               -> message_view
-- anything structural the tools above cannot do   -> run_cypher
+WHICH TOOL
+- about the APP (how to export, what is scrubbed, is it safe, how to start) -> kb
+  topics: {_KB_TOPICS}
+  pass section=<id> to read one in full; no section returns the index plus store stats
+- about the DATA (who, when, how many, show me) -> search_vector first
+- an exact word or phrase, or search_vector says no embeddings -> search_fulltext
+- anything structural the tools cannot do -> run_cypher
 
-search_vector is semantic: it matches meaning, so "money I owe someone" works. \
-search_fulltext is BM25: it matches exact words, so it is better for a rare \
-term or a quoted phrase. Prefer search_vector unless it fails.
-
-Never call thread_arc without a real thread_key. If you do not have one, search \
-first.
+search_vector matches meaning ("money I owe someone"); search_fulltext matches exact \
+words. Prefer search_vector unless it fails.
 
 RULES
 - Use the tools. Do not guess at counts, names or dates.
-- The store is whole. Never claim a conversation does not exist because a UI filter \
-is on; you can see everything.
-- If a tool returns `truncated: true`, say the answer is partial and give the number \
-you actually saw.
-- Message bodies may contain aliases like PHONE-1 or EMAIL-2. Those are redacted \
-values, not typos. Do not try to guess what they were.
+- The store is whole. A UI filter does not hide anything from you.
+- If a tool returns truncated: true, say the answer is partial and give the number you \
+saw.
+- Aliases like PHONE-1 are redacted values, not typos.
+- If you cannot tell whether the user means the app or their data, ask one short \
+question.
 - Be brief. The user is looking at a graph, not reading an essay."""
 
 
@@ -91,8 +99,9 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     messages: list[ChatMessage] = Field(default_factory=list)
     model: str | None = None
-    # A tool the user pinned in the UI. `None`/"auto" = the model picks; any real
-    # name = called directly, no decision pass. Read tools only, enforced by `_call_tool`.
+    # A tool the user pinned in the UI. `None`/"auto" = the model picks; any real name
+    # = the model is offered **only that tool** and still writes its arguments. Read
+    # tools only, enforced by `_call_tool`.
     tool: str | None = None
 
 
@@ -135,13 +144,34 @@ def chat(request: ChatRequest) -> dict:
     model = models.pick("chat", request.model)
     allowed = list(_CHAT_TOOLS)
 
+    # **A pin narrows the tool list; it does not bypass the model.** The model still
+    # reads the user's sentence and still writes the arguments — English -> Cypher,
+    # English -> search term. What it stops doing is *choosing* the tool, which is the
+    # slow, error-prone part on a CPU-only box. A pin that called the tool with the raw
+    # typed text would be the search box with extra steps.
+    pinned = request.tool if request.tool and request.tool != "auto" else None
+    if pinned:
+        if pinned not in allowed:
+            raise tools.ToolError(f"tool {pinned!r} is not available in this session")
+        allowed = [pinned]
+
     messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += [{"role": m.role, "content": m.content} for m in request.messages]
     messages.append({"role": "user", "content": request.message})
+    if pinned:
+        # Without this a weak model offered a single tool may still answer in prose,
+        # because it never found a tool to *choose*.
+        messages.append({
+            "role": "system",
+            "content": (
+                f"The user has chosen `{pinned}`. Use it. Write its arguments from "
+                "their message."
+            ),
+        })
 
     trace: list[dict[str, Any]] = []
     try:
-        reply = _run_turn(model, messages, allowed, trace, request.tool)
+        reply = _run_turn(model, messages, allowed, trace)
     except httpx.ConnectError:
         raise tools.ToolError(
             f"Ollama is not reachable at {OLLAMA_HOST}. "
@@ -165,6 +195,18 @@ def chat(request: ChatRequest) -> dict:
     except httpx.HTTPError as exc:
         raise tools.ToolError(f"Ollama request failed: {type(exc).__name__}: {exc}") from exc
 
+    # **An empty reply is a failure, not a blank bubble.** `lfm2.5:8b` is a thinking
+    # model that cannot switch the chain off; when `num_predict` runs out mid-thought
+    # the content is a `<think\u200b>` block and nothing else, and `_strip_thinking`
+    # correctly reduces it to "". Returning that as a reply put an empty assistant
+    # turn in the transcript with no error, which reads as the app being broken.
+    # The guard lives here, not in `_run_turn`, so it covers the pinned path too.
+    if not reply.strip():
+        raise tools.ToolError(
+            "The model returned no answer — it was probably cut off mid-reasoning. "
+            "Try again, or pin a tool in the dropdown."
+        )
+
     return {"reply": reply, "tool_calls": trace, "model": model}
 
 
@@ -173,24 +215,22 @@ def _run_turn(
     messages: list[dict[str, Any]],
     allowed: list[str],
     trace: list[dict[str, Any]],
-    pinned_tool: str | None = None,
 ) -> str:
     """Ask the model; if it calls tools, run them and ask once more.
 
     One tool round only. A local model given an unbounded loop will keep calling
-    tools until the context runs out, and the user is waiting.
+    tools until the context runs out, and the user is waiting. The limit is not a
+    limitation here: every tool in `_CHAT_TOOLS` is self-sufficient, so nothing needs
+    a key from a previous call.
 
     **The chat is read-only, permanently.** It has never had a UI write toggle, so
     `_CHAT_TOOLS` is the whole surface — there is no branch here that could grant
     `ingest`, and none should be added. Writing from a conversational box is the one
     place a misread model turn costs data.
 
-    **`pinned_tool` skips the decision pass.** When the user picks a tool in the UI,
-    the model is not asked to choose — it did, by the human. `search_fulltext` and
-    `search_messages` take a `query`, so the user's message becomes that argument;
-    other read tools are called with no arguments. This is the fast path: one
-    deterministic call instead of the thinking chain a local model spends on every
-    choice. `"auto"` or `None` is the normal two-pass path.
+    **A pinned tool arrives as a one-item `allowed` list**, not as a separate code
+    path. That is deliberate: one path means a pin cannot drift away from the normal
+    turn, and every pin works because the model writes the arguments either way.
     """
     payload = {
         "model": model,
@@ -201,23 +241,6 @@ def _run_turn(
         "options": models.OPTIONS,
         "tools": [_ollama_tool(name) for name in allowed],
     }
-
-    # Fast path: a human pinned the tool. No model turn to choose it.
-    if pinned_tool and pinned_tool != "auto":
-        if pinned_tool not in allowed:
-            raise tools.ToolError(f"tool {pinned_tool!r} is not available in this session")
-        query = messages[-1]["content"] if messages else ""
-        args: dict[str, Any] = {}
-        if pinned_tool in {"search_fulltext", "search_messages", "search_vector"}:
-            args["query"] = query
-        result = _call_tool(pinned_tool, args, allowed)
-        trace.append({"name": pinned_tool, "args": args, "result": result})
-        reply_in = dict(messages[-1])
-        reply_in.update({"role": "tool", "content": _for_model(pinned_tool, result)})
-        payload["messages"] = [*messages, reply_in]
-        payload.pop("tools", None)
-        final = _post(payload)
-        return _strip_thinking((final.get("message") or {}).get("content") or "")
 
     data = _post(payload)
     message = data.get("message") or {}

@@ -120,3 +120,52 @@ def test_input_result_is_not_mutated():
     before = _result(["call +1 (917) 400-4025"])
     S.scrubbed_copy(before)
     assert before.messages[0].body == "call +1 (917) 400-4025"
+
+
+# ------------------------------------------------------- attachment filenames
+
+
+def _with_attachment(path: str) -> IngestResult:
+    from relate_comms.schema import AttachmentRef
+
+    result = _result(["see the photo"])
+    result.attachments.append(AttachmentRef(
+        platform="whatsapp", chat_id="c1", message_id="0", path=path,
+    ))
+    return result
+
+
+def test_an_attachment_filename_is_not_scrubbed():
+    """A Telegram photo path looks like an email address, and used to be destroyed.
+
+    `photos/photo_90000@10-11-2026_12-00-00.jpg` matches the email regex exactly, so
+    every filename in the store became `photos/EMAIL-1` and 34 fake emails were counted
+    as withheld. A filename is metadata the user needs to find their own file; the bytes
+    are never copied and the path is not message content.
+    """
+    path = "photos/photo_90000@10-11-2026_12-00-00.jpg"
+    result, report, _ = S.scrub_result(_with_attachment(path))
+
+    assert result.attachments[0].path == path
+    assert report.hidden.get("emails") is None
+
+
+def test_a_real_email_in_a_body_is_still_hidden():
+    """The filename exemption must not weaken the body gate."""
+    result, report, _ = S.scrub_result(_result(["write to alice@example.com"]))
+
+    assert "alice@example.com" not in result.messages[0].body
+    assert "EMAIL-1" in result.messages[0].body
+    assert report.hidden.get("emails") == 1
+
+
+def test_attachment_scrubbing_is_still_available_as_a_policy():
+    """KEEP is the default, not the only option — a caller may still ask for HIDE."""
+    path = "photos/photo_90000@10-11-2026_12-00-00.jpg"
+    result, report, _ = S.scrub_result(
+        _with_attachment(path),
+        policy={"attachment_filenames": S.Verdict.HIDE},
+    )
+
+    assert result.attachments[0].path != path
+    assert report.hidden.get("emails") == 1

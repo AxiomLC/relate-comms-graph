@@ -10,6 +10,8 @@ import pytest
 
 from relate_comms import ingest, paths
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture()
 def spool(tmp_path, monkeypatch):

@@ -24,6 +24,8 @@ from relate_comms import paths, writer
 from relate_comms.sample_data import build as build_module
 from relate_comms.schema import Chat, IngestResult, Message, make_key
 
+pytestmark = pytest.mark.slow
+
 
 def _make_sample(root: Path) -> None:
     """Write the generated sample payloads (gitignored, reproducible)."""

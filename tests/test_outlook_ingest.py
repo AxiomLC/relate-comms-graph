@@ -17,6 +17,8 @@ import pytest
 from relate_comms import ingest as ingest_module
 from relate_comms.adapters import outlook_pst
 
+pytestmark = pytest.mark.slow
+
 pytest.importorskip("pypff", reason="libpff-python is required to read .pst files")
 
 # A `.pst` cannot be generated in pure Python — libpff reads the container format but

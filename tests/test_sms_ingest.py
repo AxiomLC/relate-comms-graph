@@ -16,6 +16,8 @@ import pytest
 
 from relate_comms.adapters import sms
 
+pytestmark = pytest.mark.slow
+
 # The sample world the app itself generates, not a personal export. It is a realistic
 # Android `SMS Backup & Restore` download — the same shape a phone produces — and it is
 # committed to `spool/real/`, so these tests run on any clone.

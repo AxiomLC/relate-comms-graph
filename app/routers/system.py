@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from relate_comms import kb as kb_module
 from relate_comms import tools
 
 from app.mcp import config as mcp_config
@@ -61,6 +62,24 @@ def activity() -> dict:
 def stats() -> dict:
     """The evidence panel: counts, withheld aliases, non-text kinds, platforms."""
     return tools.evidence_counts()
+
+
+@router.get("/kb")
+def kb() -> dict:
+    """The whole Knowledge Base, for the KB modal.
+
+    **This is not the tool.** `tools.kb(section=…)` returns one document, because a model
+    must never be handed the whole spec — it would blow the context and the model would
+    answer from a truncated copy. A human reading a modal wants all of them, so this
+    returns every section with its `doc` and no `section` argument.
+
+    Same data, different truncation. Do not "simplify" the two into one path.
+    """
+    payload = tools.kb()
+    payload["app_sections"] = [
+        {**entry, "doc": entry["doc"]} for entry in kb_module.SECTIONS
+    ]
+    return payload
 
 
 @router.get("/types")

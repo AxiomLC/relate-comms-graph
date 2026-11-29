@@ -12,6 +12,8 @@ import pytest
 
 from relate_comms import manifest, paths, tools
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture()
 def sandbox(tmp_path, monkeypatch):

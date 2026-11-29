@@ -14,6 +14,8 @@ import pytest
 from app.mcp import config, server
 from relate_comms import tools
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture()
 def mcp_sandbox(tmp_path, monkeypatch):

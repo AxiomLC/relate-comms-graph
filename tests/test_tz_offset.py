@@ -24,6 +24,8 @@ from relate_comms import identity, ingest as ingest_module, writer
 from relate_comms.adapters import whatsapp
 from relate_comms.schema import Chat, IngestResult, Message
 
+pytestmark = pytest.mark.slow
+
 _BASE = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
 
 

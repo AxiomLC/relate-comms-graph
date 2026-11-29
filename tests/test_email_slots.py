@@ -10,6 +10,8 @@ import pytest
 
 from relate_comms.adapters import email_imap
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):

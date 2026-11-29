@@ -19,6 +19,8 @@ import pytest
 from relate_comms import ingest as ingest_module
 from relate_comms.adapters import whatsapp, whatsapp_html
 
+pytestmark = pytest.mark.slow
+
 # A minimal page in the exporter's shape: header, day separator, rows.
 PAGE = """<!DOCTYPE html><html><body><div class="wrap">
 <div class="hd">{title}<small>{meta}</small></div><div class="msgs">
