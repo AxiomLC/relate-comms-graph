@@ -153,6 +153,10 @@ export const api = {
 
   chatHealth: () => request("/api/chat/health"),
 
+  // The boot self-check. The server runs the checks on request, so there is no file to
+  // poll and no chance of showing a previous boot's answer.
+  selfcheck: () => request("/api/selfcheck"),
+
   // The whole Knowledge Base, for the KB modal. The chat's `kb` tool returns one
   // section; this returns all of them, because a human is reading.
   kb: () => request("/api/kb"),

@@ -58,6 +58,27 @@ REM  all. esbuild takes about a second, so always building is simpler and correc
 REM
 REM  dist/app.js is committed, so a clone with no Node still runs — it just uses
 REM  whatever bundle is on disk.
+REM
+REM  **The self-check runs FIRST, and the build runs after it.** They are not
+REM  parallel because batch cannot do that without a second window, and the check is
+REM  ~3 s against a ~1 s build — sequencing costs nothing worth having. The page's own
+REM  boot log re-runs the same checks in the browser, so the visual part is never
+REM  waiting on this.
+REM
+REM  A critical failure stops here. The failures it catches are the ones where
+REM  "keep going" means your messages are exposed while you read the warning. To
+REM  override deliberately: python -m app --port 8100 --allow-unsafe
+python scripts\selfcheck.py --quiet
+if errorlevel 1 (
+  echo.
+  echo   [X] The self-check found a critical problem. The app did not start.
+  echo       Run this to see every check:
+  echo         python scripts\selfcheck.py
+  echo.
+  pause
+  exit /b 1
+)
+
 where npm >nul 2>&1
 if errorlevel 1 (
   if not exist "app\static\dist\app.js" (

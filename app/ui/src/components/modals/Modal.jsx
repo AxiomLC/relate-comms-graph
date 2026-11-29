@@ -9,7 +9,7 @@ import { X } from "lucide-react";
  * watching the graph, so it must not sit on top of the thing it is changing.
  */
 export default function Modal({
-  title, onClose, children, footer, wide = false, side = false,
+  title, onClose, children, footer, wide = false, side = false, left = false,
 }) {
   useEffect(() => {
     const onKey = (event) => {
@@ -21,13 +21,13 @@ export default function Modal({
 
   return (
     <div
-      className={`modal-backdrop${side ? " side" : ""}`}
+      className={`modal-backdrop${side ? " side" : ""}${left ? " left" : ""}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
-        className={`modal${wide ? " wide" : ""}${side ? " side" : ""}`}
+        className={`modal${wide ? " wide" : ""}${side ? " side" : ""}${left ? " left" : ""}`}
         role="dialog"
         aria-modal="true"
       >

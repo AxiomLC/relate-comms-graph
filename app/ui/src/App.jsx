@@ -5,6 +5,7 @@ import { loadTheme, saveTheme } from "./config/theme.js";
 import { useViewerStack } from "./lib/useViewerStack.js";
 
 import { ActivityLog, useActivity } from "./components/ActivityLog.jsx";
+import BootLog from "./components/BootLog.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
 import CommandBar from "./components/CommandBar.jsx";
 import GraphCanvas from "./components/GraphCanvas.jsx";
@@ -13,6 +14,7 @@ import CanvasModal from "./components/modals/CanvasModal.jsx";
 import GravityModal from "./components/modals/GravityModal.jsx";
 import IngestModal from "./components/modals/IngestModal.jsx";
 import KBModal from "./components/modals/KBModal.jsx";
+import SelfCheckModal from "./components/modals/SelfCheckModal.jsx";
 
 import UtilitiesModal from "./components/modals/UtilitiesModal.jsx";
 
@@ -57,6 +59,9 @@ export default function App() {
   // The full platform rows, for the Canvas modal's view-only cluster toggle.
   // `platforms` above is only the badge summary.
   const [platformRows, setPlatformRows] = useState({ rows: [] });
+  // The boot log. `true` on first paint, then the overlay fades itself out. It never
+  // gates anything: the graph, the store and the canvas all load in parallel behind it.
+  const [booting, setBooting] = useState(true);
 
   const canvasRef = useRef(null);
   const viewer = useViewerStack();
@@ -512,6 +517,17 @@ export default function App() {
       )}
       {modal === "utilities" && (
         <UtilitiesModal onClose={() => setModal(null)} onChanged={onPlatformsChanged} />
+      )}
+      {modal === "selfcheck" && <SelfCheckModal onClose={() => setModal(null)} />}
+
+      {/* The boot log is an overlay, not a gate: everything above has already started
+          loading behind it. It lingers three seconds on a pass, waits to be dismissed on
+          a failure, and its "view log" button opens the durable record. */}
+      {booting && (
+        <BootLog
+          onDone={() => setBooting(false)}
+          onViewLog={() => setModal("selfcheck")}
+        />
       )}
     </div>
   );

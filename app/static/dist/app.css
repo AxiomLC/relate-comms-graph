@@ -298,6 +298,203 @@ textarea::placeholder {
   color: var(--muted);
   padding: 6px 0 2px 12px;
 }
+.bootlog {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: rgb(5 7 10 / 0.55);
+  transition: opacity 0.4s ease;
+}
+.bootlog.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.bootlog-inner {
+  width: min(560px, 88vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 22px 26px;
+  background: rgb(10 13 18 / 0.97);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 10px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.6);
+  font-family:
+    ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+  font-size: 12.5px;
+}
+.bootlog-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.bootlog-title {
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.bootlog-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.bootlog-line {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  animation: bootlog-in 0.18s ease-out;
+}
+@keyframes bootlog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.bootlog-mark {
+  width: 12px;
+  flex: none;
+  text-align: center;
+}
+.bootlog-line.good .bootlog-mark {
+  color: #4caf50;
+}
+.bootlog-line.warn .bootlog-mark,
+.bootlog-line.warn .bootlog-text {
+  color: #d97a2b;
+}
+.bootlog-line.bad .bootlog-mark,
+.bootlog-line.bad .bootlog-text {
+  color: #d9534f;
+}
+.bootlog-text {
+  color: var(--text);
+}
+.bootlog-detail {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  padding-left: 2px;
+}
+.bootlog-foot {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bootlog-verdict {
+  font-size: 12px;
+}
+.bootlog-verdict.good {
+  color: #4caf50;
+}
+.bootlog-verdict.bad {
+  color: #d9534f;
+}
+.bootlog-dismiss {
+  margin-left: auto;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  padding: 4px 14px;
+  cursor: pointer;
+}
+.bootlog-dismiss:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.bootlog-dismiss.danger {
+  border-color: #d9534f;
+  color: #d9534f;
+}
+.bootlog-dismiss.danger:hover {
+  background: rgb(217 83 79 / 0.15);
+}
+.selfcheck-verdict {
+  font-size: 11px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 10px;
+}
+.selfcheck-verdict.good {
+  color: #4caf50;
+}
+.selfcheck-verdict.bad {
+  color: #d9534f;
+}
+.selfcheck-row {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.selfcheck-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.selfcheck-mark {
+  width: 12px;
+  flex: none;
+  text-align: center;
+}
+.selfcheck-row.good .selfcheck-mark {
+  color: #4caf50;
+}
+.selfcheck-row.warn .selfcheck-mark,
+.selfcheck-row.warn .selfcheck-title {
+  color: #d97a2b;
+}
+.selfcheck-row.bad .selfcheck-mark,
+.selfcheck-row.bad .selfcheck-title {
+  color: #d9534f;
+}
+.selfcheck-title {
+  font-size: 11.5px;
+  color: var(--text);
+}
+.selfcheck-ms {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.selfcheck-detail {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 2px 0 0 19px;
+}
+.selfcheck-why {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 3px 0 0 19px;
+  font-style: italic;
+}
+.selfcheck-source {
+  font-size: 9.5px;
+  color: var(--muted);
+  padding: 3px 0 0 19px;
+  opacity: 0.8;
+}
+.selfcheck-source code {
+  font-family:
+    ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+}
 .pane-title {
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -854,6 +1051,16 @@ textarea::placeholder {
   border-bottom: 0;
   pointer-events: auto;
   box-shadow: -18px 0 48px rgb(0 0 0 / 0.55);
+}
+.modal-backdrop.side.left {
+  justify-content: flex-start;
+}
+.modal.side.left {
+  width: 25vw;
+  min-width: 300px;
+  border-right: 1px solid var(--blue-line);
+  border-left: 0;
+  box-shadow: 18px 0 48px rgb(0 0 0 / 0.55);
 }
 .kv-pair {
   display: grid;

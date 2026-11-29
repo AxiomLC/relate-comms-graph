@@ -64,6 +64,47 @@ def stats() -> dict:
     return tools.evidence_counts()
 
 
+@router.get("/selfcheck")
+def selfcheck() -> dict:
+    """The boot self-check, for the page's own boot log.
+
+    **Runs the checks, does not read a file.** The page may load before `start.bat`'s
+    run has finished, and a stale file would show yesterday's answer as today's. The
+    whole suite is ~3 s, most of it importing the app, which has already happened by
+    the time this route answers.
+
+    A crash inside the checker returns a report with one failed check rather than a
+    500 — the boot log must always have something to draw.
+    """
+    try:
+        from scripts.selfcheck import run
+
+        report = run()
+        return {
+            "ok": report.ok,
+            "ms": report.ms,
+            "started": report.started,
+            "checks": [
+                {
+                    "id": c.id, "title": c.title, "severity": c.severity,
+                    "ok": c.ok, "detail": c.detail, "ms": c.ms,
+                    "source": c.source, "why": c.why,
+                }
+                for c in report.checks
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001 - the log must always render
+        return {
+            "ok": False,
+            "ms": 0,
+            "started": "",
+            "checks": [{
+                "id": "selfcheck", "title": "Self-check", "severity": "critical",
+                "ok": False, "detail": f"crashed: {type(exc).__name__}: {exc}", "ms": 0,
+            }],
+        }
+
+
 @router.get("/kb")
 def kb() -> dict:
     """The whole Knowledge Base, for the KB modal.

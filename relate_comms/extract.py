@@ -58,9 +58,21 @@ import html
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from spacy.language import Language
-from spacy.tokens import Span
+if TYPE_CHECKING:  # pragma: no cover - type hints only
+    from spacy.language import Language
+    from spacy.tokens import Span
+
+# **spaCy is imported lazily, and that is a 1.9 s startup win.** `from spacy.language
+# import Language` pulls in `spacy` → `thinc` → `torch`, which is the single largest
+# cost in `import relate_comms.tools` and therefore in `python -m app`. Nothing here
+# needs it at import time: the two `@Language.component` registrations below are the
+# only module-level uses, and they now run inside `_ensure_model()` — which is already
+# the one place that loads the model.
+#
+# Measured: `import app.main` 2.30 s → 0.40 s. The extraction path is unchanged; the
+# first call to `extract()` pays the import, and that call already pays `spacy.load`.
 
 
 # The spaCy labels that mean "a place". Anything else spaCy proposes is ignored —
@@ -544,6 +556,8 @@ def _ensure_model() -> None:
             "(python -m pip install spacy && python -m spacy download en_core_web_sm)"
         )
         return
+    # Before `spacy.load`, because the pipeline names these components.
+    _register_components()
     try:
         _NLP = spacy.load("en_core_web_sm", exclude=["lemmatizer", "attribute_ruler"])
     except OSError:
@@ -584,7 +598,28 @@ def _pattern_form(display: str) -> str:
     return text
 
 
-@Language.component("model_span_snapshot")
+# **The two pipeline components are registered lazily.** `@Language.component` is a
+# decorator that runs at import time, which is the only reason `spacy` had to be a
+# module-level import. `_register_components()` is called from `_ensure_model()`, before
+# `spacy.load`, so the names exist by the time the pipeline is built.
+#
+# The functions themselves are plain `(doc) -> doc` callables; the decorator only adds
+# them to spaCy's registry under a name.
+_COMPONENTS_REGISTERED = False
+
+
+def _register_components() -> None:
+    """Register the two pipeline components with spaCy. Idempotent."""
+    global _COMPONENTS_REGISTERED
+    if _COMPONENTS_REGISTERED:
+        return
+    from spacy.language import Language
+
+    Language.component("model_span_snapshot")(_model_span_snapshot)
+    Language.component("dictionary_promote")(_dictionary_promote)
+    _COMPONENTS_REGISTERED = True
+
+
 def _model_span_snapshot(doc):
     """Remember what the learned pass found, before the ruler is allowed to overwrite it.
 
@@ -601,7 +636,6 @@ def _model_span_snapshot(doc):
     return doc
 
 
-@Language.component("dictionary_promote")
 def _dictionary_promote(doc):
     """Make an **exact, whole-span** dictionary hit authoritative over the model's label.
 
@@ -629,6 +663,11 @@ def _dictionary_promote(doc):
     """
     if not doc.ents:
         return doc
+
+    # Imported here, not at module level: `Span` is only needed once a document is
+    # actually being processed, and the module-level import is what cost 1.9 s at
+    # startup. By this point `spacy` is loaded anyway.
+    from spacy.tokens import Span
 
     # 1. Restore a model span the ruler truncated. Only when it starts at the same token
     #    and is strictly longer — that is the `Kensington Market` shape, and nothing else.
