@@ -39,6 +39,74 @@ def test_every_check_has_an_id_title_and_severity():
         assert check.severity in {selfcheck.CRITICAL, selfcheck.WARN, selfcheck.INFO}
 
 
+# ------------------------------------------------- keep_alive, which was inverted
+
+
+def test_a_finite_keep_alive_passes_the_check():
+    """**The bug this pins (2026-11-30).** The check used to fail unless
+    `KEEP_ALIVE == -1`, so switching to `"5m"` — which lets a 5-6 GB model leave RAM after
+    five idle minutes — raised a warning at startup and pointed the reader at the worse
+    configuration. A finite value is correct for a desktop app.
+    """
+    from relate_comms import models
+
+    original = models.KEEP_ALIVE
+    try:
+        for value in ("5m", "30m", 300):
+            models.KEEP_ALIVE = value
+            ok, detail = selfcheck.check_model_options()
+            assert ok, detail
+            assert str(value) in detail
+    finally:
+        models.KEEP_ALIVE = original
+
+
+def test_a_never_evict_setting_is_allowed_but_named():
+    """`-1` is legal for a batch run; it must not be the *required* value, and the
+    detail has to say what it costs so the reader is not surprised by the RAM."""
+    from relate_comms import models
+
+    original = models.KEEP_ALIVE
+    try:
+        models.KEEP_ALIVE = -1
+        ok, detail = selfcheck.check_model_options()
+    finally:
+        models.KEEP_ALIVE = original
+
+    assert ok
+    assert "stays in RAM" in detail
+
+
+def test_an_unset_keep_alive_fails():
+    from relate_comms import models
+
+    original = models.KEEP_ALIVE
+    try:
+        models.KEEP_ALIVE = None
+        ok, detail = selfcheck.check_model_options()
+    finally:
+        models.KEEP_ALIVE = original
+
+    assert not ok
+    assert "unset" in detail
+
+
+def test_an_unset_num_predict_still_fails():
+    """Independent of keep_alive: this is the empty-reply bug."""
+    from relate_comms import models
+
+    original = dict(models.OPTIONS)
+    try:
+        models.OPTIONS.pop("num_predict", None)
+        ok, detail = selfcheck.check_model_options()
+    finally:
+        models.OPTIONS.clear()
+        models.OPTIONS.update(original)
+
+    assert not ok
+    assert "num_predict" in detail
+
+
 def test_the_bind_check_reads_code_not_comments():
     """`__main__.py`'s docstring mentions `0.0.0.0:8000` while explaining why it is
     avoided. A substring search called that a critical failure; `ast` does not."""

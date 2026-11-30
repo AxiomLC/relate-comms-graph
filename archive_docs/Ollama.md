@@ -185,13 +185,17 @@ ollama serve                 # run the server manually
 
 ---
 
-## 7. What we chose, and why
+## 7. What we chose on this machine, and why
+
+**This is one machine's measurement, not a recommendation.** Model choice is the least
+portable decision in the project — someone cloning this likely has better hardware and
+better models than a CPU-only laptop, and should use them. See `relate_comms/models.py` for
+the current list and the capability tuples beside it.
 
 | | |
 |---|---|
 | **Runtime** | Ollama — single installer, no Python deps, and **grammar-constrained JSON** |
-| **Model** | `lfm2.5:8b` — MoE, 8B total / ~1B active, 2.5× faster than a dense 4B. Measured |
-| **Fallback** | `qwen3.5:4b` — Apache-2.0, 3.3 GB, denser output, and its `think: false` works |
+| **Chat model** | An MoE 8B (~1B active) for speed on CPU, and an 8B dense for tool reliability. Measured here; **4B-class models failed at tool use outright**. |
 | **Embeddings** | `embeddinggemma` — 768-dim, 621 MB. **Needs task prefixes** or retrieval quality silently drops |
 | **Rejected** | The iGPU (shared bus, no gain). IPEX-LLM/BigDL (Intel archived it). |
 

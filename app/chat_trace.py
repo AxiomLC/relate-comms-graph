@@ -20,12 +20,21 @@ guessed at:
     prompt_chars  the system prompt + history + message, in characters
     history_turns how many turns of history were sent
     tools         names of the tools the model was offered
-    calls         [{name, args, ms, ok}] — one per tool actually called
+    calls         [{name, args, ms, ok, n, keys, top_score, fed_chars}] per tool call
+    viewer        {row, keys, count} — what `ChatPanel.collectHits` would show
+    reply         the answer **in full**, so a denial can be read, not inferred
+    answer_chars  the prompt the answer pass actually saw (climbing = context bloat)
     decision_ms   the first Ollama call: the model choosing and/or writing arguments
     answer_ms     the second call: the model answering from the tool result
     total_ms      the whole turn, including the tool execution
     reply_chars   length of the final answer
     error         present only when the turn failed
+
+**`calls[].n` is not decoration.** The trace used to record name/args/ms/ok and nothing
+about the result, which made "the model said it found nothing" indistinguishable from
+"the tool returned nothing" — a real report on a vector search that had returned ten
+hits needed a manual re-run to diagnose. The counts and keys come from the result
+itself, so the log answers the question the user is actually asking.
 
 **`decision_ms` and `answer_ms` are the point.** The old trace recorded one `ms` for the
 whole turn, which cannot tell "the model was slow to choose" from "the tool was slow" from
@@ -53,8 +62,90 @@ def trace_path() -> Path:
     return paths.profile_dir() / "chat.activity.jsonl"
 
 
+# **How much of a reply is kept.** The whole reply is wanted — a 281-char denial that
+# contradicts ten returned hits is the evidence, and `reply_chars: 281` does not show it.
+# A cap keeps one runaway answer from bloating the file: at 4,000 chars and 200 lines the
+# ceiling is ~800 KB, and a real reply is 60–400.
+MAX_REPLY_CHARS = 4000
+
+# Hit lists in a result. The keys are what carry a thread to the Viewer, so they are kept
+# verbatim; the count is what says whether the model was shown an empty list.
+_KEY_FIELDS = ("key", "thread_key", "id")
+
+
+def call_summary(result: Any) -> dict[str, Any]:
+    """The shape of one tool result: how many rows, and how good the top one was.
+
+    Deliberately generic. `search_*` return `hits`, `run_cypher` returns `rows`, `kb`
+    returns neither — and a `kb` call answering `n: 0` is itself informative.
+    """
+    if not isinstance(result, dict):
+        return {"n": None, "result_type": type(result).__name__}
+    if "error" in result:
+        return {"n": 0, "result_error": str(result["error"])[:200]}
+
+    if "hits" not in result and "rows" not in result:
+        # A `kb` call, a count, a write report: no row list, but the fact that it
+        # answered is still the thing a wrong-routing turn needs to show.
+        return {
+            "n": 0,
+            "field": None,
+            "answered": [k for k in ("sections", "topics", "stats") if k in result],
+        }
+
+    for field in ("hits", "rows"):
+        value = result.get(field)
+        if isinstance(value, list):
+            scores = [h.get("score") for h in value if isinstance(h, dict)]
+            scores = [s for s in scores if isinstance(s, (int, float))]
+            summary: dict[str, Any] = {
+                "n": len(value),
+                "field": field,
+                "count": result.get("count"),
+                "truncated": result.get("truncated"),
+            }
+            if scores:
+                summary["top_score"] = round(max(scores), 4)
+                summary["low_score"] = round(min(scores), 4)
+            return summary
+
+    return {"n": 0, "field": None}
+
+
+def key_summary(result: Any, keep: int = 5) -> dict[str, Any]:
+    """The first few keys in a result — the link from a tool call to the Viewer.
+
+    A key is what `/api/thread/{key}` and `/api/message/{key}` accept, so this is the
+    only field that proves a hit could be opened. Kept to five: it is an identification,
+    not a copy of the result.
+    """
+    if not isinstance(result, dict):
+        return {}
+    for field in ("hits", "rows"):
+        value = result.get(field)
+        if not isinstance(value, list):
+            continue
+        keys: list[str] = []
+        for row in value[:keep]:
+            if not isinstance(row, dict):
+                continue
+            for name in _KEY_FIELDS:
+                if row.get(name):
+                    keys.append(str(row[name]))
+                    break
+        return {"keys": keys} if keys else {}
+    return {}
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _clip(text: str) -> str:
+    if len(text) <= MAX_REPLY_CHARS:
+        return text
+    return text[:MAX_REPLY_CHARS] + f"…[+{len(text) - MAX_REPLY_CHARS} chars]"
+
 
 
 def record(
@@ -70,6 +161,10 @@ def record(
     total_ms: float,
     reply_chars: int,
     error: str | None = None,
+    viewer: dict[str, Any] | None = None,
+    reply: str = "",
+    answer_chars: int = 0,
+    shown: dict[str, Any] | None = None,
 ) -> None:
     """Append one turn. Never raises — a trace must not break the thing it traces."""
     row: dict[str, Any] = {
@@ -85,6 +180,18 @@ def record(
         "total_ms": round(total_ms, 1),
         "reply_chars": reply_chars,
     }
+    if reply:
+        row["reply"] = _clip(reply)
+    if answer_chars:
+        row["answer_chars"] = answer_chars
+    if viewer is not None:
+        row["viewer"] = viewer
+    if shown is not None:
+        # The node the model asked the Viewer to open, and that it asked at all. A turn
+        # where the tool returned one row and this is absent listed the row instead —
+        # two different reports with two different fixes.
+        row["shown"] = shown.get("id")
+        row["shown_by"] = shown.get("requested_by")
     if error:
         row["error"] = error[:300]
 
@@ -171,6 +278,16 @@ def summary(limit: int = 50) -> dict[str, Any]:
         "slowest_ms": round(max((r.get("total_ms", 0) for r in rows), default=0), 1),
         "tool_calls": len(tool_calls),
         "by_tool": by_tool,
+        # **The new diagnostic.** "Chat says it found nothing" is either an empty tool
+        # result or an ignored one, and these two numbers tell them apart without
+        # re-running the turn.
+        "turns_with_hits": sum(
+            1 for r in rows
+            if any((c.get("n") or 0) > 0 for c in r.get("calls") or [])
+        ),
+        "turns_with_viewer_rows": sum(
+            1 for r in rows if (r.get("viewer") or {}).get("row")
+        ),
         "models": sorted({r.get("model", "?") for r in rows}),
         "pinned_turns": sum(1 for r in rows if r.get("pinned")),
     }

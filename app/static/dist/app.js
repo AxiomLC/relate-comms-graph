@@ -15120,11 +15120,23 @@
       // for the user and the Viewer; this is the context window sent to Ollama on every
       // turn. Budgeted by characters as well as turns, because one `thread_arc` result
       // is worth more tokens than forty short exchanges — a turn count alone bounds
-      // nothing. On an 8B model with `num_ctx 8192`, 4k chars of history plus the prompt
-      // plus a tool result is already most of the budget.
+      // nothing.
+      //
+      // **Measured against `num_ctx 8192` (2026-11-30).** The second pass is what binds:
+      //
+      //     system 2,119 + show 371 + history 3,000 + message 100 + tool result ≤4,000
+      //     ---------------------------------------------------------------- ~9,700
+      //
+      // which is *over* the window. Ollama then drops from the front, i.e. the system
+      // prompt — the schema the model needs — disappears in exactly the turns that
+      // returned the most. The trace showed this live: `answer_chars` 7,462 → 9,681.
+      //
+      // 2,000 rather than 1,200 on purpose: a weak model needs the previous question to
+      // resolve "and the risk?", and cutting history to fit a 20-hit result trades the
+      // cheaper thing away. The result cap is the one that should give (`MAX_TOOL_CHARS`).
       history: {
         maxTurns: 5,
-        maxChars: 3e3
+        maxChars: 2e3
       }
     }
   };
@@ -15875,11 +15887,28 @@
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
   var TOOL_PINS = [
-    { value: "search_fulltext", label: "Search", hint: "Exact words \u2014 BM25 over message bodies" },
-    { value: "search_vector", label: "Semantic", hint: "Meaning \u2014 needs embeddings" },
-    { value: "run_cypher", label: "Cypher", hint: "Structural query \u2014 the model writes the Cypher" },
+    {
+      value: "search_fulltext",
+      label: "Search",
+      hint: "Exact words \u2014 BM25 over message bodies",
+      target: "thread"
+    },
+    {
+      value: "search_vector",
+      label: "Semantic",
+      hint: "Meaning \u2014 needs embeddings",
+      target: "thread"
+    },
+    {
+      value: "run_cypher",
+      label: "Cypher",
+      hint: "Structural query \u2014 the model writes the Cypher",
+      needsCypher: true,
+      target: "row"
+    },
     { value: "kb", label: "KB", hint: "Store stats and how this app works" }
   ];
+  var CYPHER_WARNING = "Requires an 8B+ model with Cypher capability (e.g. qwen3:8b)";
   var AUTO_TOOL = { value: "auto", label: "-auto-" };
   function newSessionId() {
     return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -15990,16 +16019,29 @@
             model: result.model
           }
         ]);
-        const hits = collectHits(result.tool_calls || []);
-        if (hits.length) {
-          onResults?.({
-            kind: "results",
-            mode: "chat",
-            query: text,
-            rows: hits,
-            count: hits.length,
-            truncated: false
-          });
+        const fired = lastRowCall(result.tool_calls || []);
+        if (fired) {
+          const rows = rowsOf(fired);
+          if (result.shown) {
+            onResults?.(result.shown);
+          } else {
+            const only = rows.length === 1 ? openableNode(rows[0]) : null;
+            if (only && wantsNode(text)) {
+              onResults?.({ ...only, requestedBy: "heuristic" });
+            } else {
+              const toolMode = fired.name === "run_cypher" ? "cypher" : fired.result?.mode === "vector" ? "vector" : "bm25";
+              onResults?.({
+                kind: "results",
+                mode: toolMode,
+                // The tool's own query — what was actually asked of the graph.
+                query: fired.result?.query ?? fired.args?.query ?? text,
+                cypher: fired.name === "run_cypher" ? fired.result?.query : void 0,
+                rows,
+                count: fired.result?.count ?? rows.length,
+                truncated: !!fired.result?.truncated
+              });
+            }
+          }
         }
       } catch (err) {
         onActivity?.({
@@ -16022,6 +16064,13 @@
     const modelChoices = health?.available_models?.length ? health.available_models : health?.configured_models ?? [];
     const toolChoices = [...TOOL_PINS, AUTO_TOOL];
     const pinnedHint = TOOL_PINS.find((pin) => pin.value === tool)?.hint || "Let the model choose the tool";
+    const effectiveModel = model || health?.model || null;
+    const cypherWarn = !!effectiveModel && Array.isArray(health?.cypher_models) && health.cypher_models.length > 0 && !health.cypher_models.includes(effectiveModel);
+    const pinTitle = (choice) => {
+      if (choice.value === "auto") return "Let the model choose the tool";
+      if (choice.needsCypher && cypherWarn) return CYPHER_WARNING;
+      return `${choice.hint} \u2014 the model still writes the arguments`;
+    };
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "pane-header", children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "pane-title", children: "AI" }),
@@ -16043,22 +16092,30 @@
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "select",
             {
-              className: `chat-control${tool === "auto" ? " auto" : ""}`,
+              className: `chat-control${tool === "auto" ? " auto" : ""}${tool === "run_cypher" && cypherWarn ? " warn" : ""}`,
               title: tool === "auto" ? "Let the model choose the tool" : `${pinnedHint} \u2014 the model still writes the arguments`,
               value: tool,
               disabled: disabled || busy,
               onChange: (event) => setTool(event.target.value),
-              children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
                 "option",
                 {
                   value: choice.value,
-                  className: choice.value === "auto" ? "auto" : void 0,
-                  children: choice.label
+                  className: choice.value === "auto" ? "auto" : choice.needsCypher && cypherWarn ? "warn" : void 0,
+                  title: choice.needsCypher && cypherWarn ? CYPHER_WARNING : void 0,
+                  children: [
+                    choice.label,
+                    choice.needsCypher && cypherWarn ? " \u26A0" : ""
+                  ]
                 },
                 choice.value
               ))
             }
           )
+        ] }),
+        tool === "run_cypher" && cypherWarn && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "chat-warn", title: CYPHER_WARNING, children: [
+          "\u26A0 ",
+          CYPHER_WARNING
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { marginLeft: "auto", display: "flex", gap: 4 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { className: "ghost icon", onClick: clear, title: "Clear the transcript", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Trash, { size: 13 }) }),
@@ -16139,17 +16196,63 @@
       ] })
     ] });
   }
-  function collectHits(toolCalls) {
-    const hits = [];
-    for (const call of toolCalls) {
-      const result = call.result;
+  function lastRowCall(toolCalls) {
+    for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+      const call = toolCalls[i];
+      const result = call?.result;
       if (!result || typeof result !== "object") continue;
-      if (Array.isArray(result.hits)) hits.push(...result.hits);
-      else if (Array.isArray(result.rows) && call.name === "run_cypher") {
-        hits.push(...result.rows.filter((row) => row && (row.key || row.id)));
-      }
+      if (Array.isArray(result.hits)) return call;
+      if (call.name === "run_cypher" && Array.isArray(result.rows)) return call;
     }
-    return hits;
+    return null;
+  }
+  function rowsOf(call) {
+    const result = call?.result;
+    if (!result || typeof result !== "object") return [];
+    if (Array.isArray(result.hits)) return result.hits.filter(Boolean);
+    if (call.name === "run_cypher" && Array.isArray(result.rows)) {
+      return result.rows.filter(
+        (row) => row && (row.key || row.id || row.thread_key)
+      );
+    }
+    return [];
+  }
+  function openableNode(row) {
+    if (!row) return null;
+    const platform = row.platform || "";
+    const threadKey = row.thread_key || (row.platform && row.chat_id ? `${row.platform}:${row.chat_id}` : null);
+    if (row.kind === "thread" || row.type === "Thread") {
+      return {
+        kind: "node",
+        nodeType: "Thread",
+        id: row.key || row.id,
+        label: row.label || row.title || row.key,
+        platform
+      };
+    }
+    if (threadKey) {
+      return {
+        kind: "node",
+        nodeType: "Thread",
+        id: threadKey,
+        label: row.thread_title || threadKey,
+        platform
+      };
+    }
+    if (row.key) {
+      return {
+        kind: "node",
+        nodeType: "Message",
+        id: row.key,
+        label: row.sender_name || row.key,
+        platform
+      };
+    }
+    return null;
+  }
+  var SHOW_WORDS = /\b(show|open|display|find|go to|take me to)\b/i;
+  function wantsNode(text) {
+    return SHOW_WORDS.test(text || "");
   }
 
   // app/ui/src/components/CommandBar.jsx

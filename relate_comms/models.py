@@ -26,12 +26,55 @@ MODELS = (
     # 1 — default chat model. Dense-answer MoE; always calls tools but is slow on a
     #     CPU-only box because it emits a thinking chain before every tool decision.
     "lfm2.5:8b",
-    # 2 — much faster on CPU (smaller weights) but `think:false` makes it skip tools
-    #     unless the prompt demands one. Good when the user pins a tool via the UI.
-    "qwen3:1.7b",
+    # 2 — 5.2 GB, native tool calling, and the smallest general model that writes usable
+    #     Cypher. Measured 2026-11-30: the alternative below it (`qwen3:1.7b`) printed a
+    #     tool call instead of making one, and `qwen3.5:4b` is not 8B. Below 8B the
+    #     general-purpose models do not reliably do tool calling *and* Cypher.
+    "qwen3:8b",
     # 3 — fallback for long-form tasks where consistency beats speed.
     "qwen3.5:4b",
 )
+
+# **Which models may write Cypher.** `run_cypher` is the one pin whose arguments are a
+# program, and a model that cannot write one fails in a way that looks like empty data:
+# `MATCH (p:Product {name: 'Zoom'})` returns zero rows and no error. Measured on this
+# box: lfm2.5:8b produced four differently-wrong queries in four turns (a non-existent
+# label, a property that does not exist, unparseable syntax, then giving up);
+# qwen3:1.7b printed the call as JSON. 8B is the floor for a general model. The UI greys
+# the pin out below it rather than letting the user find out from a wrong answer.
+CYPHER_MODELS = ("lfm2.5:8b", "qwen3:8b")
+
+# `-auto-` never needs this list: with no pin the model picks from the whole toolset and
+# the schema-correcting prompt applies. The floor is about *pinning* Cypher.
+
+# **Which models may name the one node to open.** The chat returns a `shown` node only
+# when the model asked for it with a `SHOW:<key>` line, and only when it was told to. Both
+# halves matter: a small model that invents a key is caught by verification, but a small
+# model that emits `SHOW:` by chance should not be obeyed at all, so it is never told.
+#
+# The marker is a reply convention, not a tool: the model already has the keys in the tool
+# result, so there is nothing to fetch and nothing to add to the four-tool dropdown.
+SHOW_NODE_MODELS = ("qwen3:8b",)
+
+
+def can_show_node(model: str | None) -> bool:
+    """May this model be told about the `SHOW:<key>` marker? Unknown models are trusted.
+
+    Same asymmetry as `cypher_capable`: a dev running a stronger local model should get
+    the feature without editing a list, and the verification in `_shown_node` is what
+    makes that safe.
+    """
+    return model is None or model not in MODELS or model in SHOW_NODE_MODELS
+
+def cypher_capable(model: str | None) -> bool:
+    """May this model be handed the Cypher pin? Unknown models are trusted.
+
+    Trusting an unknown name is deliberate: a dev who has pulled a local
+    `text-to-cypher-Gemma` should not be blocked by a list they were never in. The
+    list exists to *warn*, not to gate, and the server never refuses the call — this
+    only drives the UI's greyed option and its tooltip.
+    """
+    return model is None or model not in MODELS or model in CYPHER_MODELS
 
 EMBED_MODEL = "embeddinggemma"
 
@@ -60,9 +103,19 @@ OPTIONS = {
     "num_thread": 4,
 }
 
-# Keep the model resident. A cold load of a 5 GB model is pure latency, and the
-# default 5-minute idle eviction means the first question after a pause pays it.
-KEEP_ALIVE = -1
+# **How long the model stays in RAM after the last request.** `-1` keeps it loaded
+# forever; `"5m"` evicts it after five idle minutes and frees the ~5 GB it holds.
+#
+# Until 2026-11-30 this was `-1` "because a cold load is pure latency", and it was wrong
+# for a desktop app: a 5 GB process sitting idle after one question. **This value is sent
+# on every request and overrides `OLLAMA_KEEP_ALIVE`**, so the env var alone could not fix
+# it — the machine had `5m` intended in `tools/set_ollama_env.ps1` while Ollama reported
+# `-1`, because this module kept asking for `-1`.
+#
+# The trade is one cold load (~5-10 s on this CPU-only box) on the first question after a
+# pause, against 5 GB returned to the OS. For an occasional-question desktop app the
+# second is worth more.
+KEEP_ALIVE = "5m"
 
 
 def pick(task: str, explicit: str | None = None) -> str:

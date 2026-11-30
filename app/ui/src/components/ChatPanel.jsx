@@ -29,12 +29,41 @@ const TRANSCRIPT_KEY = "relate.chat.transcript";
 // `search_fulltext` supersedes it and two search pins side by side is a coin flip.
 //
 // `label` is what the user reads; `value` is the real tool name the server receives.
+// `needsCypher` marks the one pin whose arguments are a program rather than a search
+// term — see `CYPHER_WARNING`.
+//
+// **Each pin says what its results *are*.** A manager in the graph is a `:Correspondent`
+// keyed `person:<name>`; the search tools return `:Thread` rows. Displaying "what was
+// found" is then a click, not a second model turn — see `onResults` in `send()`.
 const TOOL_PINS = [
-  { value: "search_fulltext", label: "Search", hint: "Exact words — BM25 over message bodies" },
-  { value: "search_vector", label: "Semantic", hint: "Meaning — needs embeddings" },
-  { value: "run_cypher", label: "Cypher", hint: "Structural query — the model writes the Cypher" },
+  {
+    value: "search_fulltext",
+    label: "Search",
+    hint: "Exact words — BM25 over message bodies",
+    target: "thread",
+  },
+  {
+    value: "search_vector",
+    label: "Semantic",
+    hint: "Meaning — needs embeddings",
+    target: "thread",
+  },
+  {
+    value: "run_cypher",
+    label: "Cypher",
+    hint: "Structural query — the model writes the Cypher",
+    needsCypher: true,
+    target: "row",
+  },
   { value: "kb", label: "KB", hint: "Store stats and how this app works" },
 ];
+
+// **Why the Cypher pin warns.** A wrong label or property in Cypher returns zero rows and
+// raises nothing, so a model that cannot write Cypher fails in a way that looks like an
+// empty store. Measured on this box 2026-11-30: `MATCH (p:Product {name: 'Zoom'})` — the
+// property is `display_name` — reported "nothing found" over data that exists.
+const CYPHER_WARNING =
+  "Requires an 8B+ model with Cypher capability (e.g. qwen3:8b)";
 
 // `-auto-` is the escape hatch, and it sits last on purpose: the default reading order
 // is "pin something", and handing the choice back to the model is the exception.
@@ -199,17 +228,53 @@ export default function ChatPanel({
         },
       ]);
 
-      // If a tool returned message hits, land them in the Viewer's results state.
-      const hits = collectHits(result.tool_calls || []);
-      if (hits.length) {
-        onResults?.({
-          kind: "results",
-          mode: "chat",
-          query: text,
-          rows: hits,
-          count: hits.length,
-          truncated: false,
-        });
+      // **Land the tool's rows in the Viewer, in the Viewer's own shape.**
+      //
+      // `mode` used to be `"chat"`, which is not a mode `ResultsView` knows — it fell
+      // through to the else branch and rendered `“${text}”`, the user's typed sentence,
+      // as if it were the title of a result set. That is the "the Viewer shows the chat
+      // search text" bug.
+      //
+      // The mode is now taken from the tool that actually ran (`vector` / `bm25` /
+      // `cypher`), and the query is the *tool's* query, not the user's sentence — the
+      // same title the search bar would show, which is the comparison this app is for.
+      const fired = lastRowCall(result.tool_calls || []);
+      if (fired) {
+        const rows = rowsOf(fired);
+        // **Three ways a node can reach the pane, in priority order.**
+        //
+        //  1. `result.shown` — the model named one row with a `SHOW:<key>` line. The
+        //     server has already verified that key against the tool results, so this is
+        //     the model's own choice rather than a guess.
+        //  2. The show-verb heuristic, for models that are never told about the marker.
+        //  3. The result list, which is always correct and always safe.
+        //
+        // `shown` is `null` on an old server, so this is also the no-op path.
+        if (result.shown) {
+          onResults?.(result.shown);
+        } else {
+          const only = rows.length === 1 ? openableNode(rows[0]) : null;
+          if (only && wantsNode(text)) {
+            onResults?.({ ...only, requestedBy: "heuristic" });
+          } else {
+            const toolMode =
+              fired.name === "run_cypher"
+                ? "cypher"
+                : fired.result?.mode === "vector"
+                  ? "vector"
+                  : "bm25";
+            onResults?.({
+              kind: "results",
+              mode: toolMode,
+              // The tool's own query — what was actually asked of the graph.
+              query: fired.result?.query ?? fired.args?.query ?? text,
+              cypher: fired.name === "run_cypher" ? fired.result?.query : undefined,
+              rows,
+              count: fired.result?.count ?? rows.length,
+              truncated: !!fired.result?.truncated,
+            });
+          }
+        }
       }
     } catch (err) {
       onActivity?.({
@@ -243,6 +308,27 @@ export default function ChatPanel({
     TOOL_PINS.find((pin) => pin.value === tool)?.hint ||
     "Let the model choose the tool";
 
+  // **The Cypher warning is advice, not a gate.** The server accepts the pin from any
+  // model — an unknown local name is trusted — so this only turns the option orange and
+  // explains why. Greyed out would be a lie: the call does work, it just usually returns
+  // zero rows on a small model.
+  //
+  // `cypherOk` checks the *effective* model: the dropdown's choice, else the server's
+  // default. An unknown name (a model the user pulled themselves) is treated as capable,
+  // which is the same rule the server applies.
+  const effectiveModel = model || health?.model || null;
+  const cypherWarn =
+    !!effectiveModel &&
+    Array.isArray(health?.cypher_models) &&
+    health.cypher_models.length > 0 &&
+    !health.cypher_models.includes(effectiveModel);
+
+  const pinTitle = (choice) => {
+    if (choice.value === "auto") return "Let the model choose the tool";
+    if (choice.needsCypher && cypherWarn) return CYPHER_WARNING;
+    return `${choice.hint} — the model still writes the arguments`;
+  };
+
   return (
     <>
       <div className="pane-header">
@@ -263,7 +349,9 @@ export default function ChatPanel({
             ))}
           </select>
           <select
-            className={`chat-control${tool === "auto" ? " auto" : ""}`}
+            className={`chat-control${tool === "auto" ? " auto" : ""}${
+              tool === "run_cypher" && cypherWarn ? " warn" : ""
+            }`}
             title={
               tool === "auto"
                 ? "Let the model choose the tool"
@@ -277,13 +365,28 @@ export default function ChatPanel({
               <option
                 key={choice.value}
                 value={choice.value}
-                className={choice.value === "auto" ? "auto" : undefined}
+                className={
+                  choice.value === "auto"
+                    ? "auto"
+                    : choice.needsCypher && cypherWarn
+                      ? "warn"
+                      : undefined
+                }
+                title={
+                  choice.needsCypher && cypherWarn ? CYPHER_WARNING : undefined
+                }
               >
                 {choice.label}
+                {choice.needsCypher && cypherWarn ? " ⚠" : ""}
               </option>
             ))}
           </select>
         </div>
+        {tool === "run_cypher" && cypherWarn && (
+          <div className="chat-warn" title={CYPHER_WARNING}>
+            ⚠ {CYPHER_WARNING}
+          </div>
+        )}
         <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
           <button className="ghost icon" onClick={clear} title="Clear the transcript">
             <Trash2 size={13} />
@@ -385,20 +488,105 @@ export default function ChatPanel({
 }
 
 /**
- * Pull message-shaped rows out of a tool trace so the Viewer can show them.
+ * The last tool call that produced rows the Viewer can render.
  *
- * Only `search_messages` and `run_cypher` can produce rows worth rendering; a
- * count or a thread arc is already in the reply text.
+ * **"Last", not "all merged".** A turn makes at most one row-producing call, and when a
+ * model calls two, the second is the one it answered from. Merging them meant the Viewer
+ * showed a union of two different queries under one query title, which is worse than
+ * showing only the one that mattered.
+ *
+ * The rule itself mirrors `app/routers/chat_viewer.py` — duplicated because the trace needs
+ * the same answer server-side, and the two runtimes cannot share it.
  */
-function collectHits(toolCalls) {
-  const hits = [];
-  for (const call of toolCalls) {
-    const result = call.result;
+function lastRowCall(toolCalls) {
+  for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+    const call = toolCalls[i];
+    const result = call?.result;
     if (!result || typeof result !== "object") continue;
-    if (Array.isArray(result.hits)) hits.push(...result.hits);
-    else if (Array.isArray(result.rows) && call.name === "run_cypher") {
-      hits.push(...result.rows.filter((row) => row && (row.key || row.id)));
-    }
+    if (Array.isArray(result.hits)) return call;
+    if (call.name === "run_cypher" && Array.isArray(result.rows)) return call;
   }
-  return hits;
+  return null;
+}
+
+/**
+ * Rows from that call, **keeping only what `ResultRow` can open**.
+ *
+ * A `search_*` hit carries a message `key` and a `thread_key`; `ResultRow` opens the
+ * thread, which is the node the canvas draws. A cypher row is arbitrary — it may be a
+ * `{count: 3}` with no identity at all — so a row without a key is dropped rather than
+ * rendered as a dead click target.
+ */
+function rowsOf(call) {
+  const result = call?.result;
+  if (!result || typeof result !== "object") return [];
+  if (Array.isArray(result.hits)) return result.hits.filter(Boolean);
+  if (call.name === "run_cypher" && Array.isArray(result.rows)) {
+    return result.rows.filter(
+      (row) => row && (row.key || row.id || row.thread_key),
+    );
+  }
+  return [];
+}
+
+/**
+ * The node a result row opens, in the shape `ResultRow.handle()` pushes.
+ *
+ * **Duplicated from `Viewer.jsx` on purpose** — it is the same three-way decision (a
+ * Thread row, a message in a thread, a bare message), and it has to be made here before
+ * the click that would otherwise make it. The alternative was exporting it from a
+ * component file, which would put a rendering module on the data path.
+ *
+ * Returns `null` for a row with no identity, so a `{count: 3}` never opens a blank pane.
+ */
+function openableNode(row) {
+  if (!row) return null;
+  const platform = row.platform || "";
+  const threadKey =
+    row.thread_key ||
+    (row.platform && row.chat_id ? `${row.platform}:${row.chat_id}` : null);
+
+  if (row.kind === "thread" || row.type === "Thread") {
+    return {
+      kind: "node",
+      nodeType: "Thread",
+      id: row.key || row.id,
+      label: row.label || row.title || row.key,
+      platform,
+    };
+  }
+  if (threadKey) {
+    return {
+      kind: "node",
+      nodeType: "Thread",
+      id: threadKey,
+      label: row.thread_title || threadKey,
+      platform,
+    };
+  }
+  if (row.key) {
+    return {
+      kind: "node",
+      nodeType: "Message",
+      id: row.key,
+      label: row.sender_name || row.key,
+      platform,
+    };
+  }
+  return null;
+}
+
+/**
+ * Did the user ask to be *shown* something, rather than to search for it?
+ *
+ * **A four-word hint, not an intent model.** "show me", "open", "display", "find" are
+ * the phrasings that mean *put it on screen*; "search", "which", "when", "what" mean
+ * *tell me what is there*. Anything unrecognised falls back to the result list, which is
+ * the safe default — a list with one row is one click from the node, whereas a wrong
+ * auto-open replaces whatever the user was looking at.
+ */
+const SHOW_WORDS = /\b(show|open|display|find|go to|take me to)\b/i;
+
+function wantsNode(text) {
+  return SHOW_WORDS.test(text || "");
 }

@@ -273,17 +273,35 @@ def check_env_untracked() -> tuple[bool, str]:
 
 
 def check_model_options() -> tuple[bool, str]:
-    """`num_predict` unset lets reasoning eat the budget and return an empty answer."""
+    """Two things that silently ruin a chat turn, plus the RAM trade.
+
+    **`keep_alive` flipped from a requirement to an observation (2026-11-30).** This check
+    used to fail unless `KEEP_ALIVE == -1`, on the reasoning that a cold load is pure
+    latency. That is right for a batch run and wrong for a desktop app: `-1` pins ~5-6 GB
+    of RAM indefinitely after a single question. The setting is now `"5m"`, so the old rule
+    warned on a correct configuration and pointed the reader at the worse one.
+
+    What is actually unsafe is *unset*: Ollama's default is 5 minutes anyway, so the real
+    check is that `num_predict` exists (its absence causes the empty-reply bug) and that the
+    keep-alive choice is deliberate. `-1` is allowed but called out by name.
+    """
     from relate_comms import models
 
     problems = []
     if "num_predict" not in models.OPTIONS:
         problems.append("num_predict is unset (causes the empty-reply bug)")
-    if models.KEEP_ALIVE != -1:
-        problems.append(f"keep_alive is {models.KEEP_ALIVE}, not -1 (cold-load spikes)")
+    if models.KEEP_ALIVE is None:
+        problems.append("keep_alive is unset; set \"5m\" so the model can be evicted")
     if problems:
         return False, "; ".join(problems)
-    return True, f"num_predict {models.OPTIONS['num_predict']}, keep_alive -1"
+
+    keep = models.KEEP_ALIVE
+    if keep == -1:
+        return True, (
+            f"num_predict {models.OPTIONS['num_predict']}, keep_alive -1 "
+            "(model stays in RAM until restart)"
+        )
+    return True, f"num_predict {models.OPTIONS['num_predict']}, keep_alive {keep}"
 
 
 def check_store() -> tuple[bool, str]:

@@ -1146,21 +1146,11 @@ def search_fulltext(
     limit: int = 20,
     platform: str | None = None,
 ) -> dict[str, Any]:
-    """BM25 full-text search over message bodies **and** correspondent names.
+    """Exact-word search over message bodies and correspondent names. Start here.
 
-    The search bar's default. Two sources, merged:
-
-    1. **Bodies** — BM25 over the `msg_body` index, ranked by `score`.
-    2. **Names** — a substring match on `Correspondent.display_name`, returned as
-       *thread* rows. Without this, typing a person's name found nothing, because a
-       name is not in any message body.
-
-    Name hits come first: a user typing a capitalised name means the person, not a
-    word that happens to appear in a message.
-
-    **Word matching, not substring, for bodies.** `"graf"` does not match `"grafana"`,
-    and there is no stemming by default. Names *are* substring-matched, because a
-    surname is a fragment of a full name.
+    Word matching, no stemming: "graf" does not match "grafana". Names are
+    substring-matched and returned first as thread rows, because a name is not in
+    any message body.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -1706,14 +1696,11 @@ def search_vector(
     limit: int = 20,
     platform: str | None = None,
 ) -> dict[str, Any]:
-    """Semantic search: embed the query, ask the vector index for nearest messages.
+    """Meaning-based search for when the exact words are unknown.
 
-    **Requires an embed pass.** With no vectors the index returns nothing, which is
-    indistinguishable from "no match" — so this raises a message the UI can turn
-    into the yellow "run embeds" warning rather than an empty result.
-
-    Relate's vector index is **exact** nearest-neighbour, not HNSW: a brute-force
-    scan over stored vectors. Fine at a few thousand, linear at a million.
+    Always returns `limit` nearest rows whether or not any are relevant — check the
+    `score` band before treating them as matches. Requires an embed pass; raises
+    if the index is empty.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -1944,17 +1931,11 @@ def evidence_counts() -> dict[str, Any]:
 
 
 def kb(section: str | None = None) -> dict[str, Any]:
-    """Store stats and app documentation, in one call.
+    """App usage documentation and live store counts.
 
-    Call this for **any question about the app itself** — how to export a platform, what
-    is scrubbed, how to connect a mailbox, whether the data is safe, how to start it —
-    and for **counts of what is stored** (messages, threads, correspondents,
-    attachments, withheld aliases, per-platform totals).
-
-    Returns `stats` (read from the store now, stamped `as_of`) plus `app_sections`, which
-    is an index of topics by default. Pass `section` with an id from that index to read
-    one topic in full. Read `stats` and ignore the sections, or the reverse — you do not
-    need both.
+    For questions about the app itself (exporting, privacy, setup) and for how much
+    is stored. No `section` returns the topic index plus stats; `section=<id>` returns
+    one topic in full.
     """
     # Imported here, not at module level: `kb.py` imports `tools` for `evidence_counts`
     # and `ToolError`, so a top-level import in both directions would be circular.
@@ -2003,6 +1984,13 @@ def run_cypher(
     Truncation happens after the query runs, so a statement with its own `LIMIT`
     is not rewritten. `truncated: true` means rows were dropped from the response,
     not that the query was altered.
+
+    **`count: 0` is a success, not an error — and usually means the query was wrong.**
+    An unknown label, an unknown edge and a misspelled property all match nothing and
+    all return zero rows, so a typo is indistinguishable from a genuinely empty result.
+    Read `kb("graph-schema")` before writing Cypher. In particular: entities carry
+    `display_name`, not `name` (there is no `:Person` label either — the other party is
+    a `:Correspondent` keyed `person:<name>`).
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2033,7 +2021,7 @@ def run_cypher(
             raise ToolError(f"cypher failed: {type(exc).__name__}: {exc}") from exc
 
     truncated = len(rows) > limit
-    return {
+    result: dict[str, Any] = {
         "query": text,
         "params": params or {},
         "columns": columns,
@@ -2042,6 +2030,46 @@ def run_cypher(
         "limit": limit,
         "truncated": truncated,
     }
+    if not rows:
+        # **A zero-row result is not evidence about the data.** Measured twice on
+        # 2026-11-30: `MATCH (p:Platform)-[:MERGED]->(m)` (no such label, no such edge)
+        # and `{name: 'Zoom'}` (the property is `display_name`) both returned 0 rows and
+        # no error, and the model reported "there are no such connections" as a finding.
+        # The store could answer both. So the tool states what *does* exist, in the result
+        # the model is about to read — a correction it cannot skip over.
+        result["note"] = _zero_row_note()
+    return result
+
+
+def _zero_row_note() -> str:
+    """What actually exists, appended to a zero-row `run_cypher` result.
+
+    Labels and relationship types come from the database, not a hardcoded list, so this
+    cannot drift from the store. The property hint is a short reminder of the two names
+    that keep being guessed wrong — it is a pointer to `kb("graph-schema")`, not a
+    substitute for it.
+    """
+    labels: list[str] = []
+    rels: list[str] = []
+    try:
+        with _session() as conn:
+            labels = [r["label"] for r in _fetch(conn, "CALL db.labels()")]
+            rels = [r["relationshipType"] for r in _fetch(conn, "CALL db.relationshipTypes()")]
+    except Exception:  # noqa: BLE001 - the note is a courtesy, never a failure
+        return (
+            "0 rows. A misspelled label, edge or property also returns 0 rows with no "
+            "error — read kb(section='graph-schema') and check the names."
+        )
+
+    return (
+        "0 rows — and that is not proof the data is absent. A wrong label, edge or "
+        "property returns 0 rows and raises nothing. "
+        f"Labels that exist: {', '.join(sorted(labels))}. "
+        f"Edges: {', '.join(sorted(rels))}. "
+        "There is no `Person`, no `Platform` label and no `MERGED` edge — platforms are a "
+        "`platforms` list property, `:Merged` is a label not an edge. Entities use "
+        "`display_name`, not `name`."
+    )
 
 
 # -------------------------------------------------------------- write tools
@@ -2397,3 +2425,82 @@ def _register_all() -> None:
 
 
 _register_all()
+
+# **`run_query` is imported and registered after this module's body finishes.** It has to be:
+# `relate_comms.query` imports `run_cypher` from here, so touching it *during* `_register_all()`
+# finds a half-built module and raises ImportError. Importing at the end means `query` can
+# import this module normally, and `tools.run_query` still resolves for every caller.
+from relate_comms.query import run_query as _raw_run_query  # noqa: E402
+
+
+def _run_query_registered():
+    """`run_query`, wrapped so a template refusal is a `ToolError` to every surface.
+
+    `relate_comms.query` raises `TemplateError` because it must not import this module at
+    load time. The chat's `_call_tool` and MCP's error handling both know only `ToolError`, so
+    the translation happens here, once, at the boundary — not in every caller.
+
+    The raw function is bound under a **different name** (`_raw_run_query`) because the module
+    attribute is reassigned to this wrapper below; closing over `run_query` and then rebinding
+    it made the wrapper call itself until the stack blew.
+    """
+    from relate_comms import templates as tpl_module
+    from relate_comms.templates import TemplateError
+
+    # The concrete `Literal`, not the string annotation. See the note on `call.__signature__`.
+    #
+    # **Each id carries its slots.** `cross_platform_entities(min_platforms)` rather than a
+    # bare `cross_platform_entities`, because measured on the first day: the model picked that
+    # template and passed `{platform: 'linkedin'}`, inferring the argument name from the
+    # question's wording. The tool refused it correctly and the model reported the refusal
+    # instead of answering. Slots in the label cost ~20 chars per template and remove the
+    # guess entirely.
+    def _label(entry):
+        slots = sorted((entry.get("slots") or {}).keys())
+        suffix = f"({', '.join(slots)})" if slots else "()"
+        return f"{entry['id']}{suffix}: {entry['about']}"
+
+    TemplateId = Literal[tuple(_label(t) for t in tpl_module.TEMPLATES)]  # type: ignore[valid-type]
+    ID_TO_LABEL = {t["id"]: _label(t) for t in tpl_module.TEMPLATES}
+
+    def call(template, params=None, **kwargs):
+        # Accept the labelled form the schema advertises (`id(slots): about`), the bare
+        # `id(slots)`, and the plain id — a model that drops any suffix is not punished.
+        name = str(template or "").strip()
+        for sep in (":", "("):
+            if sep in name:
+                name = name.split(sep, 1)[0].strip()
+        try:
+            return _raw_run_query(name, params, **kwargs)
+        except TemplateError as exc:
+            raise ToolError(str(exc)) from exc
+
+    call.__name__ = "run_query"
+    call.__doc__ = (_raw_run_query.__doc__ or "").strip()
+    # **The annotations are set as real objects, not left as strings.** `query.py` uses
+    # `from __future__ import annotations`, so its `TemplateId` annotation is the string
+    # `"TemplateId"` and the schema builder cannot resolve it — the `enum` of template ids
+    # silently disappeared from the tool schema, leaving `template` as an unconstrained
+    # string, which is exactly the ambiguity the enum exists to remove.
+    call.__signature__ = inspect.signature(_raw_run_query).replace(  # type: ignore[attr-defined]
+        parameters=[
+            p.replace(annotation=TemplateId) if p.name == "template" else p
+            for p in inspect.signature(_raw_run_query).parameters.values()
+        ],
+        return_annotation=inspect.Signature.empty,
+    )
+    return call
+
+
+register(Tool(
+    name="run_query",
+    fn=_run_query_registered(),
+    access=Access.READ,
+    description=(_raw_run_query.__doc__ or "").strip(),
+))
+
+# **The module attribute is the wrapped one.** `from relate_comms import tools; tools.run_query`
+# must behave identically to `tools.REGISTRY['run_query'].fn` — otherwise the same call raises
+# `TemplateError` from one path and `ToolError` from the other, and `chat._call_tool` (which
+# looks the tool up in the registry) would not catch it at all.
+run_query = REGISTRY["run_query"].fn

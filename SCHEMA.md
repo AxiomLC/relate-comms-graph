@@ -95,6 +95,11 @@ per-platform facts; `writer._reconcile()` computes the derived properties afterw
 from a body would compete with the `Correspondent` already on the thread, so it is
 documented but never written.
 
+**Nothing here has a `name` property.** Entities carry `display_name`, `:Thread` carries
+`title`, `:Message` carries `body`. A `MATCH (p:Product {name: 'Zoom'})` matches nothing and
+raises no error — which is why every surface (chat prompt, `kb("graph-schema")`,
+`run_cypher`'s docstring, the MCP instructions) names the property trap explicitly.
+
 **Cross-connect is `relate_comms/link.py`, run once at the end of `ingest()`.** Union-find
 over phone / email / name / **fuzzy**, re-pointing every `WITH` or `MENTIONS` edge before
 the loser is deleted, then `writer._reconcile()` rebuilds `platforms` / `platform_label` /
@@ -251,7 +256,9 @@ on a CPU-only box. `-auto-` hands the choice back.
 topic ids so the model can name a section on its first call — the one-round limit makes a
 second call impossible.
 
-**`think: false` is a no-op on `lfm2.5:8b`** — Liquid AI's table says the model cannot switch
-thinking off. What matters is `num_predict` (unset lets reasoning eat the budget and return
-empty) and `keep_alive: -1`. `qwen3.5:4b` is already pulled, ~2× faster, better at tools,
-and its `think: false` genuinely works — one line in `models.py`.
+**`think: false` is not universal** — some models are reasoning-only and cannot switch it
+off. What matters either way is `num_predict` (unset lets reasoning eat the budget and
+return empty) and `keep_alive` (see `models.py`). For the chat specifically, **the model
+matters more than any setting**: measured here, 4B-class models failed at tool use outright
+and 8B is the practical floor for a general model. The chat is the least proven surface —
+test whatever you pull against your own data before trusting it.

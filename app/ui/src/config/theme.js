@@ -369,11 +369,23 @@ export const THEME = {
     // for the user and the Viewer; this is the context window sent to Ollama on every
     // turn. Budgeted by characters as well as turns, because one `thread_arc` result
     // is worth more tokens than forty short exchanges — a turn count alone bounds
-    // nothing. On an 8B model with `num_ctx 8192`, 4k chars of history plus the prompt
-    // plus a tool result is already most of the budget.
+    // nothing.
+    //
+    // **Measured against `num_ctx 8192` (2026-11-30).** The second pass is what binds:
+    //
+    //     system 2,119 + show 371 + history 3,000 + message 100 + tool result ≤4,000
+    //     ---------------------------------------------------------------- ~9,700
+    //
+    // which is *over* the window. Ollama then drops from the front, i.e. the system
+    // prompt — the schema the model needs — disappears in exactly the turns that
+    // returned the most. The trace showed this live: `answer_chars` 7,462 → 9,681.
+    //
+    // 2,000 rather than 1,200 on purpose: a weak model needs the previous question to
+    // resolve "and the risk?", and cutting history to fit a 20-hit result trades the
+    // cheaper thing away. The result cap is the one that should give (`MAX_TOOL_CHARS`).
     history: {
       maxTurns: 5,
-      maxChars: 3000,
+      maxChars: 2000,
     },
   },
 };

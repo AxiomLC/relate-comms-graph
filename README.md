@@ -65,7 +65,8 @@ walkable structure:
 | **A local AI chat** — a model on your own machine answers by calling the toolset. Every
   answer comes from a tool call, and the trace of what it asked is shown beside the reply.
   It also answers questions about the app itself — how to export a platform, what is
-  scrubbed, whether the data is safe — from the same `kb` tool.
+  scrubbed, whether the data is safe — from the same `kb` tool. **Experimental:** it has
+  not been shown to work well on small local models. See the note under *How to run it*.
 - **MCP** — your IDE's agent (Zed, Claude Code, anything that speaks MCP) reads the same
   graph through the same 20 tools, behind **two keys**: a read key and a write key.
 
@@ -154,17 +155,29 @@ start.bat              # Windows: opens the browser and the server
 
 Port **8100**, not 8000 — 8000 is held by another app on this machine.
 
-**Optional, for the AI chat:** install [Ollama](https://ollama.com) and pull a model.
+**Optional, for the AI chat:** install [Ollama](https://ollama.com) and pull any model that
+supports tool calling.
 
 ```bash
-ollama pull qwen3.5:4b
+ollama pull <model>
 ```
 
-**To change the model**, edit one line in [`relate_comms/models.py`](relate_comms/models.py):
+**The chat is the least proven part of this app, and the most model-dependent.** It is
+included because it works, not because it has been shown to work well on small models.
+Measured on this machine, 4B-class models failed at tool use outright — calling no tool,
+printing the tool call as text, or writing queries against labels that do not exist. Treat
+the chat as **experimental** until you have tested it against your own model and data, and
+expect to tweak the prompt in [`app/routers/chat.py`](app/routers/chat.py) for how yours
+behaves.
 
-```python
-DEFAULT_MODEL = "qwen3.5:4b"   # or "lfm2.5:8b", or anything you have pulled
-```
+If you do not have a model you trust, the rest of the app is unaffected: search, the
+canvas, the Viewer and ingest all work without Ollama, and the chat box hides itself when
+none is reachable.
+
+**To change the model**, edit the tuple in [`relate_comms/models.py`](relate_comms/models.py).
+The list also drives the chat dropdown, and two capability tuples beside it gate the Cypher
+pin and the Viewer's open-one-node feature — a name outside those lists is trusted, so your
+own model is never blocked.
 
 ---
 

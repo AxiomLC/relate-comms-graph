@@ -331,6 +331,28 @@ textarea::placeholder {
   border-style: dashed;
 }
 
+/* **The Cypher warning, in orange.** A warning colour, not an error one: the pin works,
+   it just usually returns zero rows on a small model, and zero rows is silent. Orange
+   says "you may get a wrong answer that looks like an empty store" — red would say
+   "broken", which is not true and would train the user to ignore it. */
+.chat-control.warn {
+  border-color: #e8833a;
+  color: #e8833a;
+}
+
+.chat-control option.warn {
+  color: #e8833a;
+}
+
+/* The sentence under the controls, only while an incapable model has Cypher pinned. */
+.chat-warn {
+  flex: 1 1 100%;
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: #e8833a;
+  padding: 2px 2px 0;
+}
+
 /* The KB modal's app-spec half. Collapsed by default: 14 open sections is a wall of
    text, and the user opened this for one of them. */
 .kb-version {

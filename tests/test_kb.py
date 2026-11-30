@@ -119,4 +119,4 @@ def test_the_description_tells_a_model_when_to_call_it():
     """The docstring IS the tool description, so it has to carry the routing rule."""
     description = tools.REGISTRY["kb"].schema["description"]
     assert "app itself" in description
-    assert "counts of what is stored" in description
+    assert "how much\n    is stored" in description or "store counts" in description

@@ -98,8 +98,10 @@ back; importing the library must not pull in FastAPI.
 |---|---|
 | `main.py` | FastAPI app, `ToolError` → 400, static mount, `/` serves `index.html`. |
 | `routers/system.py` | `/api/health`, `/stats`, `/types`, `/kb`, `GET|POST /platforms`. |
-| `routers/graph.py` · `search.py` · `chat.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search` · Ollama loopback, one tool round, four read-only tools, `GET /api/chat/trace`. |
-| `chat_trace.py` | **The chat's own traffic log.** One JSON line per turn in `store/profile/chat.activity.jsonl`, self-pruning at 200. Records `decision_ms` and `answer_ms` separately — "slow to choose" and "slow to answer" have different fixes. `read()`, `summary()` (medians, not means). |
+| `routers/graph.py` · `search.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search`. |
+| `routers/chat.py` | `/api/chat`, Ollama loopback, one tool round, four read-only tools, `GET /api/chat/trace`. Returns `shown`: the one node the model named to open in the Viewer, or `null`. |
+| `chat_trace.py` | **The chat's own traffic log.** One JSON line per turn in `store/profile/chat.activity.jsonl`, self-pruning at 200. Records `decision_ms` and `answer_ms` separately — "slow to choose" and "slow to answer" have different fixes. Per call it also records `n`, `top_score`, `keys` and `fed_chars`; per turn the full `reply`, `answer_chars` and `viewer`. `read()`, `summary()` (medians, not means). |
+| `routers/chat_viewer.py` | **What the Viewer showed for a turn.** Mirrors `ChatPanel.collectHits` server-side so `chat.activity.jsonl` can say a turn pushed rows to the results pane — and, when `row` is false, that ten returned hits were never displayed. A duplicate of a JSX rule on purpose; `tests/test_chat_trace.py` holds the pair together. |
 | `routers/ingest.py` | `/api/ingest` (**returns a job id**), `/upload` (file or folder picker → spool), `/preview` (read-only: size + duplicate), `/env` (what is saved, **never the password**), `/truncate` (destructive), `/verify`, `/prune`, `/jobs/{id}`. |
 | `jobs.py` | The job registry. `start()` runs work on a thread and returns immediately; `status()` reports it. One job at a time. Exists because an ingest holds the store for its whole duration (Relate is single-writer) and every other surface would otherwise fail with `storage locked`. |
 | `mcp/` | **The MCP surface.** `config.py` (two keys, path rule, heartbeat, activity trace), `server.py` (allowlist, `_bind`, ingest guard, `main`), `__main__.py` (`python -m app.mcp`). The shipped command is `relate-comms-mcp` (`pyproject.toml`). §11. |
@@ -386,9 +388,16 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | A route 404s after a rename | The Python server is stale — it loads routes once at startup. Restart it. |
 | Blank page, no console clue | A `const` inside a `useMemo` referenced in its dependency array throws `ReferenceError` every render. |
 | Chat answers a different question | Tool result exceeded `MAX_TOOL_CHARS` (4,000). Summarised, not silently cut. |
-| **Chat prints a Cypher query instead of running it** | The model answered as prose with no tool call — measured on `qwen3:1.7b` under `think:false`. `chat()` now raises rather than showing a blank run; switch to `lfm2.5:8b`, which calls tools. |
+| **Chat prints a Cypher query instead of running it** | The model answered as prose with no tool call — measured on `qwen3:1.7b` (removed 2026-11-30) under `think:false`. `chat()` raises rather than showing a blank run; use `lfm2.5:8b` or `qwen3:8b`. |
+| **Cypher pin shows an orange warning** | The selected model is not in `models.CYPHER_MODELS`. The pin still works; expected is a wrong answer that looks like an empty store. Switch to `qwen3:8b` or leave `-auto-`. |
 | **Chat invents node or edge names** | The schema block is in `SYSTEM_PROMPT`; a hallucinated `Person`/`CONNECTED_TO` means the server is running an older build. Restart it. |
 | **Chat is slow — which part?** | `GET /api/chat/trace` splits `decision_ms` from `answer_ms`. 70–80 s of `decision_ms` is the 8B model thinking, not the tool. |
+| **Chat says it found nothing, but the search bar does** | Read `calls[].n` and `calls[].top_score` in the trace. `n > 0` means the tool found rows and the model ignored them (`viewer.row: true` says they did reach the pane). `n: 0` means the tool genuinely returned nothing — go and look at `top_score`. |
+| **The Viewer opened the wrong node, or listed rows instead of opening one** | `shown` / `shown_by` in the trace. `shown_by: model` means the model emitted a verified `SHOW:<key>`; absent means it listed the rows. A model outside `models.SHOW_NODE_MODELS` is never told about the marker, so it can only ever list. |
+| **A hit was returned but never appeared in the Viewer** | `viewer.row: false` with `calls[].n > 0`. `chat_viewer.viewer_rows` mirrors `collectHits`; if they disagree, the JSX changed and the Python did not. |
+| **The model ignored the pin and the turn died as `empty reply`** | **Fixed 2026-11-30.** The allowlist refused a tool the model chose instead — `calls[].ms == 0` with `ok: false` and `refused: true` is that signature. The trace now says `wrong tool: called X while pinned to Y` and the error the user sees names both tools. No longer mislabelled as an empty answer. |
+| **A tool returned 20 hits but the model only saw 3** | `calls[].fed_chars` vs `calls[].n`. `_for_model` shrinks anything over `MAX_TOOL_CHARS` (2,500) to a summary with three samples; `fed_truncated: true` says so. |
+| **The answer pass exceeds `num_ctx`** | `answer_chars` near 8,192. Ollama truncates from the front, so the **system prompt is what disappears** — the model then hallucinates the schema. The budget is asserted in `tests/test_chat.py::test_the_answer_pass_fits_the_context_window`; if that fails, lower `MAX_TOOL_CHARS` or `theme.chat.history.maxChars`, not the prompt. |
 | Chat is very slow | `think: false` not applied, or `num_predict` unset. `archive_docs/Ollama.md` §1. |
 | Port 8100 "already in use" | `netstat -ano \| findstr :8100`, then `taskkill /PID <pid> /F`. |
 | Ingest reports 0 messages but exits 0 | `verify_ingest` is the check that matters. |
@@ -432,7 +441,7 @@ Links: [Relate](https://relate.neo4j.com/) · [openCypher](https://opencypher.or
 
 | Tool | Where | Note |
 |---|---|---|
-| Ollama | `127.0.0.1:11434` | `lfm2.5:8b` default (MoE, ~21 tok/s CPU), `qwen3.5:4b` fallback, `embeddinggemma` for vectors. **`think: false` is a 28× speedup.** |
+| Ollama | `127.0.0.1:11434` | Local models; the list and defaults live in `relate_comms/models.py`. **`think: false` is a 28× speedup where the model honours it.** Model choice is machine-specific — see `archive_docs/Ollama.md` §7. |
 | Python | 3.11+ | `pip install -e ".[resolve,app]"` |
 | Node | 22+ | Only for UI builds. `dist/app.js` is committed. |
 | Relate | pip | Embedded; one `.rl` file. |

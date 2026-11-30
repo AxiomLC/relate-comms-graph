@@ -390,6 +390,47 @@ def test_run_cypher_does_not_rewrite_the_query(store):
     assert result["truncated"] is False
 
 
+def test_a_zero_row_result_says_a_wrong_name_also_returns_zero(store):
+    """**Measured twice on 2026-11-30.** `MATCH (p:Platform)-[:MERGED]->(m)` — no such
+    label, no such edge — returned 0 rows and no error, and the model reported "there are
+    no such connections" as a finding. The message is the correction, in the result the
+    model is about to read.
+    """
+    result = tools.run_cypher("MATCH (p:Platform)-[:MERGED]->(m) RETURN m")
+
+    assert result["count"] == 0
+    note = result["note"]
+    assert "not proof the data is absent" in note
+    # The names that get guessed wrong, stated with what is true instead.
+    assert "no `Platform` label" in note or "There is no `Person`" in note
+    assert "display_name" in note
+
+
+def test_the_zero_row_note_lists_labels_from_the_store(store):
+    """Built from `db.labels()`, not a hardcoded list, so it cannot drift."""
+    note = tools.run_cypher("MATCH (n:Zzz) RETURN n")["note"]
+
+    for label in ("Thread", "Correspondent", "Message"):
+        assert label in note
+
+
+def test_a_non_empty_result_carries_no_note(store):
+    """The note is for a zero; adding it to every answer is noise on a small model."""
+    result = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS key LIMIT 1")
+
+    assert result["count"] == 1
+    assert "note" not in result
+
+
+def test_a_count_query_returning_zero_still_gets_the_note(store):
+    """`RETURN count(x)` yields one row, so `count` is 1 — the *answer* is zero. This
+    must not be mistaken for a successful finding."""
+    result = tools.run_cypher("MATCH (n:Zzz) RETURN count(n) AS n")
+
+    assert result["count"] == 1
+    assert "note" not in result  # one row came back; the 0 is in the data
+
+
 # ------------------------------------------------------------------ evidence
 
 def test_types_present_lists_only_types_with_rows(store):

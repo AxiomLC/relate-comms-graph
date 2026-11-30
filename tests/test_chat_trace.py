@@ -141,3 +141,167 @@ def test_summary_counts_tools_and_failures(profile):
 
 def test_an_empty_trace_summarises_to_zero(profile):
     assert chat_trace.summary() == {"turns": 0}
+
+
+# ---------------------------------------------- seeing the turn, not its duration
+
+
+def _hits(n: int, top: float = 0.7237) -> dict:
+    """A `search_vector` result. Scores descend, as the tool returns them."""
+    return {
+        "query": "Boberry Strategic",
+        "mode": "vector",
+        "hits": [
+            {
+                "key": f"email:m{i}",
+                "thread_key": f"email:m{i}",
+                "platform": "email",
+                "snippet": "…",
+                "score": round(top - i * 0.002, 4),
+            }
+            for i in range(n)
+        ],
+        "count": n,
+        "truncated": False,
+    }
+
+
+def test_a_call_records_how_many_rows_came_back(profile):
+    """**The bug this was added for.** A turn reported "nothing found" while
+    `search_vector` had returned ten hits, and the log could not say which. It stored
+    name/args/ms/ok and nothing about the result, so the turn had to be re-run by hand.
+    """
+    summary = chat_trace.call_summary(_hits(10))
+
+    assert summary["n"] == 10
+    assert summary["field"] == "hits"
+    assert summary["top_score"] == 0.7237
+    # The band is flat, which is the actual finding: rank order carried no signal.
+    assert summary["low_score"] < 0.71
+
+
+def test_an_empty_result_is_recorded_as_zero_not_omitted(profile):
+    """`n: 0` is the evidence. An absent field reads the same as "old build"."""
+    empty = {"query": "x", "mode": "vector", "hits": [], "count": 0}
+
+    assert chat_trace.call_summary(empty)["n"] == 0
+
+
+def test_a_tool_error_is_recorded_as_a_zero_with_the_reason(profile):
+    summary = chat_trace.call_summary({"error": "tool 'search_vector' is not available"})
+
+    assert summary["n"] == 0
+    assert "not available" in summary["result_error"]
+
+
+def test_cypher_rows_are_counted_like_hits(profile):
+    summary = chat_trace.call_summary(
+        {"query": "MATCH (n) RETURN n", "rows": [{"n": 1}, {"n": 2}], "count": 2}
+    )
+
+    assert summary["n"] == 2
+    assert summary["field"] == "rows"
+
+
+def test_the_keys_that_could_open_a_thread_are_kept(profile):
+    """A key is what `/api/thread/{key}` accepts — the only proof a hit was openable."""
+    keys = chat_trace.key_summary(_hits(10))["keys"]
+
+    assert keys[0] == "email:m0"
+    assert len(keys) == 5  # an identification, not a copy of the result
+
+
+def test_the_reply_is_stored_whole_so_a_denial_can_be_read(profile):
+    """`reply_chars: 281` cannot show that the answer contradicted ten hits."""
+    denial = "I could not find anything about that in your messages."
+    _record(reply=denial, reply_chars=len(denial))
+
+    assert chat_trace.read()[0]["reply"] == denial
+
+
+def test_a_runaway_reply_is_clipped_with_the_loss_stated(profile):
+    long = "x" * (chat_trace.MAX_REPLY_CHARS + 500)
+    _record(reply=long, reply_chars=len(long))
+
+    stored = chat_trace.read()[0]["reply"]
+    assert len(stored) < len(long)
+    # Truncation stated, never silent — the same rule the tools follow.
+    assert stored.endswith("[+500 chars]")
+
+
+def test_the_answer_pass_prompt_size_is_recorded(profile):
+    _record(answer_chars=9100)
+
+    assert chat_trace.read()[0]["answer_chars"] == 9100
+
+
+def test_the_viewer_row_is_recorded_even_when_it_is_false(profile):
+    """The round-trip is the thing the user watches fail. `false` is the evidence."""
+    from app.routers import chat_viewer
+
+    viewer = chat_viewer.viewer_rows(
+        [{"name": "kb", "result": {"stats": {"messages": 3}}}]
+    )
+    _record(viewer=viewer)
+
+    assert chat_trace.read()[0]["viewer"] == {
+        "row": False, "count": 0, "keys": [], "openable": 0,
+    }
+
+
+def test_the_summary_counts_turns_where_hits_were_ignored(profile):
+    """The headline number: hits returned *and* pushed to the Viewer."""
+    _record(calls=[{"name": "search_vector", "n": 10, "ok": True}],
+            viewer={"row": True, "count": 10, "keys": [], "openable": 10})
+    _record(calls=[{"name": "search_vector", "n": 10, "ok": True}],
+            viewer={"row": False, "count": 0, "keys": [], "openable": 0})
+    _record(calls=[{"name": "kb", "n": 0, "ok": True}],
+            viewer={"row": False, "count": 0, "keys": [], "openable": 0})
+
+    summary = chat_trace.summary()
+
+    assert summary["turns_with_hits"] == 2
+    assert summary["turns_with_viewer_rows"] == 1
+
+
+# ------------------------------------------------- the mirror of `collectHits`
+
+
+def test_hits_become_viewer_rows():
+    """Mirrors `ChatPanel.collectHits`: `hits` is a row list, `rows` only for cypher."""
+    from app.routers import chat_viewer
+
+    viewer = chat_viewer.viewer_rows([
+        {"name": "search_vector", "result": _hits(3)},
+        {"name": "kb", "result": {"stats": {"messages": 3}}},
+    ])
+
+    assert viewer["row"] is True
+    assert viewer["count"] == 3
+    assert viewer["openable"] == 3
+
+
+def test_a_cypher_row_with_no_identity_is_not_a_viewer_row():
+    """`ResultRow` cannot open a row with neither `key` nor `id`, so neither can this."""
+    from app.routers import chat_viewer
+
+    viewer = chat_viewer.viewer_rows([
+        {"name": "run_cypher", "result": {"rows": [{"count": 3}, {"key": "person:1"}]}},
+    ])
+
+    assert viewer["count"] == 1
+    assert viewer["keys"] == ["person:1"]
+
+
+def test_a_hit_with_only_a_thread_key_is_openable():
+    """A body hit is a *message* but opens its thread — the documented behaviour."""
+    from app.routers import chat_viewer
+
+    viewer = chat_viewer.viewer_rows([
+        {"name": "search_fulltext", "result": {"hits": [
+            {"key": "telegram:1:99", "thread_key": "telegram:1", "platform": "telegram"},
+        ]}},
+    ])
+
+    assert viewer["keys"] == ["telegram:1"]
+    assert viewer["openable"] == 1

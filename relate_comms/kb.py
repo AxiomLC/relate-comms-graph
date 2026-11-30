@@ -45,26 +45,26 @@ SECTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "graph-schema",
         "title": "How to query this graph",
-        "gist": "Node labels, edge names, the :Merged marker, and the two traps.",
+        "gist": "Node labels, edge names, the :Merged marker, and the property-name trap.",
         "doc": (
             "**Read this before writing Cypher.** Names are literal.\n\n"
             "NODES: Thread, Correspondent, Message, Attachment, Place, Organization, "
-            "Product.\n\n"
+            "Product. **No `Person`, no `Node`** — the other party is a `:Correspondent` "
+            "keyed `person:<name>`.\n\n"
             "EDGES: (Message)-[:IN]->(Thread); (Thread)-[:WITH]->(Correspondent); "
             "(Message)-[:REPLY_TO]->(Message); (Message)-[:HAS_ATTACHMENT]->(Attachment); "
             "(Message)-[:MENTIONS]->(Place|Organization|Product).\n\n"
-            "**:Merged is the marker.** A node carries `:Merged` when folded across "
-            "platforms — the canvas's grey glyph. Query `MATCH (n:Merged)`, not a "
-            "`merged_by` property.\n\n"
-            "**Filter on `platforms`, never `platform`** — `platform` is one string "
-            "(first by date) and hides a merged node.\n\n"
-            "TRAP 1: no Thread-to-entity edge — `(Thread)-[:MENTIONS]->` is a "
-            "projection, go through the Message.\n"
-            "TRAP 2: `Person` extraction is not wired. A name appears in a body but has "
-            "no MENTIONS edge; only Place, Organization, Product do.\n\n"
-            "EXAMPLE — what a thread mentioned:\n"
+            "**:Merged** marks a node folded across platforms. Query `MATCH (n:Merged)`, "
+            "not a `merged_by` property. Filter on `platforms` (a list), never `platform` "
+            "— one string, and it hides a merged node.\n\n"
+            "**PROPERTIES ARE NOT UNIFORM.** Entities use `display_name`; Thread `title`; "
+            "Message `body`. **Nothing has `name`** — `{name: 'Zoom'}` returns zero rows "
+            "and no error.\n\n"
+            "TRAP: no Thread-to-entity edge — go through the Message. A person's name has "
+            "no MENTIONS edge either; go `:WITH` -> Thread -> Message.\n\n"
+            "EXAMPLE:\n"
             "MATCH (t:Thread {key:$k})<-[:IN]-(m:Message)-[:MENTIONS]->(e:Merged) "
-            "RETURN labels(e)[0], e.key, count(m) ORDER BY count(m) DESC"
+            "RETURN labels(e)[0], e.display_name, count(m) ORDER BY count(m) DESC"
         ),
     },
     {

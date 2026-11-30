@@ -273,6 +273,20 @@ textarea::placeholder {
 .chat-control option.auto {
   border-style: dashed;
 }
+.chat-control.warn {
+  border-color: #e8833a;
+  color: #e8833a;
+}
+.chat-control option.warn {
+  color: #e8833a;
+}
+.chat-warn {
+  flex: 1 1 100%;
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: #e8833a;
+  padding: 2px 2px 0;
+}
 .kb-version {
   font-size: 10px;
   color: var(--muted);

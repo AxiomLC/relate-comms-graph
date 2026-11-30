@@ -365,8 +365,13 @@ worth of text.
   `_CHAT_TOOLS` is the whole surface. MCP's write key is the write surface.
 - **`num_thread 4`, `num_predict 2048`, `keep_alive -1`.** Lowering `num_predict` mid-cuts
   the thinking chain and *causes* the empty-reply bug.
-- **`lfm2.5:8b` stays the tool-use default.** `qwen3:1.7b` skips tool calls under
-  `think:false`; it is only safe when the user pins a tool.
+- **`lfm2.5:8b` stays the tool-use default.** `qwen3:8b` is the second choice: 5.2 GB,
+  native tool calling, and the smallest **general** model that writes usable Cypher.
+  `qwen3:1.7b` was removed 2026-11-30 — it printed tool calls as JSON under `think:false`
+  and failed every turn recorded. Below 8B, `run_cypher` is a trap: a wrong label returns
+  zero rows and no error, so the failure looks like an empty store. The UI marks the pin
+  orange (`models.CYPHER_MODELS`) rather than hiding it, because a dev with a fine-tuned
+  `text-to-cypher` model can still use it and unknown names are trusted.
 - **`OLLAMA_KEEP_ALIVE=-1`** at user scope. `OLLAMA_NUM_BATCH=2048` is untested — do not
   adopt it on faith.
 

@@ -7,6 +7,22 @@ and `UIREADME.md` (UI). Fixed work gets one line; pending work keeps its detail.
 
 ## Where it stands
 
+> ### ⚠️ THE CHAT IS MID-TESTING (2026-11-30)
+>
+> `run_query` — the template tool that replaces model-written Cypher — is **wired and works**
+> with **`qwen3.5:4b`**, and fails with `qwen3:8b`. Measured on the same turn:
+>
+> | model | result |
+> |---|---|
+> | **`qwen3.5:4b`** | `person_entities(person)` + `{"person": "Eleanor"}` → correct |
+> | `qwen3:8b` | 21 tokens, `done_reason: stop`, no call |
+> | `lfm2.5:8b` | 504 tokens of reasoning, no call |
+>
+> **Select `qwen3.5:4b` for all chat testing.** A dense 4B beats an 8B MoE at constrained
+> selection, which reverses the earlier "8B is the floor" decision. Unproven: `-auto-`
+> routing, the Viewer round-trip in the real UI, and the prompt's vocabulary mappings.
+> Full detail and the open list: `SCRATCH-chat-testing.md`.
+
 `pytest tests -q -m ""` → **690 passed, 10 skipped, 0 failures**. Fast lane (`pytest -q`,
 ~25 s) is the default; see `tests/README.md` for which lane an edit needs. App runs:
 `start.bat` → `127.0.0.1:8100`.
@@ -30,26 +46,81 @@ tools.evidence_counts()          # or: MATCH (n:<Kind>) RETURN count(n)
 Product), delta ingest, BM25 + vector search with name matching and body screening, the job
 registry, the MCP surface, and the spool scaffold.
 
-**Chat and KB (2026-11-29).** The chat is now four self-sufficient tools (`kb`,
-`search_fulltext`, `search_vector`, `run_cypher`) — `thread_arc` and `message_view` were
+**Chat and KB — superseded 2026-11-30, see below.** The chat was four self-sufficient tools
+(`kb`, `search_fulltext`, `search_vector`, `run_cypher`) — `thread_arc` and `message_view` were
 removed because they need a key from a previous call and the chat allows one round; opening a
 thread is the Viewer's click. A pinned tool narrows the list to one and the model still writes
 the arguments. `relate_comms/kb.py` is new: 15 app-spec topics plus live store stats in one
-call, version-stamped `2.0`; `graph-schema` is the one an agent must read before writing
-Cypher. The old **Log** modal is now **KB** and sits between Gravity and Utilities. The
-empty-reply bug (a thinking-only reply returned as a blank bubble) is fixed in `chat()`, and
-so is its sibling: a reply that *is* a Cypher query with no tool call now raises instead of
-printing. Chat history sent to the model is budgeted at 5 turns / 3,000 chars.
+call, version-stamped `2.0`. The old **Log** modal is now **KB**. The empty-reply bug is fixed
+in `chat()`, and so is its sibling: a reply that *is* a Cypher query with no tool call now
+raises instead of printing. Chat history sent to the model is budgeted at 5 turns / 2,000 chars.
 
-**The schema is in the prompt, not fetched.** One tool round means the model cannot call
-`kb(section="graph-schema")` and then `run_cypher`, so the node labels, edge names, the
-`:Merged` marker and the `is_self`-not-`sender_name` rule live in `SYSTEM_PROMPT` (~1,875
-chars). Before that, a model wrote `MATCH (b:Person)-[:CONNECTED_TO*]` — neither name exists.
+**`run_cypher` is out of the chat; `run_query` replaces it (2026-11-30).** Measured over four
+turns: a general model writing Cypher invented a label, an edge or a property **every time** —
+`:Platform`, `MERGED`, `name` on `:Product`, `[:*?]` — and Cypher returns zero rows for a wrong
+name **with no error**, so each failure read as "the data is absent". `relate_comms/templates.py`
+now holds 22 pre-written, pre-tested queries; `relate_comms/query.py` exposes `run_query` with
+typed slots and a lowered result cap. `run_cypher` stays in the registry and on MCP for a dev
+with a capable model; it is simply not offered to a model that cannot use it.
+
+**The prompt carries the ontology, not the schema (2026-11-30).** One prompt, 2,145 chars,
+plus a ~150-char `pin_line(pinned)`. It states the graph's shape (Thread = conversation,
+Correspondent = the other party, `:Merged`, `is_self`), the **user's vocabulary** (`corr`,
+`sender`, `chat`, `msg`, `photo`), the tool routing, and the `run_query` contract — **no
+property names, no example queries**, because the model never writes Cypher now. A two-prompt
+split (pinned/auto) was built and then reverted: it was designed around `qwen3:8b` stalling,
+and a second model showed the stall was the model, not the prompt.
+
+**The schema claims are now true of the store (2026-11-30).** Three turns were burned on
+names that do not exist: the prompt listed `:Person` among the nodes and said nothing about
+`display_name`, so the model wrote `MATCH (b:Person)-[:CONNECTED_TO*]` and
+`{name: 'Zoom'}` against a `:Product` that stores `display_name`. Cypher returns zero rows
+for a wrong label **and no error**, so both read as "the data is absent". The prompt and
+`kb("graph-schema")` now state: no `:Person`, no `:Node`, nothing has a `name` property,
+and `count: 0` usually means a wrong name rather than an empty answer. `tests/test_chat.py`
+asserts the corrected claims so the false ones cannot return.
 
 **Chat traffic is now observable.** `app/chat_trace.py` appends one JSON line per turn to
 `store/profile/chat.activity.jsonl` (self-pruning at 200), recording `decision_ms` and
 `answer_ms` separately, plus the tools offered, the calls made and any error. `GET
 /api/chat/trace` returns the turns and a median summary. 0.6 ms per turn.
+
+**The chat can open a node in the Viewer (2026-11-30).** A capable model
+(`models.SHOW_NODE_MODELS`, currently `qwen3:8b`; unknown names trusted) is told it may end
+its reply with `SHOW:<key>`. The server parses that line, **verifies the key appears in one
+of this turn's tool results**, and only then returns `shown` — the node record the pane
+opens. A hallucinated key returns `null` and the rows are listed instead, which is also what
+happens for every model that was never told about the marker. The line is stripped from the
+reply, and `shown`/`shown_by` land in the trace.
+
+Why a marker and not a tool: the model already holds the keys in the tool result, so a
+`show_node` tool would fetch nothing and add a fifth entry to a dropdown whose design note
+is "four, because a weak model given seven picks the wrong one". **MCP is untouched** — no
+new tool, no allowlist change.
+
+**The answer pass was over the context window (found 2026-11-30).** System prompt + show
+paragraph + history + tool result summed to ~9,000 characters against `num_ctx 8192`, and
+Ollama truncates from the *front* — so the system prompt, the schema the model needs,
+vanished in exactly the turns with the most hits. `answer_chars` in the trace showed it
+climbing 7,462 → 9,681. Fixed by `MAX_TOOL_CHARS` 4,000 → 2,500 and
+`theme.chat.history.maxChars` 3,000 → 2,000, leaving ~700 chars of headroom. The arithmetic
+is now **asserted**, not remembered:
+`tests/test_chat.py::test_the_answer_pass_fits_the_context_window`.
+
+**A wrong tool under a pin no longer reads as an empty reply.** `_run_turn` marks a call the
+allowlist refused with `refused: true`; `chat()` reports `wrong tool: called X while pinned
+to Y` in the trace and names both tools in the error the user sees. Measured twice
+(20:54, 09:40) before this, both times labelled `empty reply`, which sent the reader to the
+answer pass instead of the choice.
+
+**The trace now sees the whole turn, not just its duration.** Per tool call: `n` (rows
+returned), `top_score`/`low_score` for a search, `keys` (the first five result keys), and
+`fed_chars`/`fed_truncated` (what `_for_model` actually gave the model). Per turn: `reply`
+in full, `answer_chars` (the prompt the answer pass saw), and `viewer` — `{row, count,
+keys, openable}`, mirroring `ChatPanel.collectHits` so the log says what the Viewer's pane
+got. `summary()` adds `turns_with_hits` vs `turns_with_viewer_rows`, which is the number
+that separates "the tool found nothing" from "the model ignored the hits". Added because a
+reported "nothing found" against ten returned hits was undiagnosable from the log alone.
 
 **Boot self-check (2026-11-29).** `scripts/selfcheck.py` asserts nine promises — loopback
 bind, local `OLLAMA_HOST`, no remote URL in source, read-only chat tools, the Cypher guard,
@@ -76,7 +147,7 @@ is to compare every cell against the search bar doing the same thing:
 
 | Axis | Values |
 |---|---|
-| **Model** | `lfm2.5:8b` (default), `qwen3:1.7b`, `qwen3.5:4b` |
+| **Model** | `lfm2.5:8b` (default), `qwen3:8b`, `qwen3.5:4b` (**use this one for chat testing** — see the note at the top) |
 | **Tool** | `-auto-`, Search, Semantic, Cypher, KB |
 | **Question** | app ("how do I export LinkedIn"), data ("who talked about Dublin"), structural ("which merged nodes…") |
 
@@ -91,8 +162,9 @@ vs `answer_ms`**. A slow turn is attributable rather than guessed at.
 What is already known, and must be re-confirmed rather than assumed:
 
 - **`qwen3:1.7b` prints Cypher instead of calling the tool.** Measured: pinned `run_cypher`,
-  zero tool calls, 109 chars of prose. `chat()` now raises on that shape, but the model is
-  still unreliable for tool use — see `models.py`.
+  zero tool calls, 109 chars of prose. `chat()` now raises on that shape. **Removed from
+  the UI 2026-11-30** — it failed at tool use in every turn recorded, and `qwen3:8b`
+  replaces it as the smallest model that writes usable Cypher.
 - **`lfm2.5:8b` calls tools but is slow.** `decision_ms` of 65–80 s on a pinned Cypher turn
   is the model thinking, not the tool (the tool ran in 1.4 s).
 - **`-auto-` costs more than a pin** for the same question, because the model also has to
