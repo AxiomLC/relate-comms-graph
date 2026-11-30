@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 
 import httpx
@@ -28,6 +29,8 @@ from pydantic import BaseModel, Field
 
 from relate_comms import kb as kb_module
 from relate_comms import models, tools
+
+from app import chat_trace
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -78,6 +81,16 @@ WHICH TOOL
 
 search_vector matches meaning ("money I owe someone"); search_fulltext matches exact \
 words. Prefer search_vector unless it fails.
+
+THE GRAPH (for run_cypher)
+Nodes: Thread, Correspondent, Message, Attachment, Place, Organization, Product.
+Edges: (Message)-[:IN]->(Thread); (Thread)-[:WITH]->(Correspondent); \
+(Message)-[:MENTIONS]->(Place|Organization|Product).
+:Merged = folded across platforms. Filter on `platforms` (a list), never `platform`.
+is_self = the owner. Never match sender_name — it varies (You, Dave, Mark Jones).
+Thread title: "<name | phone | subject>; MM-DD-YYYY[->]".
+Correspondent = the other party, key person:<name>. Person extraction is NOT wired, \
+so a person's name has no MENTIONS edge — only Place, Organization, Product do.
 
 RULES
 - Use the tools. Do not guess at counts, names or dates.
@@ -134,6 +147,20 @@ def health() -> dict:
     }
 
 
+@router.get("/trace")
+def trace(limit: int = 50) -> dict:
+    """The chat's own traffic: what was asked, what was called, how long each part took.
+
+    **Read-only and non-draining.** Unlike the MCP trace, this is a log rather than a
+    viewport feed — asking what happened must not consume the record. The file is
+    self-pruning at 200 lines, so it never grows without bound.
+
+    `summary` carries medians, because one 67 s free-text turn would drag a mean
+    somewhere useless and the question is "what is typical".
+    """
+    return {"turns": chat_trace.read(limit), "summary": chat_trace.summary(limit)}
+
+
 @router.post("")
 def chat(request: ChatRequest) -> dict:
     """One turn. Returns the reply plus every tool call that produced it.
@@ -161,23 +188,55 @@ def chat(request: ChatRequest) -> dict:
     if pinned:
         # Without this a weak model offered a single tool may still answer in prose,
         # because it never found a tool to *choose*.
+        #
+        # **"Do not print the query" is not padding.** Measured: `qwen3:1.7b` with
+        # `run_cypher` pinned made **zero** tool calls and wrote the Cypher into the
+        # reply instead — 109 chars of prose, no rows, no Viewer update. The tool was
+        # offered and the model answered as if it were a text completion.
         messages.append({
             "role": "system",
             "content": (
-                f"The user has chosen `{pinned}`. Use it. Write its arguments from "
-                "their message."
+                f"The user has chosen `{pinned}`. Call it now, with arguments written "
+                "from their message. Do not print the query or the arguments in your "
+                "answer — call the tool, then answer from its result."
             ),
         })
 
     trace: list[dict[str, Any]] = []
+    timings: dict[str, float] = {}
+    turn_started = time.perf_counter()
+    prompt_chars = sum(len(m.get("content") or "") for m in messages)
+
+    def _record(error: str | None = None, reply_chars: int = 0) -> None:
+        """One line per turn. Never raises — see `chat_trace.record`."""
+        chat_trace.record(
+            model=model,
+            pinned=pinned,
+            prompt_chars=prompt_chars,
+            history_turns=len(request.messages),
+            tools=allowed,
+            calls=[
+                {"name": c["name"], "args": c["args"], "ms": c.get("ms", 0),
+                 "ok": c.get("ok", True)}
+                for c in trace
+            ],
+            decision_ms=timings.get("decision_ms", 0.0),
+            answer_ms=timings.get("answer_ms", 0.0),
+            total_ms=(time.perf_counter() - turn_started) * 1000,
+            reply_chars=reply_chars,
+            error=error,
+        )
+
     try:
-        reply = _run_turn(model, messages, allowed, trace)
+        reply = _run_turn(model, messages, allowed, trace, timings)
     except httpx.ConnectError:
+        _record("ollama unreachable")
         raise tools.ToolError(
             f"Ollama is not reachable at {OLLAMA_HOST}. "
             "Start it with `ollama serve`, or use the graph without chat."
         ) from None
     except httpx.TimeoutException:
+        _record("timeout")
         raise tools.ToolError(
             f"Ollama at {OLLAMA_HOST} did not answer within the timeout. "
             "It may still be loading the model, or be busy."
@@ -188,11 +247,13 @@ def chat(request: ChatRequest) -> dict:
         # 400. Say what happened so a typo like `qlfm2.5:8b` is not reported as a
         # down switch.
         status = exc.response.status_code if exc.response is not None else "?"
+        _record(f"http {status}")
         raise tools.ToolError(
             f"Ollama answered {status} at {OLLAMA_HOST} ({exc.response.text[:120]!r}). "
             f"Check the model name in relate_comms/models.py."
         ) from None
     except httpx.HTTPError as exc:
+        _record(f"{type(exc).__name__}")
         raise tools.ToolError(f"Ollama request failed: {type(exc).__name__}: {exc}") from exc
 
     # **An empty reply is a failure, not a blank bubble.** `lfm2.5:8b` is a thinking
@@ -202,11 +263,27 @@ def chat(request: ChatRequest) -> dict:
     # turn in the transcript with no error, which reads as the app being broken.
     # The guard lives here, not in `_run_turn`, so it covers the pinned path too.
     if not reply.strip():
+        _record("empty reply")
         raise tools.ToolError(
             "The model returned no answer — it was probably cut off mid-reasoning. "
             "Try again, or pin a tool in the dropdown."
         )
 
+    # **Cypher in the reply, no tool call, is a failure.** Measured on `qwen3:1.7b`:
+    # with `run_cypher` pinned it wrote the query into the answer instead of calling
+    # the tool — no rows, no Viewer update, and the user reads a query they cannot
+    # run. The model was offered the tool and answered as a text completion.
+    #
+    # Only fires when nothing was called, so a model that *did* call the tool and then
+    # quoted its query in the explanation is untouched.
+    if not trace and _LOOKS_LIKE_CYPHER.search(reply):
+        _record("cypher in reply, no tool call", reply_chars=len(reply))
+        raise tools.ToolError(
+            "The model wrote a query instead of running it. Try again, or switch to "
+            "a model that calls tools (lfm2.5:8b)."
+        )
+
+    _record(reply_chars=len(reply))
     return {"reply": reply, "tool_calls": trace, "model": model}
 
 
@@ -215,6 +292,7 @@ def _run_turn(
     messages: list[dict[str, Any]],
     allowed: list[str],
     trace: list[dict[str, Any]],
+    timings: dict[str, float] | None = None,
 ) -> str:
     """Ask the model; if it calls tools, run them and ask once more.
 
@@ -231,6 +309,10 @@ def _run_turn(
     **A pinned tool arrives as a one-item `allowed` list**, not as a separate code
     path. That is deliberate: one path means a pin cannot drift away from the normal
     turn, and every pin works because the model writes the arguments either way.
+
+    **`timings` is filled in place** with `decision_ms` and `answer_ms`. They are two
+    different Ollama calls and the whole point of the trace: "the model was slow to
+    choose" and "the answer pass was slow" have completely different fixes.
     """
     payload = {
         "model": model,
@@ -242,7 +324,10 @@ def _run_turn(
         "tools": [_ollama_tool(name) for name in allowed],
     }
 
+    started = time.perf_counter()
     data = _post(payload)
+    if timings is not None:
+        timings["decision_ms"] = (time.perf_counter() - started) * 1000
     message = data.get("message") or {}
 
     calls = message.get("tool_calls") or []
@@ -253,8 +338,15 @@ def _run_turn(
     for call in calls:
         name = (call.get("function") or {}).get("name", "")
         arguments = (call.get("function") or {}).get("arguments") or {}
+        call_started = time.perf_counter()
         result = _call_tool(name, arguments, allowed)
-        trace.append({"name": name, "args": arguments, "result": result})
+        trace.append({
+            "name": name,
+            "args": arguments,
+            "result": result,
+            "ms": round((time.perf_counter() - call_started) * 1000, 1),
+            "ok": not (isinstance(result, dict) and "error" in result),
+        })
         messages.append({
             "role": "tool",
             "content": _for_model(name, result),
@@ -263,12 +355,20 @@ def _run_turn(
     # Second pass, tools removed: the model must now answer in words.
     payload["messages"] = messages
     payload.pop("tools", None)
+    answer_started = time.perf_counter()
     final = _post(payload)
+    if timings is not None:
+        timings["answer_ms"] = (time.perf_counter() - answer_started) * 1000
     return _strip_thinking((final.get("message") or {}).get("content") or "")
 
 
 _THINK_BLOCK = re.compile(r"<think\b[^>]*>.*?</think\s*>", re.DOTALL | re.IGNORECASE)
 _THINK_OPEN = re.compile(r"</?think\b[^>]*>", re.IGNORECASE)
+
+# A reply that *is* a query rather than an answer about one. `MATCH (` is the tell:
+# no natural-language answer about a graph starts with it, and a model that called the
+# tool has already had its query executed.
+_LOOKS_LIKE_CYPHER = re.compile(r"\bMATCH\s*\(", re.IGNORECASE)
 
 
 def _strip_thinking(text: str) -> str:

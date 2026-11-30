@@ -136,6 +136,25 @@ def test_media_placeholder_becomes_a_kind(tmp_path):
     assert result.attachments[0].path == "report.pdf"
 
 
+def test_the_extensions_bare_placeholder_is_a_kind_too(tmp_path):
+    """The browser extension writes `\u200eGIF omitted`, with no angle brackets.
+
+    The anchored `<...>` pattern never matched it, so 28 media rows were stored as
+    `raw_kind: text` — which then reached the embedder and crowded every semantic
+    result. The `\u200e` is a left-to-right mark the extension emits.
+    """
+    export = _zip(tmp_path, "bare", (
+        "[6/1/26, 10:00:00 AM] You: \u200eGIF omitted\n"
+        "[6/1/26, 10:00:01 AM] You: \u200eimage omitted\n"
+        "[6/1/26, 10:00:02 AM] You: \u200evideo omitted\n"
+        "[6/1/26, 10:00:03 AM] You: GIF omitted\n"
+    ))
+    result = whatsapp.parse(export)
+    kinds = [m.raw_kind for m in result.messages]
+    assert kinds == ["gif", "image", "video", "gif"]
+    assert all(m.has_attachments for m in result.messages)
+
+
 def test_same_second_album_rows_stay_distinct(tmp_path):
     """Seven identical `<image omitted>` in one second is a real album, not a bug.
 

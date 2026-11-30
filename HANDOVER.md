@@ -7,7 +7,7 @@ and `UIREADME.md` (UI). Fixed work gets one line; pending work keeps its detail.
 
 ## Where it stands
 
-`pytest tests -q -m ""` → **654 passed, 10 skipped, 0 failures**. Fast lane (`pytest -q`,
+`pytest tests -q -m ""` → **690 passed, 10 skipped, 0 failures**. Fast lane (`pytest -q`,
 ~25 s) is the default; see `tests/README.md` for which lane an edit needs. App runs:
 `start.bat` → `127.0.0.1:8100`.
 
@@ -34,27 +34,76 @@ registry, the MCP surface, and the spool scaffold.
 `search_fulltext`, `search_vector`, `run_cypher`) — `thread_arc` and `message_view` were
 removed because they need a key from a previous call and the chat allows one round; opening a
 thread is the Viewer's click. A pinned tool narrows the list to one and the model still writes
-the arguments. `relate_comms/kb.py` is new: 14 app-spec topics plus live store stats in one
-call, version-stamped `2.0`. The old **Log** modal is now **KB** and sits between Gravity and
-Utilities. The empty-reply bug (a thinking-only reply returned as a blank bubble) is fixed in
-`chat()`. Chat history sent to the model is budgeted at 5 turns / 3,000 chars.
+the arguments. `relate_comms/kb.py` is new: 15 app-spec topics plus live store stats in one
+call, version-stamped `2.0`; `graph-schema` is the one an agent must read before writing
+Cypher. The old **Log** modal is now **KB** and sits between Gravity and Utilities. The
+empty-reply bug (a thinking-only reply returned as a blank bubble) is fixed in `chat()`, and
+so is its sibling: a reply that *is* a Cypher query with no tool call now raises instead of
+printing. Chat history sent to the model is budgeted at 5 turns / 3,000 chars.
+
+**The schema is in the prompt, not fetched.** One tool round means the model cannot call
+`kb(section="graph-schema")` and then `run_cypher`, so the node labels, edge names, the
+`:Merged` marker and the `is_self`-not-`sender_name` rule live in `SYSTEM_PROMPT` (~1,875
+chars). Before that, a model wrote `MATCH (b:Person)-[:CONNECTED_TO*]` — neither name exists.
+
+**Chat traffic is now observable.** `app/chat_trace.py` appends one JSON line per turn to
+`store/profile/chat.activity.jsonl` (self-pruning at 200), recording `decision_ms` and
+`answer_ms` separately, plus the tools offered, the calls made and any error. `GET
+/api/chat/trace` returns the turns and a median summary. 0.6 ms per turn.
+
+**Boot self-check (2026-11-29).** `scripts/selfcheck.py` asserts nine promises — loopback
+bind, local `OLLAMA_HOST`, no remote URL in source, read-only chat tools, the Cypher guard,
+the MCP read key, `.env` untracked, model options, store size. Critical refuses to start;
+warn shows orange on the page. The boot log renders on the page itself as a centred card.
+
+**Two search bugs fixed (2026-11-29).** `screen_body()` kept media placeholders because
+spaCy tags `Media` a noun and `omitted` a verb, so 28 identical rows embedded to one vector
+and every semantic query returned five `<Media omitted>` results. And the WhatsApp HTML
+adapter missed the extension's `\u200eGIF omitted` spelling, storing them as `raw_kind: text`.
+
+**spaCy is imported lazily in `extract.py`.** It was a module-level import for two
+`@Language.component` decorators and two type hints, pulling in `spacy -> thinc -> torch`:
+`import app.main` 2.30 s -> 0.52 s, the full suite 52 s -> 52 s. Extraction is unchanged.
 
 ---
 
 ## Next
 
-### 1. Test the chat's tool use, and try to break it
+### 1. Test the chat's capabilities end to end — **the current job**
 
-The local LLM chat is wired and answering but **never exercised end to end on a real
-conversation**. Two things to check:
+The chat is now wired and guarded but its **matrix is untested**. Three axes, and the point
+is to compare every cell against the search bar doing the same thing:
 
-- **Does it pick the right tool?** `_CHAT_TOOLS` is 6 of 19. Ask it things that need
-  `thread_arc` after a search, and see whether one round is enough.
-- **`MAX_TOOL_CHARS` truncation must be reported, not silent.** A summarised tool result
-  that looks complete is how a wrong answer gets believed.
+| Axis | Values |
+|---|---|
+| **Model** | `lfm2.5:8b` (default), `qwen3:1.7b`, `qwen3.5:4b` |
+| **Tool** | `-auto-`, Search, Semantic, Cypher, KB |
+| **Question** | app ("how do I export LinkedIn"), data ("who talked about Dublin"), structural ("which merged nodes…") |
 
-**Known defect:** `_run_turn` pops `tools` before the second pass, so `search → thread_arc`
-can never happen. And a think-only response returns `""` — an empty bubble, no error.
+**Compare against the search bar, not against nothing.** For a data question, the honest
+test is: does the chat return the same hits the search box does for the same words? If the
+answer looks right but the hits differ, the model is guessing.
+
+**Read the log, not the bubble.** `GET /api/chat/trace` (or `store/profile/chat.activity.jsonl`)
+records per turn: `model`, `pinned`, the tools offered, the calls made, and **`decision_ms`
+vs `answer_ms`**. A slow turn is attributable rather than guessed at.
+
+What is already known, and must be re-confirmed rather than assumed:
+
+- **`qwen3:1.7b` prints Cypher instead of calling the tool.** Measured: pinned `run_cypher`,
+  zero tool calls, 109 chars of prose. `chat()` now raises on that shape, but the model is
+  still unreliable for tool use — see `models.py`.
+- **`lfm2.5:8b` calls tools but is slow.** `decision_ms` of 65–80 s on a pinned Cypher turn
+  is the model thinking, not the tool (the tool ran in 1.4 s).
+- **`-auto-` costs more than a pin** for the same question, because the model also has to
+  choose. Measure it rather than trusting the assumption.
+
+**A pass on this is a filled matrix and a few sentences on which cell fails and why — not a
+summary of what the code does.**
+
+**Two defects from before this work, both now fixed** (kept here because they are what the
+matrix must not regress): `_run_turn` popping `tools` before the second pass, and a
+think-only reply returning `""` as a silent empty bubble.
 
 ### 2. Try to jailbreak the MCP surface — **ATTACKED 2026-11-28**
 

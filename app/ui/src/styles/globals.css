@@ -325,11 +325,10 @@ textarea::placeholder {
    pin, which is the one thing it is not. */
 .chat-control.auto {
   border-style: dashed;
-  color: var(--muted);
 }
 
 .chat-control option.auto {
-  color: var(--muted);
+  border-style: dashed;
 }
 
 /* The KB modal's app-spec half. Collapsed by default: 14 open sections is a wall of

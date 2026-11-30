@@ -134,6 +134,24 @@ def test_a_greeting_or_fragment_is_screened_out(body):
 
 
 @pytest.mark.parametrize("body", [
+    "<Media omitted>",
+    "\u200eGIF omitted",
+    "\u200eimage omitted",
+    "\u200evideo omitted",
+    "GIF omitted",
+    "<album message>",
+])
+def test_a_media_placeholder_is_not_a_sentence(body):
+    """spaCy tags `Media` a noun and `omitted` a verb, so the subject-predicate test
+    kept these — and they are identical, so they embedded to one vector and crowded
+    every semantic result. A search for "anthropic" returned five `<Media omitted>`
+    rows at the same score."""
+    keep, reason = tools.screen_body(body)
+    assert not keep, f"{body!r} should not be embedded ({reason})"
+    assert reason == "media-placeholder"
+
+
+@pytest.mark.parametrize("body", [
     "Hetzner is down",
     "can you check the ABC invoice for me?",
     "did the ABC invoice get sorted?",

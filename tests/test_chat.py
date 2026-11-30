@@ -18,6 +18,19 @@ from relate_comms import kb as kb_module
 from relate_comms import tools
 
 
+@pytest.fixture(autouse=True)
+def _no_real_trace(tmp_path, monkeypatch):
+    """**Never write the real chat trace from a test.**
+
+    `chat()` records every turn to `store/profile/chat.activity.jsonl`. Without this the
+    suite fills the user's own trace with `stub:model` rows, which is both a privacy
+    leak into their log and a lie about what the app did.
+    """
+    from relate_comms import paths
+
+    monkeypatch.setattr(paths, "profile_dir", lambda: tmp_path)
+
+
 def _request(message: str = "hello") -> chat_module.ChatRequest:
     return chat_module.ChatRequest(message=message)
 
@@ -79,7 +92,7 @@ def _capture_allowed(monkeypatch) -> dict:
     """Record the `allowed` list `_run_turn` is handed, and the messages it sees."""
     seen: dict = {}
 
-    def fake_run_turn(model, messages, allowed, trace):
+    def fake_run_turn(model, messages, allowed, trace, timings=None):
         seen["allowed"] = list(allowed)
         seen["messages"] = list(messages)
         return "ok"
@@ -127,7 +140,48 @@ def test_a_pinned_turn_tells_the_model_which_tool_to_use(monkeypatch):
     last = seen["messages"][-1]
     assert last["role"] == "system"
     assert "search_fulltext" in last["content"]
-    assert "Write its arguments" in last["content"]
+    assert "arguments written from their message" in last["content"]
+    # Measured: qwen3:1.7b wrote the Cypher into the reply instead of calling the tool.
+    assert "Do not print the query" in last["content"]
+
+
+def test_cypher_in_the_reply_with_no_tool_call_is_an_error(monkeypatch):
+    """qwen3:1.7b with `run_cypher` pinned made zero calls and printed the query.
+
+    The user reads a query they cannot run, no rows reach the Viewer, and the trace
+    says the turn succeeded. That is a failure, not an answer.
+    """
+    monkeypatch.setattr(
+        chat_module, "_run_turn",
+        lambda *a, **kw: "MATCH (c:Correspondent) RETURN c LIMIT 10",
+    )
+    monkeypatch.setattr(chat_module.models, "pick", lambda *a, **kw: "stub:model")
+
+    with pytest.raises(tools.ToolError) as caught:
+        chat_module.chat(_request("who did Bernard connect with").model_copy(
+            update={"tool": "run_cypher"}))
+
+    assert "wrote a query instead of running it" in str(caught.value)
+
+
+def test_a_reply_that_quotes_its_own_query_is_fine(monkeypatch):
+    """The guard only fires when nothing was called.
+
+    A model that ran the query and then showed it in the explanation is answering, not
+    dodging — and that is the transparency the trace exists for.
+    """
+    def fake_run_turn(model, messages, allowed, trace, timings=None):
+        trace.append({"name": "run_cypher", "args": {"query": "MATCH (n) RETURN n"},
+                      "result": {"rows": []}, "ms": 1.0, "ok": True})
+        return "I ran MATCH (n) RETURN n and it returned nothing."
+
+    monkeypatch.setattr(chat_module, "_run_turn", fake_run_turn)
+    monkeypatch.setattr(chat_module.models, "pick", lambda *a, **kw: "stub:model")
+
+    result = chat_module.chat(_request("anything"))
+
+    assert "returned nothing" in result["reply"]
+    assert len(result["tool_calls"]) == 1
 
 
 def test_an_unpinned_turn_adds_no_extra_instruction(monkeypatch):
@@ -179,10 +233,29 @@ def test_the_prompt_topic_list_is_generated_not_typed():
 
 
 def test_the_prompt_stays_small():
-    """A weak local model has ~8k context and a thinking chain; the prompt is routing."""
-    assert len(chat_module.SYSTEM_PROMPT) < 1400
+    """A weak local model has ~8k context and a thinking chain; the prompt is routing.
+
+    1,900 is the ceiling: the graph schema has to be in the prompt because the chat
+    allows one tool round, so the model cannot fetch it from `kb` and then query.
+    """
+    assert len(chat_module.SYSTEM_PROMPT) < 1900
 
 
 def test_the_prompt_says_to_ask_when_the_subject_is_unclear():
     """The app-vs-data ambiguity is the one case the model must not guess at."""
     assert "ask one short question" in chat_module.SYSTEM_PROMPT
+
+
+def test_the_prompt_carries_the_graph_schema():
+    """One tool round means the schema cannot be fetched from `kb` first.
+
+    Without this the model guesses at property names and does it one query at a time.
+    """
+    prompt = chat_module.SYSTEM_PROMPT
+    for token in (":Merged", "is_self", "platforms", "MENTIONS", "Correspondent"):
+        assert token in prompt, f"{token} missing from the prompt"
+
+
+def test_the_prompt_warns_against_matching_sender_name():
+    """The owner appears as `You`, `Dave`, `Mark Jones`, or empty, depending on platform."""
+    assert "Never match sender_name" in chat_module.SYSTEM_PROMPT

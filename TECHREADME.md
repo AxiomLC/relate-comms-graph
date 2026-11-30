@@ -88,7 +88,7 @@ back; importing the library must not pull in FastAPI.
 | `scrub.py` | `Verdict` (keep/hide/block), `AliasMap` (memory-only), Luhn check. |
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
 | `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `search_messages` (legacy substring scan), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
-| `kb.py` | **The Knowledge Base.** `SECTIONS` (14 topics, each ≤1,000 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
+| `kb.py` | **The Knowledge Base.** `SECTIONS` (15 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
 | `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
 
@@ -98,11 +98,13 @@ back; importing the library must not pull in FastAPI.
 |---|---|
 | `main.py` | FastAPI app, `ToolError` → 400, static mount, `/` serves `index.html`. |
 | `routers/system.py` | `/api/health`, `/stats`, `/types`, `/kb`, `GET|POST /platforms`. |
-| `routers/graph.py` · `search.py` · `chat.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search` · Ollama loopback, one tool round, four read-only tools. |
+| `routers/graph.py` · `search.py` · `chat.py` | `/api/graph`, `/api/thread/{key}`, `/api/message/{key}` · `POST /api/search` · Ollama loopback, one tool round, four read-only tools, `GET /api/chat/trace`. |
+| `chat_trace.py` | **The chat's own traffic log.** One JSON line per turn in `store/profile/chat.activity.jsonl`, self-pruning at 200. Records `decision_ms` and `answer_ms` separately — "slow to choose" and "slow to answer" have different fixes. `read()`, `summary()` (medians, not means). |
 | `routers/ingest.py` | `/api/ingest` (**returns a job id**), `/upload` (file or folder picker → spool), `/preview` (read-only: size + duplicate), `/env` (what is saved, **never the password**), `/truncate` (destructive), `/verify`, `/prune`, `/jobs/{id}`. |
 | `jobs.py` | The job registry. `start()` runs work on a thread and returns immediately; `status()` reports it. One job at a time. Exists because an ingest holds the store for its whole duration (Relate is single-writer) and every other surface would otherwise fail with `storage locked`. |
 | `mcp/` | **The MCP surface.** `config.py` (two keys, path rule, heartbeat, activity trace), `server.py` (allowlist, `_bind`, ingest guard, `main`), `__main__.py` (`python -m app.mcp`). The shipped command is `relate-comms-mcp` (`pyproject.toml`). §11. |
-| `__main__.py` | `python -m app`, default port **8100**. |
+| `__main__.py` | `python -m app`, default port **8100**. Runs `scripts/selfcheck.py` first; a critical failure refuses to start unless `--allow-unsafe`. |
+| `scripts/selfcheck.py` | **The boot self-check.** Nine checks, three severities (`critical` refuses, `warn` starts, `info` is a fact). Parses with `ast`, not grep — `__main__.py`'s docstring mentions `0.0.0.0:8000` while explaining why it is avoided. |
 
 ### UI — `app/ui/src/`
 
@@ -212,6 +214,9 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | **A search index is created on a writable connection** | `CREATE FULLTEXT INDEX` / `CREATE VECTOR INDEX` on a read-only connection fail with `WriteOnReadOnlyAccessDatabase`. The search tools open writable for the DDL and then run the read-only query on the same connection. |
 | **A name is not in any message body** | `search_fulltext` and `search_vector` both call `_name_matches()`. Scanning bodies alone made a correspondent's name unfindable — measured: `Alicia Moreno` had 8 messages and zero bodies containing "moreno". |
 | **A greeting is not a sentence** | `screen_body()` drops a body with no subject and no predicate before embedding. Those vectors are near-identical and crowd every semantic result. It **fails open** — no spaCy means embed everything. |
+| **A media placeholder is not a sentence either** | `<Media omitted>` and `\u200eGIF omitted` have a noun and a verb, so the subject-predicate test kept them. They are identical, so they embedded to **one** vector and every semantic query returned five of them at the same score. Checked before the parser, because it is a fact about the string, not a guess about its grammar. |
+| **A placeholder has two spellings** | The Android export writes `<Media omitted>`; the browser extension writes `\u200eGIF omitted` with a left-to-right mark. `whatsapp._media_kind()` strips the mark and matches both, or 28 media rows land as `raw_kind: text`. |
+| **The owner is `is_self`, never `sender_name`** | `sender_name` for the owner is `You` (WhatsApp), `Mark Jones` (sample_writer), `David`/`Dave`/`dev@w57th.agency` (real email `From:` header), or `""` (SMS). `is_self` is structural on every platform — folder for email/Outlook, sender id for Telegram, CSV columns for LinkedIn. |
 | **Nulling a property frees no disk** | Relate is append-only and has no compaction API. `SET m.emb = null`, `REMOVE m.emb` and `DROP INDEX` all leave the bytes. Only rewriting the store reclaims — `flush_embeddings()` does that, and it must replay `writer._SCHEMA` afterwards because a rebuild copies nodes and edges, **not indexes**. |
 | **The flush rewrite is guarded by a fidelity test** | `test_flush_is_byte_identical_for_every_node_and_edge` diffs every node property and every edge before and after. It has already caught two real bugs. Change `flush_embeddings` only with that test green. |
 | **A scratch store's name must end in `.rl`** | `graph.rl.flush` is read as a **directory** store: the rebuild writes into a folder and the swap produces an empty graph that reports success. Use `graph.flush.rl`. |
@@ -323,8 +328,9 @@ python -m sample_writer add --seed 5     # write alongside out/, no clobber
 python -m sample_writer append           # same world, later END (delta testing)
 python -m sample_writer clean            # wipe out/
 
-python -m pytest tests -q -m ""   # 654 passed, 10 skipped, ~82 s — the whole suite
-python -m pytest -q              # the fast lane, ~25 s — see tests/README.md
+python -m pytest tests -q -m ""   # 690 passed, 10 skipped, ~52 s — the whole suite
+python -m pytest -q              # the fast lane, ~28 s — see tests/README.md
+python scripts/selfcheck.py      # the boot checks, standalone, exit 1 on a critical
 
 npm install && npm run build     # -> app/static/dist/app.js
 npm run watch                    # rebuild on save, no server
@@ -380,6 +386,9 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | A route 404s after a rename | The Python server is stale — it loads routes once at startup. Restart it. |
 | Blank page, no console clue | A `const` inside a `useMemo` referenced in its dependency array throws `ReferenceError` every render. |
 | Chat answers a different question | Tool result exceeded `MAX_TOOL_CHARS` (4,000). Summarised, not silently cut. |
+| **Chat prints a Cypher query instead of running it** | The model answered as prose with no tool call — measured on `qwen3:1.7b` under `think:false`. `chat()` now raises rather than showing a blank run; switch to `lfm2.5:8b`, which calls tools. |
+| **Chat invents node or edge names** | The schema block is in `SYSTEM_PROMPT`; a hallucinated `Person`/`CONNECTED_TO` means the server is running an older build. Restart it. |
+| **Chat is slow — which part?** | `GET /api/chat/trace` splits `decision_ms` from `answer_ms`. 70–80 s of `decision_ms` is the 8B model thinking, not the tool. |
 | Chat is very slow | `think: false` not applied, or `num_predict` unset. `archive_docs/Ollama.md` §1. |
 | Port 8100 "already in use" | `netstat -ano \| findstr :8100`, then `taskkill /PID <pid> /F`. |
 | Ingest reports 0 messages but exits 0 | `verify_ingest` is the check that matters. |
@@ -387,6 +396,8 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | **MCP refuses to start** | No valid key. `store/profile/mcp.json` holds both; pass one as `RELATE_MCP_KEY`. |
 | **MCP badge stays green** | No tool call has happened yet — the heartbeat stamps on a call, not on connect. |
 | **A re-export changed nothing** | The spool replaced the file but the delta found no new messages — check the window, not the file. |
+| **The app refuses to start** | The boot self-check found a critical failure and said which. `python scripts/selfcheck.py` prints all nine. |
+| **Every semantic result is the same message** | Media placeholders were embedded before the `media-placeholder` screen existed. `embed_messages` only touches `m.emb IS NULL`, so clear the bad vectors (`SET m.emb = null`) before re-embedding. |
 
 ## 9. Relate / Neo4j
 

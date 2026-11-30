@@ -1246,6 +1246,20 @@ EMBED_BATCH = 128
 # second and keep the first.
 _SCREENER: Any = None
 
+# **A media placeholder, in either dialect.** The Android export writes
+# `<Media omitted>`; the browser extension writes `\u200eGIF omitted`. Both are the same
+# fact — a media row with no text — and neither is a sentence to embed.
+#
+# This lives here rather than in the adapter because the screener is the last gate
+# before a vector is written, and a store ingested before the adapter learned the bare
+# spelling still holds these rows. Screening them here fixes the old rows on the next
+# embed pass without a re-ingest.
+_BIDI_MARKS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+_MEDIA_PLACEHOLDER = re.compile(
+    r"^(?:<[A-Za-z ]+(?: omitted| message)>|[A-Za-z ]+ omitted)$",
+    re.IGNORECASE,
+)
+
 
 def _screener() -> Any:
     """The spaCy pipeline, loaded once. `None` if spaCy is unavailable.
@@ -1280,6 +1294,17 @@ def screen_body(body: str) -> tuple[bool, str]:
     text = (body or "").strip()
     if not text:
         return False, "empty"
+
+    # **A media placeholder is not a sentence.** `<Media omitted>`, `\u200eGIF omitted`,
+    # `<image omitted>` — spaCy tags `Media` as a noun and `omitted` as a verb, so the
+    # subject-predicate test below said "keep" and every one of them was embedded. They
+    # are identical, so they embed to one vector and crowd every semantic result: a
+    # search for "anthropic" returned five `<Media omitted>` rows at the same score.
+    #
+    # Checked before the parser, because the answer is a fact about the string, not a
+    # guess about its grammar.
+    if _MEDIA_PLACEHOLDER.match(text.strip(_BIDI_MARKS).strip()):
+        return False, "media-placeholder"
 
     nlp = _screener()
     if nlp is None:

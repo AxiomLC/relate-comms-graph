@@ -2,7 +2,7 @@
 
 ## Which tests to run — read this first
 
-**Do not run the whole suite for every edit.** It is 654 tests and ~82 s, and 75 s of that
+**Do not run the whole suite for every edit.** It is 690 tests and ~52 s, and 45 s of that
 is ingest, adapters and subprocesses that a UI, chat, tool-signature or MCP-binding change
 cannot possibly affect. Run the lane that matches what you touched.
 
@@ -28,6 +28,8 @@ python -m pytest -q -m ""           # everything, before calling a step done
 | `relate_comms/extract.py` | `test_extract_places.py test_extract_hygiene.py` | 7 s |
 | `relate_comms/link.py` | `test_link.py` | 4 s |
 | `relate_comms/scrub.py` | `test_scrub.py` | 0.1 s |
+| `app/chat_trace.py` | `test_chat_trace.py` | 0.3 s |
+| `scripts/selfcheck.py` | `test_selfcheck.py` | 1.5 s |
 | one adapter (`adapters/*.py`) | that adapter's `test_<platform>_ingest.py` | 2 s |
 | `relate_comms/ingest.py` | `test_ingest_pipeline.py test_delta.py test_stage_artifacts.py` | 35 s |
 | `sample_writer/**` | `test_sample_writer.py` | 7 s |
@@ -52,12 +54,12 @@ python -m pytest -q tests/test_chat.py tests/test_tools.py tests/test_search.py 
    change in one place breaks a test three files away.
 
 **Why 25 s and not 5 s:** almost all of the fast lane is import time — `relate_comms.tools`
-pulls in `extract` → `spacy` → `torch`, ~2.1 s per process. Every individual test in the
-lane is under 0.6 s. The cost is startup, not tests.
+pulls in `extract`, and `extract` used to pull in `spacy` → `torch` at module level (1.9 s per
+process). That import is now lazy, so the lane is ~28 s and falling.
 
 ---
 
-`python -m pytest tests -q -m ""` → **654 passed, 10 skipped**, ~82 s.
+`python -m pytest tests -q -m ""` → **690 passed, 10 skipped**, ~52 s.
 
 Two kinds of test live here, and they answer different questions:
 
@@ -133,8 +135,9 @@ it pins "we do not guess".
 
 ## Speed
 
-The full suite is ~82 s, dominated by `spacy.load` and by whole-world generation, not by
-test count. Two rules keep it there:
+The full suite is ~52 s, dominated by whole-world generation, not by test count. (It used to be
+dominated by `spacy.load` too; `extract.py` now imports spaCy lazily, which took 30 s off the
+suite and 1.8 s off every server start.) Two rules keep it there:
 
 - **Never call `spacy.load` in a test.** Use `extract._ensure_model()` (cached per
   process), or a module-scoped fixture. A bare `spacy.load` costs ~1 s each time.

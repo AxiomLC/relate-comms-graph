@@ -20,7 +20,7 @@ from relate_comms import kb, tools
 
 # The chat serialises a tool result at 4,000 chars and states that it truncated. A single
 # document must fit well inside that, or the model reads half an answer.
-DOC_BUDGET = 1000
+DOC_BUDGET = kb.DOC_BUDGET
 
 
 def test_the_index_carries_no_documents():
@@ -39,8 +39,8 @@ def test_every_section_has_a_unique_non_empty_id():
 def test_every_document_fits_the_budget():
     """Over budget means the chat silently truncates it mid-sentence."""
     for entry in kb.SECTIONS:
-        assert len(entry["doc"]) <= DOC_BUDGET, (
-            f"{entry['id']} is {len(entry['doc'])} chars, over the {DOC_BUDGET} budget"
+        assert len(entry["doc"]) <= kb.DOC_BUDGET, (
+            f"{entry['id']} is {len(entry['doc'])} chars, over the {kb.DOC_BUDGET} budget"
         )
 
 

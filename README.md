@@ -394,7 +394,7 @@ repo, and it is the reason this one can be demoed without anyone's real history.
 
 ## Status
 
-Working prototype. `pytest tests -q -m ""` → **654 passed, 10 skipped, 0 failures**.
+Working prototype. `pytest tests -q -m ""` → **690 passed, 10 skipped, 0 failures**.
 
 **Built:** seven adapters + live IMAP, parallel parse → resolve → scrub → serialised write →
 verify → prune, body-entity extraction (Place / Organization / Product), delta ingest, BM25 +

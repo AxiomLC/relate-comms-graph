@@ -269,10 +269,9 @@ textarea::placeholder {
 }
 .chat-control.auto {
   border-style: dashed;
-  color: var(--muted);
 }
 .chat-control option.auto {
-  color: var(--muted);
+  border-style: dashed;
 }
 .kb-version {
   font-size: 10px;

@@ -90,8 +90,19 @@ _HEADER = re.compile(
 # `[Forwarded] ` is a prefix on the body, not part of the message.
 _FORWARDED = re.compile(r"^\[Forwarded\]\s*")
 
+# **A left-to-right mark before the placeholder.** The browser extension writes
+# `\u200eGIF omitted` and `\u200eimage omitted`; the Android export writes
+# `<Media omitted>`. Without stripping it, the anchored pattern below never matched and
+# 28 media rows were stored as `raw_kind: text` — which then reached the embedder and
+# crowded every semantic result. Stripped once, at the top of `_media_kind`.
+_BIDI_MARKS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+
 # `<image omitted>`, `<Media omitted>`, `<document omitted> name.docx`, `<album message>`
 _MEDIA = re.compile(r"^<([A-Za-z ]+?)(?: omitted| message)?>(?:\s+(?P<name>.+))?$")
+
+# The extension's bare spelling: `GIF omitted`, `image omitted`, `video omitted`.
+# No angle brackets, and the label is the whole body.
+_MEDIA_BARE = re.compile(r"^(?P<label>[A-Za-z ]+?) omitted$")
 
 _MEDIA_KINDS = {
     "image": "image",
@@ -248,19 +259,31 @@ def _split_sender(remainder: str) -> tuple[str | None, str]:
 
 
 def _media_kind(body: str) -> tuple[str | None, str | None]:
-    """Return (kind, filename) when the body is a media placeholder."""
-    stripped = body.strip()
+    """Return (kind, filename) when the body is a media placeholder.
+
+    **Two spellings, one function.** The Android export writes `<Media omitted>`; the
+    browser extension writes `\u200eGIF omitted`. Both are the same fact — a media row
+    with no text — and both must land as a non-`text` `raw_kind`, or the embedder sees
+    them as sentences and every semantic query returns them first.
+    """
+    stripped = body.strip().strip(_BIDI_MARKS).strip()
     match = _MEDIA.match(stripped)
-    if not match:
-        return None, None
-    label = match.group(1).strip().lower()
-    name = match.group("name")
-    if label == "album" and not name:
-        return "album", None
-    kind = _MEDIA_KINDS.get(label)
-    if kind is None:
-        return None, None
-    return kind, (name.strip() if name else None)
+    if match:
+        label = match.group(1).strip().lower()
+        name = match.group("name")
+        if label == "album" and not name:
+            return "album", None
+        kind = _MEDIA_KINDS.get(label)
+        if kind is None:
+            return None, None
+        return kind, (name.strip() if name else None)
+
+    bare = _MEDIA_BARE.match(stripped)
+    if bare:
+        kind = _MEDIA_KINDS.get(bare.group("label").strip().lower())
+        if kind is not None:
+            return kind, None
+    return None, None
 
 
 def _system_kind(body: str) -> str:

@@ -32,7 +32,41 @@ APP_SPEC_DATE = "2026-11-29"
 
 # Every section: `id` is stable and machine-matched, `title` carries the phrasing hint a
 # model matches against, `gist` is one line for the index, `doc` is the full answer.
+# Every section: `id` is stable and machine-matched, `title` carries the phrasing hint a
+# model matches against, `gist` is one line for the index, `doc` is the full answer.
+#
+# **`doc` is capped at `DOC_BUDGET`.** `chat._for_model()` truncates a tool result at
+# 4,000 chars and states that it did; a silently shortened doc is worse than a short one.
+# 1,100 is the ceiling rather than 1,000 because `graph-schema` needs the edge list and
+# the two traps in one place — splitting it would defeat the point of a schema doc.
+DOC_BUDGET = 1100
+
 SECTIONS: tuple[dict[str, str], ...] = (
+    {
+        "id": "graph-schema",
+        "title": "How to query this graph",
+        "gist": "Node labels, edge names, the :Merged marker, and the two traps.",
+        "doc": (
+            "**Read this before writing Cypher.** Names are literal.\n\n"
+            "NODES: Thread, Correspondent, Message, Attachment, Place, Organization, "
+            "Product.\n\n"
+            "EDGES: (Message)-[:IN]->(Thread); (Thread)-[:WITH]->(Correspondent); "
+            "(Message)-[:REPLY_TO]->(Message); (Message)-[:HAS_ATTACHMENT]->(Attachment); "
+            "(Message)-[:MENTIONS]->(Place|Organization|Product).\n\n"
+            "**:Merged is the marker.** A node carries `:Merged` when folded across "
+            "platforms — the canvas's grey glyph. Query `MATCH (n:Merged)`, not a "
+            "`merged_by` property.\n\n"
+            "**Filter on `platforms`, never `platform`** — `platform` is one string "
+            "(first by date) and hides a merged node.\n\n"
+            "TRAP 1: no Thread-to-entity edge — `(Thread)-[:MENTIONS]->` is a "
+            "projection, go through the Message.\n"
+            "TRAP 2: `Person` extraction is not wired. A name appears in a body but has "
+            "no MENTIONS edge; only Place, Organization, Product do.\n\n"
+            "EXAMPLE — what a thread mentioned:\n"
+            "MATCH (t:Thread {key:$k})<-[:IN]-(m:Message)-[:MENTIONS]->(e:Merged) "
+            "RETURN labels(e)[0], e.key, count(m) ORDER BY count(m) DESC"
+        ),
+    },
     {
         "id": "platforms",
         "title": "What can I import?",

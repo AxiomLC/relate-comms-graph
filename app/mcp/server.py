@@ -295,7 +295,16 @@ def build(level: str) -> FastMCP:
         instructions=(
             "The user's own message history, across platforms, as one local graph. "
             "Every answer must come from a tool call — never from assumption. "
-            "If a search returns nothing, say so plainly rather than guessing."
+            "If a search returns nothing, say so plainly rather than guessing.\n\n"
+            "**Before writing Cypher, call `kb(section=\"graph-schema\")`.** It lists "
+            "the node labels, the edge names, the `:Merged` marker and the two traps "
+            "(no Thread-to-entity edge; `Person` extraction is not wired). Guessing at "
+            "a property name costs a wasted query, and the schema is one call away.\n\n"
+            "**Prefer one query to many.** A question about a thread's entities is a "
+            "single MATCH through `:MENTIONS`, not a series of lookups.\n\n"
+            "`kb` also answers questions about the app itself — how to export a "
+            "platform, what is scrubbed, how to connect a mailbox — and returns live "
+            "store counts."
         ),
     )
 
