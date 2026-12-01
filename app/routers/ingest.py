@@ -118,7 +118,7 @@ class PruneRequest(BaseModel):
 class ImapCredentials(BaseModel):
     """The four values a mailbox needs. Travels with an ingest, never saved alone."""
 
-    email: str = Field(description="Mailbox address, e.g. dev@w57th.agency")
+    email: str = Field(description="Mailbox address, e.g. you@example.com")
     password: str = Field(
         default="",
         description="Password or app password. Empty reuses the saved one. Never echoed.",

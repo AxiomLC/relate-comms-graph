@@ -4,7 +4,7 @@ Edit 1 folds identical canonical names at write time, so the only thing left for
 `link.py` is the case it exists for:
 
     person:+27845189029      a WhatsApp contact the export only knows by phone
-    person:david sartori     the same human, named on Telegram
+    person:alexander morgan     the same human, named on Telegram
 
 Those never share a key. These tests build that shape by hand, because the generated
 samples do not contain it — `sample_writer` names every SMS contact, so no phone-only
@@ -82,12 +82,12 @@ def _with_edges() -> list[tuple[str, str]]:
 def test_a_phone_only_contact_folds_onto_the_named_one(store):
     """The case the whole module exists for."""
     whatsapp = _chat("whatsapp", "w1", ("+27 84 518 9029",))
-    telegram = _chat("telegram", "t1", ("David Sartori",))
+    telegram = _chat("telegram", "t1", ("Alexander Morgan",))
     messages = [
         # WhatsApp knows the contact only by phone; the sender field is the number.
         _message(whatsapp, 0, "+27 84 518 9029", sender_id="+27845189029"),
         # Telegram names them, and the export's id carries the same phone.
-        _message(telegram, 0, "David Sartori", sender_id="+27845189029"),
+        _message(telegram, 0, "Alexander Morgan", sender_id="+27845189029"),
     ]
 
     report = _write(store, [whatsapp, telegram], messages)
@@ -95,35 +95,35 @@ def test_a_phone_only_contact_folds_onto_the_named_one(store):
     assert report["folded"] == 1
     assert report["merged_by"] == {"phone": 1}
     # The named key survives: it is the one a human reads.
-    assert _keys() == {"person:david sartori"}
+    assert _keys() == {"person:alexander morgan"}
 
 
 def test_the_fold_keeps_every_with_edge(store):
     """A fold is a re-point, not a delete. Losing `WITH` would orphan the threads."""
     whatsapp = _chat("whatsapp", "w1", ("+27 84 518 9029",))
-    telegram = _chat("telegram", "t1", ("David Sartori",))
+    telegram = _chat("telegram", "t1", ("Alexander Morgan",))
     messages = [
         _message(whatsapp, 0, "+27 84 518 9029", sender_id="+27845189029"),
-        _message(telegram, 0, "David Sartori", sender_id="+27845189029"),
+        _message(telegram, 0, "Alexander Morgan", sender_id="+27845189029"),
     ]
     _write(store, [whatsapp, telegram], messages)
 
     edges = _with_edges()
     assert len(edges) == 2
-    assert {target for _thread, target in edges} == {"person:david sartori"}
+    assert {target for _thread, target in edges} == {"person:alexander morgan"}
 
 
 def test_the_folded_node_reports_both_platforms(store):
     whatsapp = _chat("whatsapp", "w1", ("+27 84 518 9029",))
-    telegram = _chat("telegram", "t1", ("David Sartori",))
+    telegram = _chat("telegram", "t1", ("Alexander Morgan",))
     messages = [
         _message(whatsapp, 0, "+27 84 518 9029", sender_id="+27845189029"),
-        _message(telegram, 0, "David Sartori", sender_id="+27845189029"),
+        _message(telegram, 0, "Alexander Morgan", sender_id="+27845189029"),
     ]
     _write(store, [whatsapp, telegram], messages)
 
     node = tools.run_cypher(
-        "MATCH (c:Correspondent {key: 'person:david sartori'}) "
+        "MATCH (c:Correspondent {key: 'person:alexander morgan'}) "
         "RETURN c.platforms AS ps, c.platform_label AS label, labels(c) AS lb"
     )["rows"][0]
     assert sorted(node["ps"]) == ["telegram", "whatsapp"]
@@ -132,10 +132,10 @@ def test_the_folded_node_reports_both_platforms(store):
 
 def test_the_fold_is_idempotent(store):
     whatsapp = _chat("whatsapp", "w1", ("+27 84 518 9029",))
-    telegram = _chat("telegram", "t1", ("David Sartori",))
+    telegram = _chat("telegram", "t1", ("Alexander Morgan",))
     messages = [
         _message(whatsapp, 0, "+27 84 518 9029", sender_id="+27845189029"),
-        _message(telegram, 0, "David Sartori", sender_id="+27845189029"),
+        _message(telegram, 0, "Alexander Morgan", sender_id="+27845189029"),
     ]
     _write(store, [whatsapp, telegram], messages)
 
@@ -145,7 +145,7 @@ def test_the_fold_is_idempotent(store):
     finally:
         conn.close()
     assert second["folded"] == 0
-    assert _keys() == {"person:david sartori"}
+    assert _keys() == {"person:alexander morgan"}
 
 
 # ------------------------------------------------------------------- email fold
@@ -153,12 +153,12 @@ def test_the_fold_is_idempotent(store):
 
 def test_an_address_folds_two_spellings(store):
     """Email writes the address as the id; a name on another platform meets it there."""
-    email = _chat("email", "e1", ("dave.sartori@example.com",))
-    telegram = _chat("telegram", "t1", ("Dave Sartori",))
+    email = _chat("email", "e1", ("alex.morgan@example.com",))
+    telegram = _chat("telegram", "t1", ("Alex Morgan",))
     messages = [
-        _message(email, 0, "dave.sartori@example.com",
-                 sender_id="dave.sartori@example.com"),
-        _message(telegram, 0, "Dave Sartori", sender_id="dave.sartori@example.com"),
+        _message(email, 0, "alex.morgan@example.com",
+                 sender_id="alex.morgan@example.com"),
+        _message(telegram, 0, "Alex Morgan", sender_id="alex.morgan@example.com"),
     ]
 
     report = _write(store, [email, telegram], messages)
@@ -166,7 +166,7 @@ def test_an_address_folds_two_spellings(store):
     assert report["folded"] == 1
     assert report["merged_by"] == {"email": 1}
     # `canon` resolves the nickname, so the surviving key is the long form.
-    assert _keys() == {"person:david sartori"}
+    assert _keys() == {"person:alexander morgan"}
 
 
 # ---------------------------------------------------------------------- fuzzy
@@ -241,10 +241,10 @@ def test_placeholders_are_never_folded(store):
 def test_fold_on_name_can_be_switched_off(store):
     """`FOLD_ON_NAME = False` leaves only the identifier folds."""
     whatsapp = _chat("whatsapp", "w1", ("+27 84 518 9029",))
-    telegram = _chat("telegram", "t1", ("David Sartori",))
+    telegram = _chat("telegram", "t1", ("Alexander Morgan",))
     messages = [
         _message(whatsapp, 0, "+27 84 518 9029", sender_id="+27845189029"),
-        _message(telegram, 0, "David Sartori", sender_id="+27845189029"),
+        _message(telegram, 0, "Alexander Morgan", sender_id="+27845189029"),
     ]
     result = IngestResult(platform="whatsapp", export_path="fixture",
                           chats=[whatsapp, telegram], messages=messages)
@@ -262,11 +262,11 @@ def test_fold_on_name_can_be_switched_off(store):
 
 
 def test_nickname_resolution_can_be_switched_off(monkeypatch):
-    """`NICKNAME_ENABLED = False` keeps `Dave` and `David` apart at write time."""
+    """`NICKNAME_ENABLED = False` keeps `Dave` and `Alexander` apart at write time."""
     monkeypatch.setattr(canon, "NICKNAME_ENABLED", False)
-    assert canon.canonical("Dave Sartori", kind="person").key == "dave sartori"
+    assert canon.canonical("Alex Morgan", kind="person").key == "alex morgan"
     monkeypatch.setattr(canon, "NICKNAME_ENABLED", True)
-    assert canon.canonical("Dave Sartori", kind="person").key == "david sartori"
+    assert canon.canonical("Alex Morgan", kind="person").key == "alexander morgan"
 
 
 def test_a_fuzzy_fold_records_fuzzy_as_the_reason(store):

@@ -87,10 +87,10 @@ def test_the_owner_is_never_a_correspondent(store):
 
 
 def test_the_owner_guard_survives_a_nickname_spelling(store):
-    # The profile says `David Sartori`; the export says `Dave Sartori`.
-    chat = _chat("messenger", "c1", "", ("Dave Sartori", "Mary Olver"))
+    # The profile says `Alexander Morgan`; the export says `Alex Morgan`.
+    chat = _chat("messenger", "c1", "", ("Alex Morgan", "Mary Olver"))
     messages = [_message(chat, 0, "Mary Olver", is_self=False)]
-    _write(store, _result([chat], messages), owner_forms=["David Sartori"])
+    _write(store, _result([chat], messages), owner_forms=["Alexander Morgan"])
 
     names = [row["n"] for row in tools.run_cypher(
         "MATCH (c:Correspondent) RETURN c.display_name AS n")["rows"]]
@@ -142,19 +142,19 @@ def test_one_person_many_threads_is_one_node(store):
 
 
 def test_differently_spelled_threads_still_fan_in(store):
-    # `Dave Sartori` in one thread, `david sartori` in another: one node, two edges.
+    # `Alex Morgan` in one thread, `alexander morgan` in another: one node, two edges.
     chats = [
-        _chat("messenger", "c1", "", ("Dave Sartori", "Mark Jones")),
-        _chat("messenger", "c2", "", ("david sartori", "Mark Jones")),
+        _chat("messenger", "c1", "", ("Alex Morgan", "Mark Jones")),
+        _chat("messenger", "c2", "", ("alexander morgan", "Mark Jones")),
     ]
-    messages = [_message(chat, 0, "Dave Sartori", is_self=False) for chat in chats]
+    messages = [_message(chat, 0, "Alex Morgan", is_self=False) for chat in chats]
     _write(store, _result(chats, messages), owner="Mark Jones")
 
     rows = tools.run_cypher(
         "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
         "RETURN c.key AS k, count(t) AS n")["rows"]
     assert len(rows) == 1
-    assert rows[0]["k"] == "person:david sartori"
+    assert rows[0]["k"] == "person:alexander morgan"
     assert rows[0]["n"] == 2
 
 

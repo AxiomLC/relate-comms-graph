@@ -35,7 +35,7 @@ def load_owner(profile_dir: str | Path, platform: str | None = None) -> str | No
     """The persisted owner id, for one platform.
 
     **Owners are per platform, not global.** A Telegram export names the owner
-    `user1426445212`; Messenger and LinkedIn name them `David Sartori`. They are the
+    `user1426445212`; Messenger and LinkedIn name them `Alexander Morgan`. They are the
     same human, but the *identifier* is not interchangeable — comparing a Messenger
     display name against a Telegram user id matches nothing, so every row lands
     `is_self=False` while the profile silently claims the owner is known.

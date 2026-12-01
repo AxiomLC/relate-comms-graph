@@ -149,8 +149,8 @@ def _stable(value: str) -> str:
 def _canon_digits(raw: str) -> str | None:
     """Digits, with the NANP country code removed when it is redundant.
 
-    `norm_phone` alone is not enough: the same phone writes `+19174004025` on one row
-    and `9174004025` on the next, and both are 11 and 10 digits respectively, so they
+    `norm_phone` alone is not enough: the same phone writes `+15550000111` on one row
+    and `5550000111` on the next, and both are 11 and 10 digits respectively, so they
     compare unequal. On the real file that splits **76 people into two identities** —
     including the owner, which is why excluding them from a group key silently failed.
 
@@ -167,8 +167,8 @@ def _norm_addr(raw: str) -> str:
     """The comparison form of an address: digits for a phone, lowercased text otherwise.
 
     This is the *unhashed* twin of `_address_key`, for set arithmetic — deciding
-    whether two `<addr>` values are the same participant. `+1 (917) 400-4025`,
-    `917-400-4025` and `+19174004025` must all compare equal.
+    whether two `<addr>` values are the same participant. `+1 (555) 000-0111`,
+    `555-000-0111` and `+15550000111` must all compare equal.
     """
     digits = _canon_digits(raw)
     return digits if digits else raw.strip().lower()
@@ -177,7 +177,7 @@ def _norm_addr(raw: str) -> str:
 def _address_key(raw: str) -> str:
     """A stable, non-PII chat id for one address.
 
-    Phones are normalised to digits first, so `+1 (917) 400-4025` and `917-400-4025`
+    Phones are normalised to digits first, so `+1 (555) 000-0111` and `555-000-0111`
     are one thread. Everything else — alphanumeric senders (`CellCApp`), email
     addresses, RCS ids — is keyed by its own text. The result is hashed because the
     address is personal data and it lands in every `Message.key`.

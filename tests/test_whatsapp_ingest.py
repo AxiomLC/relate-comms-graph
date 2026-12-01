@@ -44,7 +44,7 @@ def _zip(tmp_path: Path, name: str, text: str) -> Path:
 BASIC = (
     "Messages and calls are end-to-end encrypted. No one outside of this chat, "
     "not even WhatsApp, can read or listen to them.\n"
-    "[5/22/26, 8:45:50 AM] +1 (917) 400-4025: Hi\n"
+    "[5/22/26, 8:45:50 AM] +1 (555) 000-0111: Hi\n"
     "[5/22/26, 8:45:51 AM] - Messages and calls are end-to-end encrypted. Tap to learn more.\n"
     "[5/22/26, 8:46:38 AM] You: hello there\n"
 )

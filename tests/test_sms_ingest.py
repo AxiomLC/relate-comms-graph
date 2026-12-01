@@ -30,7 +30,7 @@ _REAL = REAL_EXPORT if REAL_EXPORT.exists() else None
 
 # The sample world's owner is not named in the export (no MMS, so no `<addrs>` to derive
 # it from). `is_self` is still correct because SMS states direction per row.
-OWNER = "+19174004025"
+OWNER = "+15550000111"
 
 
 def _xml_text(body: str) -> str:
@@ -189,14 +189,14 @@ def test_three_identical_rows_in_one_second(tmp_path):
 # --------------------------------------------------------------------------- addresses
 
 def test_nanp_forms_are_one_person(tmp_path):
-    """`+19174004025` and `9174004025` are the same phone.
+    """`+15550000111` and `5550000111` are the same phone.
 
     `norm_phone` alone leaves them as 11 and 10 digits, which split 76 people in
     the real file into two identities — including the owner.
     """
     path = _xml(tmp_path, "\n".join([
-        _sms("+19174004025", 1630048763654),
-        _sms("9174004025", 1630048764000),
+        _sms("+15550000111", 1630048763654),
+        _sms("5550000111", 1630048764000),
     ]))
     result = sms.parse(path)
     assert len(result.chats) == 1
@@ -206,8 +206,8 @@ def test_nanp_forms_are_one_person(tmp_path):
 def test_non_nanp_country_code_is_kept(tmp_path):
     """`27840258710` is South Africa. Only a leading `1` on 11 digits is dropped."""
     assert sms._canon_digits("+27840258710") == "27840258710"
-    assert sms._canon_digits("+19174004025") == "9174004025"
-    assert sms._canon_digits("9174004025") == "9174004025"
+    assert sms._canon_digits("+15550000111") == "5550000111"
+    assert sms._canon_digits("5550000111") == "5550000111"
 
 
 def test_alphanumeric_sender_is_its_own_thread(tmp_path):

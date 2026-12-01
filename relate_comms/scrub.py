@@ -24,7 +24,7 @@ that flip *is* the demo (§5, step 5.) until then, hiding keeps the relation vis
 THE ALIAS MAP IS A RE-IDENTIFICATION KEY
 ----------------------------------------
 `hide` is only safe because the reverse map stays in memory. Writing
-`PHONE-1 -> +19174004025` to disk would defeat the entire product. `AliasMap` therefore
+`PHONE-1 -> +15550000111` to disk would defeat the entire product. `AliasMap` therefore
 never serialises; if a caller wants it on disk it must pass a path explicitly and own
 that decision.
 """
@@ -61,7 +61,7 @@ DEFAULT_POLICY: dict[str, Verdict] = {
 
 # Ordered: longer/more specific patterns first, so an email is not eaten as a name.
 _CARD = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
-# `+1 (917) 400-4025`, `+27 84 518 9029`, `(917) 400-4025`, `917-400-4025`.
+# `+1 (555) 000-0111`, `+27 84 518 9029`, `(555) 000-0111`, `555-000-0111`.
 # Requires 10+ digits in a phone-ish shape so years and order numbers are untouched.
 _PHONE = re.compile(r"(?<![\w.])(\+?\d{1,3}[\s.-]?)?(\(?\d{2,4}\)?[\s.-]?)\d{3}[\s.-]?\d{4}(?![\w])")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]{2,}")
@@ -133,7 +133,7 @@ class AliasMap:
     _by_alias: dict[str, str] = field(default_factory=dict)
 
     def alias(self, kind: str, value: str) -> str:
-        # Key on the *normalised* value: `+1 (917) 400-4025` and `19174004025` are
+        # Key on the *normalised* value: `+1 (555) 000-0111` and `15550000111` are
         # one phone number and must get one alias, or the graph shows two contacts.
         canonical = _canonical(kind, value)
         key = f"{kind}:{canonical}"

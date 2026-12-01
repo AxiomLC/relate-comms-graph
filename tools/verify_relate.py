@@ -35,7 +35,7 @@ def main() -> int:
         "MERGE (p:Person {key: $key}) "
         "SET p.display_name = $name, p.platforms = $platforms "
         "RETURN p.key, p.display_name"
-    ), {"key": "person:demo", "name": "Dave Sartori", "platforms": ["whatsapp", "telegram"]})
+    ), {"key": "person:demo", "name": "Alex Morgan", "platforms": ["whatsapp", "telegram"]})
     print("wrote:", cur.fetchall())
 
     cur = _exec(conn, (

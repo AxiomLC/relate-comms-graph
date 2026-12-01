@@ -31,7 +31,7 @@ def mcp_sandbox(tmp_path, monkeypatch):
     monkeypatch.delenv(config.KEY_ENV, raising=False)
 
     (spool / "chat.txt").write_text(
-        "[01/01/2026, 12:00:00] David Sartori: meet me in Kensington\n"
+        "[01/01/2026, 12:00:00] Alexander Morgan: meet me in Kensington\n"
         "[01/01/2026, 12:05:00] You: see you there\n",
         encoding="utf-8",
     )

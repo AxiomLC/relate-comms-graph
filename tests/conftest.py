@@ -20,9 +20,9 @@ from relate_comms import paths, tools, writer
 # A tiny WhatsApp chat: two messages, one place name, one correspondent. Enough for a
 # search hit, a thread, and an entity mention, and it ingests in well under a second.
 _CHAT = (
-    "[01/01/2026, 12:00:00] David Sartori: meet me in Kensington\n"
+    "[01/01/2026, 12:00:00] Alexander Morgan: meet me in Kensington\n"
     "[01/01/2026, 12:05:00] You: see you there\n"
-    "[02/01/2026, 09:30:00] David Sartori: invoice for the Grafana licence\n"
+    "[02/01/2026, 09:30:00] Alexander Morgan: invoice for the Grafana licence\n"
 )
 
 

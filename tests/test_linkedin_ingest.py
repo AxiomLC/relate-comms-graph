@@ -36,7 +36,7 @@ def _row(**kw) -> dict[str, str]:
     base = {c: "" for c in COLUMNS}
     base.update({
         "CONVERSATION ID": "conv-1",
-        "FROM": "David Sartori",
+        "FROM": "Alexander Morgan",
         "TO": "Alice Smith",
         "DATE": "2026-01-01 10:00:00 UTC",
         "CONTENT": "hello",
@@ -101,10 +101,10 @@ def test_thread_id_is_short_and_stable():
 
 def test_sender_and_recipient_name_is_self(tmp_path):
     archive = _archive(tmp_path, [
-        _row(CONTENT="mine", **{"FROM": "David Sartori"}),
-        _row(CONTENT="theirs", **{"FROM": "Alice Smith", "TO": "David Sartori"}),
+        _row(CONTENT="mine", **{"FROM": "Alexander Morgan"}),
+        _row(CONTENT="theirs", **{"FROM": "Alice Smith", "TO": "Alexander Morgan"}),
     ])
-    result = linkedin.parse(archive, self_id="David Sartori")
+    result = linkedin.parse(archive, self_id="Alexander Morgan")
     by_body = {m.body: m for m in result.messages}
     assert by_body["mine"].is_self is True
     assert by_body["theirs"].is_self is False
@@ -113,57 +113,57 @@ def test_sender_and_recipient_name_is_self(tmp_path):
 def test_chat_title_falls_back_to_the_other_person(tmp_path):
     """CONVERSATION TITLE is empty for 1:1 DMs."""
     archive = _archive(tmp_path, [_row()])
-    result = linkedin.parse(archive, self_id="David Sartori")
+    result = linkedin.parse(archive, self_id="Alexander Morgan")
     assert result.chats[0].title == "Alice Smith"
     assert not result.chats[0].is_group
 
 
 def test_explicit_conversation_title_wins(tmp_path):
     archive = _archive(tmp_path, [_row(**{"CONVERSATION TITLE": "InMail: Hiring"})])
-    result = linkedin.parse(archive, self_id="David Sartori")
+    result = linkedin.parse(archive, self_id="Alexander Morgan")
     assert result.chats[0].title == "InMail: Hiring"
 
 
 def test_linkedin_member_placeholder_is_not_a_chat_title(tmp_path):
     archive = _archive(tmp_path, [
-        _row(**{"FROM": "LinkedIn Member", "TO": "David Sartori"}),
+        _row(**{"FROM": "LinkedIn Member", "TO": "Alexander Morgan"}),
     ])
-    result = linkedin.parse(archive, self_id="David Sartori")
+    result = linkedin.parse(archive, self_id="Alexander Morgan")
     assert result.chats[0].title != "LinkedIn Member"
 
 
 def test_archived_threads_included_by_default(tmp_path):
     archive = _archive(tmp_path, [_row(FOLDER="ARCHIVE")])
-    assert len(linkedin.parse(archive, self_id="David Sartori").messages) == 1
-    assert not linkedin.parse(archive, self_id="David Sartori",
+    assert len(linkedin.parse(archive, self_id="Alexander Morgan").messages) == 1
+    assert not linkedin.parse(archive, self_id="Alexander Morgan",
                               include_archived=False).messages
 
 
 def test_same_second_duplicates_stay_distinct(tmp_path):
     archive = _archive(tmp_path, [_row(CONTENT="ok") for _ in range(3)])
-    result = linkedin.parse(archive, self_id="David Sartori")
+    result = linkedin.parse(archive, self_id="Alexander Morgan")
     assert len({m.key for m in result.messages}) == 3
     assert result.unknown_kinds.get("same-second repeats") == 1
 
 
 def test_owner_inferred_by_conversation_breadth(tmp_path):
     """A long thread must not elect its own author (the Messenger lesson)."""
-    rows = [_row(**{"FROM": "Loud Spammer", "TO": "David Sartori", "CONTENT": f"buy {i}"})
+    rows = [_row(**{"FROM": "Loud Spammer", "TO": "Alexander Morgan", "CONTENT": f"buy {i}"})
             for i in range(30)]
     for n in range(3):
-        rows.append(_row(**{"CONVERSATION ID": f"c{n}", "FROM": "David Sartori",
+        rows.append(_row(**{"CONVERSATION ID": f"c{n}", "FROM": "Alexander Morgan",
                             "TO": f"Friend{n}"}))
         rows.append(_row(**{"CONVERSATION ID": f"c{n}", "FROM": f"Friend{n}",
-                            "TO": "David Sartori"}))
+                            "TO": "Alexander Morgan"}))
     archive = _archive(tmp_path, rows)
     result = linkedin.parse(archive)
-    assert any("owner inferred as 'David Sartori'" in w for w in result.warnings)
+    assert any("owner inferred as 'Alexander Morgan'" in w for w in result.warnings)
 
 
 def test_key_is_stable(tmp_path):
     archive = _archive(tmp_path, [_row()])
-    first = linkedin.parse(archive, self_id="David Sartori")
-    again = linkedin.parse(archive, self_id="David Sartori")
+    first = linkedin.parse(archive, self_id="Alexander Morgan")
+    again = linkedin.parse(archive, self_id="Alexander Morgan")
     assert [m.key for m in first.messages] == [m.key for m in again.messages]
 
 
@@ -173,7 +173,7 @@ def test_window_filter_counts_skips(tmp_path):
         _row(DATE="2026-06-01 10:00:00 UTC"),
     ])
     since = datetime(2026, 5, 1, tzinfo=timezone.utc)
-    result = linkedin.parse(archive, since=since, self_id="David Sartori")
+    result = linkedin.parse(archive, since=since, self_id="Alexander Morgan")
     assert len(result.messages) == 1
     assert result.skipped.get("before window") == 1
 
@@ -195,7 +195,7 @@ def test_tz_offset_does_not_break_a_utc_adapter(tmp_path):
     ingest_module.stage([li], root=spool)
 
     report = ingest_module.ingest(root=spool, store=store, workers=1,
-                                  self_id="David Sartori", tz_offset_hours=-5)
+                                  self_id="Alexander Morgan", tz_offset_hours=-5)
     assert report.ok, ingest_module.format_report(report)
     assert report.written == 1
 
@@ -207,11 +207,11 @@ def test_pipeline_ingest_and_idempotency(tmp_path):
     ingest_module.stage([archive], root=spool)
 
     first = ingest_module.ingest(root=spool, store=store, workers=1,
-                                 self_id="David Sartori")
+                                 self_id="Alexander Morgan")
     assert first.ok, ingest_module.format_report(first)
     assert first.written == 2
 
-    ingest_module.ingest(root=spool, store=store, workers=1, self_id="David Sartori")
+    ingest_module.ingest(root=spool, store=store, workers=1, self_id="Alexander Morgan")
     conn = writer.connect(store)
     try:
         keys = writer.stored_keys(conn, "linkedin")
@@ -249,13 +249,13 @@ def _archive_fixture(rows: list[dict[str, str]]) -> Path:
 
 
 def _parse(rows: list[dict[str, str]]) -> "linkedin.IngestResult":
-    return linkedin.parse(_archive_fixture(rows), self_id="David Sartori")
+    return linkedin.parse(_archive_fixture(rows), self_id="Alexander Morgan")
 
 
 def test_sponsored_gate_drops_inbound_promo_thread():
     result = _parse([
         _sponsored_row(**{"CONVERSATION ID": "ad-1", "FROM": "LinkedIn Member",
-                          "TO": "David Sartori"}),
+                          "TO": "Alexander Morgan"}),
     ])
     ingest_module._drop_sponsored_threads(result)
     assert result.messages == []
@@ -266,7 +266,7 @@ def test_sponsored_gate_drops_inbound_promo_thread():
 def test_sponsored_gate_keeps_owner_sent_one_liner():
     """The trap this gate exists for: the Owner's own InMail is the same shape."""
     result = _parse([
-        _row(**{"CONVERSATION ID": "mine", "FROM": "David Sartori",
+        _row(**{"CONVERSATION ID": "mine", "FROM": "Alexander Morgan",
                 "TO": "Kristine McCarthy", "CONTENT": "Hi Kristine, quick intro."}),
     ])
     assert [m.is_self for m in result.messages] == [True]
@@ -279,9 +279,9 @@ def test_sponsored_gate_keeps_thread_the_owner_answered():
     """Answering an ad is a conversation; the gate must not gut it."""
     result = _parse([
         _sponsored_row(**{"CONVERSATION ID": "answered", "FROM": "LinkedIn Member",
-                          "TO": "David Sartori",
+                          "TO": "Alexander Morgan",
                           "DATE": "2026-01-01 10:00:00 UTC"}),
-        _row(**{"CONVERSATION ID": "answered", "FROM": "David Sartori",
+        _row(**{"CONVERSATION ID": "answered", "FROM": "Alexander Morgan",
                 "TO": "LinkedIn Member", "CONTENT": "not interested, thanks",
                 "DATE": "2026-01-01 11:00:00 UTC"}),
     ])
@@ -294,7 +294,7 @@ def test_sponsored_gate_leaves_clean_inbound_one_liner_alone():
     """A real person opening a conversation is not promotional."""
     result = _parse([
         _row(**{"CONVERSATION ID": "real", "FROM": "Angela Borrego",
-                "TO": "David Sartori", "CONTENT": "Hi David - looking forward to connecting."}),
+                "TO": "Alexander Morgan", "CONTENT": "Hi Alexander - looking forward to connecting."}),
     ])
     ingest_module._drop_sponsored_threads(result)
     assert len(result.messages) == 1
@@ -303,7 +303,7 @@ def test_sponsored_gate_leaves_clean_inbound_one_liner_alone():
 def test_sponsored_gate_is_platform_scoped_and_idempotent():
     result = _parse([
         _sponsored_row(**{"CONVERSATION ID": "ad-1", "FROM": "LinkedIn Member",
-                          "TO": "David Sartori"}),
+                          "TO": "Alexander Morgan"}),
     ])
     result.platform = "telegram"
     ingest_module._drop_sponsored_threads(result)
@@ -319,9 +319,9 @@ def test_sponsored_gate_is_platform_scoped_and_idempotent():
 def test_sponsored_gate_removes_chats_without_orphan_messages():
     result = _parse([
         _sponsored_row(**{"CONVERSATION ID": "ad-1", "FROM": "LinkedIn Talent Solutions",
-                          "TO": "David Sartori"}),
+                          "TO": "Alexander Morgan"}),
         _row(**{"CONVERSATION ID": "keep", "FROM": "Ada Torvalds",
-                "TO": "David Sartori", "CONTENT": "did you hear back?"}),
+                "TO": "Alexander Morgan", "CONTENT": "did you hear back?"}),
     ])
     ingest_module._drop_sponsored_threads(result)
     ids = {c.chat_id for c in result.chats}

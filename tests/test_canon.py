@@ -23,10 +23,10 @@ from relate_comms import products  # noqa: F401  (registers the camel vocabulary
 
 # --------------------------------------------------------------------- person: exact
 
-@pytest.mark.parametrize("raw", ["David Sartori", "david sartori", "DAVID SARTORI",
-                                 "  David   Sartori  "])
+@pytest.mark.parametrize("raw", ["Alexander Morgan", "alexander morgan", "ALEXANDER MORGAN",
+                                 "  Alexander   Morgan  "])
 def test_case_and_spacing_never_make_a_second_person(raw):
-    assert canon.canonical(raw).key == "david sartori"
+    assert canon.canonical(raw).key == "alexander morgan"
 
 
 def test_diacritics_are_stripped_not_transliterated():
@@ -43,7 +43,7 @@ def test_cyrillic_survives_as_its_own_letters():
 # ------------------------------------------------------------------ person: nickname
 
 @pytest.mark.parametrize("short,long_", [
-    ("Dave Sartori", "David Sartori"),
+    ("Alex Morgan", "Alexander Morgan"),
     ("Pete Bromill", "Peter Bromill"),
     ("Bob Murphy", "Robert Murphy"),
     ("Bill Bunt", "William Bunt"),
@@ -56,8 +56,8 @@ def test_nickname_resolves_to_one_key(short, long_):
 
 
 def test_nickname_evidence_is_recorded():
-    assert canon.canonical("Dave Sartori").evidence == "nickname"
-    assert canon.canonical("David Sartori").evidence == "raw"
+    assert canon.canonical("Alex Morgan").evidence == "nickname"
+    assert canon.canonical("Alexander Morgan").evidence == "raw"
 
 
 def test_a_surname_that_looks_like_a_nickname_is_left_alone():
@@ -94,13 +94,13 @@ def test_a_credential_never_empties_the_name():
 def test_a_phone_number_is_its_digits():
     # WhatsApp states only a number, never a contact name.
     assert canon.canonical("+27 84 518 9029").key == "27845189029"
-    assert canon.canonical("+1 (917) 400-4025").key == "19174004025"
+    assert canon.canonical("+1 (555) 000-0111").key == "15550000111"
     assert canon.canonical("+27 84 518 9029").evidence == "phone"
 
 
 def test_an_address_is_lowercased():
-    assert canon.canonical("DaveSartori@Gmail.com").key == "davesartori@gmail.com"
-    assert canon.canonical("davesartori@gmail.com").evidence == "email"
+    assert canon.canonical("AlexMorgan@Gmail.com").key == "alexmorgan@gmail.com"
+    assert canon.canonical("alexmorgan@gmail.com").evidence == "email"
 
 
 # ------------------------------------------------------------------- person: placeholder
@@ -121,25 +121,25 @@ def test_a_placeholder_keeps_its_display_form():
 # ---------------------------------------------------------------------------- owner
 
 def test_the_owner_is_never_a_node():
-    owner = ["user1426445212", "Axiom LoftCoin", "david sartori",
-             "davesartori@gmail.com", "+19174004025"]
+    owner = ["user1426445212", "Axiom LoftCoin", "alexander morgan",
+             "alexmorgan@gmail.com", "+15550000111"]
     for raw in owner:
         assert canon.canonical(raw, owner=owner).is_owner, raw
 
 
 def test_the_owner_guard_survives_a_nickname_spelling():
-    # The profile says `David Sartori`; the export says `Dave Sartori`.
-    assert canon.canonical("Dave Sartori", owner=["David Sartori"]).is_owner
-    assert canon.canonical("DAVE SARTORI", owner=["David Sartori"]).is_owner
+    # The profile says `Alexander Morgan`; the export says `Alex Morgan`.
+    assert canon.canonical("Alex Morgan", owner=["Alexander Morgan"]).is_owner
+    assert canon.canonical("ALEX MORGAN", owner=["Alexander Morgan"]).is_owner
 
 
 def test_the_owner_guard_compares_phone_digits_not_formatting():
-    assert canon.canonical("+1 (917) 400-4025", owner=["19174004025"]).is_owner
+    assert canon.canonical("+1 (555) 000-0111", owner=["15550000111"]).is_owner
 
 
 def test_a_different_person_is_not_the_owner():
-    assert not canon.canonical("Dave Webb", owner=["David Sartori"]).is_owner
-    assert canon.canonical("Dave Webb", owner=["David Sartori"]).key == "david webb"
+    assert not canon.canonical("Peter Webb", owner=["Alexander Morgan"]).is_owner
+    assert canon.canonical("Peter Webb", owner=["Alexander Morgan"]).key == "peter webb"
 
 
 # --------------------------------------------------------------------- organization
@@ -249,7 +249,7 @@ def test_a_shared_first_name_is_not_reported():
 
 
 def test_an_initial_is_reported():
-    found = canon.candidates(["David Sartori", "Dave S."])
+    found = canon.candidates(["Alexander Morgan", "Alex M."])
     assert len(found) == 1
 
 
@@ -273,7 +273,7 @@ def test_placeholders_are_excluded_from_candidates():
 # ------------------------------------------------------------------------ invariants
 
 def test_canonical_is_idempotent():
-    for raw, kind in [("Dave Sartori", "person"), ("ABC Corp, Inc.", "organization"),
+    for raw, kind in [("Alex Morgan", "person"), ("ABC Corp, Inc.", "organization"),
                       ("New York, NY", "place"), ("Coca-Cola", "product")]:
         once = canon.canonical(raw, kind=kind).key
         assert canon.canonical(once, kind=kind).key == once
@@ -286,6 +286,6 @@ def test_an_empty_name_is_an_empty_key():
 
 def test_display_always_keeps_the_original_spelling():
     # The key is for merging; the display is what the UI shows.
-    record = canon.canonical("Dave Sartori")
-    assert record.display == "Dave Sartori"
-    assert record.key == "david sartori"
+    record = canon.canonical("Alex Morgan")
+    assert record.display == "Alex Morgan"
+    assert record.key == "alexander morgan"

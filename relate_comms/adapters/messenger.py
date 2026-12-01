@@ -16,7 +16,7 @@ Every thread is HTML. Each message is a `<section class="_a6-g">` whose `<h2>` I
 sender and whose `<footer>` holds the timestamp:
 
     <section class="_a6-g">
-      <h2>David Sartori</h2>                      <- the sender, by name
+      <h2>Alexander Morgan</h2>                      <- the sender, by name
       <div class="_2ph_ _a6-p">...body...</div>
       <footer><div class="_a72d">Jan 06, 2026 8:09:48 pm</div></footer>
     </section>
@@ -29,7 +29,7 @@ WHAT THE REAL FILE TAUGHT US:
 2. **Metadata sections have an `<h2>` and NO `<footer>`.** `Participants: A, B, C`
    and `Group Invite Link: Off` appear as sections in every group thread. The
    `<footer>` is the only reliable divider between a message and metadata.
-3. **The owner is named, not "You".** The export says `David Sartori` in full. We
+3. **The owner is named, not "You".** The export says `Alexander Morgan` in full. We
    still resolve it through `identity.py` so Messenger and Telegram agree on who "me"
    is, rather than hardcoding a display name into every row.
 4. **Order is newest-first.** Rows must be reversed at the end, or the thread looks

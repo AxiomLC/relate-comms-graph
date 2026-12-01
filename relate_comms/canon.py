@@ -3,7 +3,7 @@
 WHY THIS FILE EXISTS
 --------------------
 A name arrives from an export as the platform spelled it. The same person can appear
-as `David Sartori`, `dave sartori`, `Dave S.` and `davesartori@gmail.com` — in one
+as `Alexander Morgan`, `alex morgan`, `Alex S.` and `alexmorgan@gmail.com` — in one
 platform, in one year. Keying a node on the raw string mints four nodes for one human,
 and the graph stops being readable: fifteen threads with one person should fan into one
 `Correspondent`, not fifteen.
@@ -11,7 +11,7 @@ and the graph stops being readable: fifteen threads with one person should fan i
 So every name is flattened **before** it becomes a node key. One module, one call site,
 four kinds:
 
-    person        `Dave Sartori`      -> `david sartori`
+    person        `Alex Morgan`      -> `alexander morgan`
     organization  `ABC Corp, Inc.`    -> `abc corp`
     place         `New York, NY`      -> `new york`
     product       `the Coke account`  -> `coke`
@@ -36,7 +36,7 @@ THE OWNER
 The Owner is the person using the app. No leg, present or future, may emit a node for
 them. The guard lives here rather than in each adapter because the adapters disagree
 about what the Owner's identifier *is*: Telegram resolves a user id
-(`user1426445212`), Messenger and LinkedIn resolve a display name (`David Sartori`),
+(`user1426445212`), Messenger and LinkedIn resolve a display name (`Alexander Morgan`),
 Email resolves an address. Comparing a Telegram id against a display name matches
 nothing, which is why the old per-adapter guard was inert on four of five platforms.
 
@@ -236,7 +236,7 @@ FUZZY_REPORT = 0.85
 # honoured by the pipe itself: a nickname is resolved into the *key* at write time,
 # so turning it off in `link.py` alone could not undo it.
 
-# Off = `Dave` and `David` stay separate, at write time and at link time.
+# Off = `Alex` and `Alexander` stay separate, at write time and at link time.
 NICKNAME_ENABLED = True
 
 # Off = `link.py` folds only on phone and email, never on a name. A name fold is
@@ -355,7 +355,7 @@ def is_phone(raw: str | None) -> bool:
 
 
 def phone_digits(raw: str | None) -> str | None:
-    """Digits only. `+1 (917) 400-4025` and `917-400-4025` are one line."""
+    """Digits only. `+1 (555) 000-0111` and `555-000-0111` are one line."""
     if not raw:
         return None
     digits = re.sub(r"\D", "", raw)
@@ -426,7 +426,7 @@ def _strip_legal(words: list[str]) -> tuple[list[str], bool]:
 def _resolve_nicknames(words: list[str]) -> tuple[list[str], bool]:
     """Map a nickname to its canonical given name. Only the first token is considered.
 
-    `Dave Sartori` -> `david sartori`. Deliberately first-token-only: a surname that
+    `Alex Morgan` -> `alexander morgan`. Deliberately first-token-only: a surname that
     happens to match a nickname (`Will` as a surname) must not be rewritten.
     """
     if not words or not NICKNAME_ENABLED:
@@ -638,7 +638,7 @@ def _same_identity(a: str, b: str | None) -> bool:
 
     Nicknames are resolved on both sides before comparing, because the Owner is
     recorded under one spelling and may appear in an export under another: the profile
-    says `David Sartori`, the export says `Dave Sartori`. Without this the guard is
+    says `Alexander Morgan`, the export says `Alex Morgan`. Without this the guard is
     inert for exactly the case it exists to catch.
     """
     if not b:
@@ -764,8 +764,8 @@ def _score(a: str, b: str) -> float:
     0.72 on `token_sort_ratio` alone, which is a false merge driven by a shared first
     name. Requiring the last token to agree removes that whole class of error.
 
-    Initials are handled before the gate: `david s` vs `david sartori` is a real pair,
-    and the gate would reject it because `s` != `sartori`.
+    Initials are handled before the gate: `david s` vs `alexander morgan` is a real pair,
+    and the gate would reject it because `s` != `morgan`.
     """
     if not a or not b:
         return 0.0
@@ -779,7 +779,7 @@ def _score(a: str, b: str) -> float:
         return 0.0
 
     # Initial: a single-letter last token is a truncation of the other's surname.
-    # The trailing dot is punctuation, not part of the initial: `Dave S.` -> `s`.
+    # The trailing dot is punctuation, not part of the initial: `Alex S.` -> `s`.
     a_last, b_last = a_parts[-1].rstrip("."), b_parts[-1].rstrip(".")
     if len(a_last) == 1 or len(b_last) == 1:
         short, long_ = ((a_parts[:-1], a_last), (b_parts[:-1], b_last))

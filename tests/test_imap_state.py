@@ -65,11 +65,11 @@ def test_a_wider_window_is_its_own_verdict():
 
 
 def test_save_load_clear_round_trip(tmp_path):
-    imap_state.save(tmp_path, email="dev@w57th.agency", host="imap.hostinger.com",
+    imap_state.save(tmp_path, email="you@example.com", host="imap.hostinger.com",
                     port=993, folders=["INBOX"], messages=224,
                     ingested_at="2026-11-27T00:00:00Z")
     loaded = imap_state.load(tmp_path)
-    assert loaded["email"] == "dev@w57th.agency"
+    assert loaded["email"] == "you@example.com"
     assert loaded["messages"] == 224
     assert imap_state.clear(tmp_path) is True
     assert imap_state.load(tmp_path) is None

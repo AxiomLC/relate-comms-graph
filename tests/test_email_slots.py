@@ -33,14 +33,14 @@ def test_slot_keys_ignores_its_argument():
 
 
 def test_a_configured_mailbox_resolves(monkeypatch):
-    monkeypatch.setenv("IMAP_EMAIL", "dev@w57th.agency")
+    monkeypatch.setenv("IMAP_EMAIL", "you@example.com")
     monkeypatch.setenv("IMAP_PASSWORD", "secret")
     monkeypatch.setenv("IMAP_HOST", "imap.hostinger.com")
     monkeypatch.setenv("IMAP_PORT", "993")
 
     assert email_imap.account_from_slot() == {
         "host": "imap.hostinger.com",
-        "user": "dev@w57th.agency",
+        "user": "you@example.com",
         "password": "secret",
         "port": "993",
     }

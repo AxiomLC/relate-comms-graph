@@ -7,7 +7,7 @@ two platforms is already one node. What it cannot do is fold two nodes whose key
 *different*:
 
     person:+27845189029      a WhatsApp contact the export only knows by phone
-    person:david sartori     the same human, named on Telegram
+    person:alexander morgan     the same human, named on Telegram
 
 Those never share a key, so they stay apart until something looks at the evidence
 across them. That is this module. It runs **once, at the end of an ingest**, after
@@ -215,7 +215,7 @@ def _handles(conn: Any, keys: Iterable[str], *, label: str = "Correspondent") ->
     """`key -> {platform: spelling}` from the flat `handle_<p>` properties.
 
     A name fold needs the *spelling*, not the canonical key: `person:+27845189029`
-    carries `handle_whatsapp = "David Sartori"`, and that is the only place the name
+    carries `handle_whatsapp = "Alexander Morgan"`, and that is the only place the name
     exists for a phone-keyed node.
     """
     from .writer import HANDLE_PREFIX
@@ -347,7 +347,7 @@ def _fold_groups(
         # A named node beats a phone/email-keyed one, then the busiest, then the
         # lowest key. Keeping the human-readable key matters: the survivor's key is
         # what the Viewer shows and what every `WITH` edge ends up pointing at, and
-        # `person:david sartori` reads better than `person:27845189029`.
+        # `person:alexander morgan` reads better than `person:27845189029`.
         ranked = sorted(members, key=lambda i: (
             _is_identifier_key(nodes[i]["key"]),
             -int(nodes[i]["threads"] or 0),
@@ -393,8 +393,8 @@ def _name_forms(node: dict[str, Any]) -> set[str]:
         record = canon.canonical(spelling, kind="person")
         if record.key and not record.is_placeholder and not record.is_owner:
             forms.add(record.key)
-    # The nickname form is a *separate* bucket key, so `dave sartori` and
-    # `david sartori` meet even when one side never went through the pipe.
+    # The nickname form is a *separate* bucket key, so `alex morgan` and
+    # `alexander morgan` meet even when one side never went through the pipe.
     return forms | {f"~{canon.nickname_form(form)}" for form in forms}
 
 

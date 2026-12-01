@@ -1093,6 +1093,61 @@ def ensure_fulltext_index(conn: Any) -> None:
         pass
 
 
+def _node_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Thread, Correspondent and entity rows whose **name** contains the query text.
+
+    **Why this exists next to a vector search.** Measured 2026-12-01: `vector` for "garmin"
+    returned five real Garmin Fenix messages followed by `have a good one` at 0.751, and
+    nothing saying *Garmin Fenix is a Product you talk about*. Only `Message` carries an
+    embedding, so a node can never be ranked by semantic similarity — but it can be found
+    by its name, which is what a user typing a word actually means.
+
+    The three kinds are deliberately equal: a Thread, a Correspondent and an entity are all
+    top-level nodes, and none outranks another here. Ordering is by first appearance, so
+    the caller decides what to show before the messages.
+
+    `type` is set on every row because `ResultRow` opens a row without a `thread_key` as a
+    *Message* — a Correspondent row would open the wrong pane without it.
+    """
+    rows = _fetch(
+        conn,
+        "MATCH (t:Thread) WHERE toLower(t.title) CONTAINS toLower($q) "
+        "RETURN t.key AS key, t.title AS label, t.platform AS platform, "
+        "       'Thread' AS kind, 0 AS mentions "
+        "UNION ALL "
+        "MATCH (c:Correspondent) WHERE toLower(c.display_name) CONTAINS toLower($q) "
+        "RETURN c.key AS key, c.display_name AS label, c.platform AS platform, "
+        "       'Correspondent' AS kind, 0 AS mentions "
+        "UNION ALL "
+        "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
+        "AND toLower(e.display_name) CONTAINS toLower($q) "
+        "RETURN e.key AS key, e.display_name AS label, e.platform AS platform, "
+        "       labels(e)[0] AS kind, coalesce(e.mention_count, 0) AS mentions "
+        "LIMIT 20",
+        params,
+    )
+    return [
+        {
+            "key": row["key"],
+            # A Thread is openable by its key; the other kinds carry their own.
+            "thread_key": row["key"] if row["kind"] == "Thread" else None,
+            "type": row["kind"],
+            "title": row["label"],
+            "label": row["label"],
+            "platform": row["platform"],
+            "message_count": row.get("mentions") if row["kind"] != "Thread" else None,
+            "snippet": (
+                f"{row['kind']} · mentioned {row['mentions']}×"
+                if row["kind"] not in ("Thread", "Correspondent")
+                else f"{row['kind']} · {row['platform']}"
+            ),
+            "match": "node",
+            "score": None,
+        }
+        for row in rows
+    ]
+
+
 def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     """Correspondents whose name matches, as thread-shaped rows.
 
@@ -1691,6 +1746,14 @@ def flush_embeddings(
     }
 
 
+# `search_vector` returns at most this many **message** rows, after the node rows — and
+# at most one per thread (see `per_thread` in `search_vector`), so this is a cap on
+# *distinct conversations*, not on messages. Only `Message` carries a vector, so the search
+# always finds `limit` messages relevant or not; measured 2026-12-01, 40 of them drowned the
+# node rows that answered the question. A query that matches no node still gets ten.
+MSG_CAP = 10
+
+
 def search_vector(
     query: str,
     *,
@@ -1730,6 +1793,12 @@ def search_vector(
         # Names first, for the same reason as `search_fulltext`: a person's name is
         # not in any message body, so a vector search for it would miss the person.
         name_hits = _name_matches(conn, needle, params)
+        # **Full nodes carrying the term rank above every message.** Measured 2026-12-01:
+        # `garmin` returned five real Garmin Fenix messages and nothing else, so nothing
+        # said Garmin Fenix is a Product; `elastic` found the Organisation only by luck,
+        # through a sender's email address. Only `Message` has a vector, so a node cannot
+        # be scored — but it can be matched by its name, which is what a typed word means.
+        node_hits = _node_matches(conn, needle, params)
         rows = _fetch(
             conn,
             "CALL db.index.vector.queryNodes('msg_emb', $n, $vec) "
@@ -1757,14 +1826,52 @@ def search_vector(
         for row in rows
     ]
 
-    seen = {hit["thread_key"] for hit in name_hits}
-    hits = name_hits + [h for h in body_hits if h["thread_key"] not in seen]
+    # **Three tiers, and the order is the product decision.** Full nodes carrying the term
+    # first (a Thread / Correspondent / entity whose *name* matched), then the remaining
+    # name hits, then the message evidence. `node_hits` can repeat a thread `name_hits`
+    # already produced, so dedupe on identity; messages are never dropped, because they are
+    # the evidence for the nodes above them.
+    seen: set[str] = set()
+    ordered: list[dict[str, Any]] = []
+    for hit in node_hits + name_hits:
+        identity = hit.get("key") or hit.get("thread_key")
+        if identity:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        ordered.append(hit)
+    # **One message per thread, best score wins.** Vector search over messages always
+    # finds `limit` of them, and a long conversation supplies many — measured 2026-12-01,
+    # `almeida` gave ten messages from four threads, three of which were the same repeated
+    # `got it, thanks.` in one Messenger thread. A thread is one row here for the same
+    # reason it is one row in `search_fulltext`: the user clicks it and reads the rest.
+    #
+    # This is what bounds a 440-message thread: it can contribute one row, not forty.
+    per_thread: list[dict[str, Any]] = []
+    seen_threads: set[str] = set()
+    for hit in body_hits:
+        thread = hit["thread_key"]
+        if thread in seen_threads:
+            continue
+        seen_threads.add(thread)
+        per_thread.append(hit)
+
+    ordered.extend(per_thread[:MSG_CAP])
+    hits = ordered
+
+    node_count = len({h.get("key") for h in node_hits if h.get("key")})
 
     return {
         "query": needle,
         "mode": "vector",
         "hits": hits[:limit],
-        "count": len(hits[:limit]),
+        # **`count` stays the message count.** The UI and the chat both show it as "rows";
+        # a 4B reading "40" when most rows are nodes would answer the wrong question.
+        # **`count` is what the user can see**, not what the index fetched. It was
+        # `len(body_hits)`, which at `limit=200` reported 200 messages while ten rows came
+        # back — and the UI and a 4B both read this number as "messages found".
+        "count": len(per_thread[:MSG_CAP]),
+        "node_count": node_count,
         "name_matches": len(name_hits),
         "body_matches": len(body_hits),
         "limit": limit,

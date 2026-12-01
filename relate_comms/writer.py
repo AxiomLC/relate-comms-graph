@@ -137,7 +137,7 @@ SEEN_PREFIX = "seen_"
 
 
 def handles_from(properties: dict[str, Any]) -> dict[str, str]:
-    """`{handle_telegram: "Axiom", handle_messenger: "David"}` -> `{telegram: …, messenger: …}`.
+    """`{handle_telegram: "Axiom", handle_messenger: "Alexander"}` -> `{telegram: …, messenger: …}`.
 
     The API layer calls this so a caller sees the map the schema promises without the
     store having to hold one.
@@ -193,8 +193,8 @@ def write_correspondents(
     as a Correspondent in 236 threads. `owner_forms` carries the display name, the
     id, the address and the phone; `canon.canonical` compares against all of them.
 
-    Names are flattened through `canon` before they become keys, so `Dave Sartori`
-    and `david sartori` are one node with two `WITH` edges rather than two nodes.
+    Names are flattened through `canon` before they become keys, so `Alex Morgan`
+    and `alexander morgan` are one node with two `WITH` edges rather than two nodes.
 
     **The key is `person:<canonical>`, not `<platform>:<canonical>`.** Dropping the
     platform prefix is what lets one person be one node across sources. It does not
@@ -255,7 +255,7 @@ def write_correspondents(
                 # A phone-only contact's key IS its digits, so the evidence is enough.
                 # A *named* contact has no address in its key at all — the export's
                 # `sender_id` is the only place a phone or an address ever appears, and
-                # without it `link.py` could never fold `person:david sartori` onto
+                # without it `link.py` could never fold `person:alexander morgan` onto
                 # `person:+27845189029`.
                 contact = contacts.get((chat.platform, record.key), {})
                 fact = facts[slot] = {
@@ -519,7 +519,7 @@ def _is_owner_name(name: str, owner: str | None) -> bool:
     """Is this participant the Owner? Compared on the canonical form.
 
     `canon.canonical` resolves nicknames on both sides, so a profile saying
-    `David Sartori` matches an export saying `Dave Sartori`.
+    `Alexander Morgan` matches an export saying `Alex Morgan`.
     """
     from .canon import canonical
 

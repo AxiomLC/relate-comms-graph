@@ -159,10 +159,10 @@ def test_plain_english_is_english():
 
 def test_spellings_fold_to_one_place_on_one_platform(store):
     """Dropping the country tail is `canon`'s work, not the extractor's."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     messages = [
-        _message(chat, 1, "David Sartori", "Meet me in Austin, TX"),
-        _message(chat, 2, "David Sartori", "austin is lovely this time of year"),
+        _message(chat, 1, "Alexander Morgan", "Meet me in Austin, TX"),
+        _message(chat, 2, "Alexander Morgan", "austin is lovely this time of year"),
     ]
     counted, _report = _write(store, [chat], messages)
 
@@ -171,10 +171,10 @@ def test_spellings_fold_to_one_place_on_one_platform(store):
 
 
 def test_the_same_place_on_two_platforms_becomes_merged(store):
-    telegram = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    telegram = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     messenger = _chat("messenger", "m1", ("Dan", "Dan Brown"))
     messages = [
-        _message(telegram, 1, "David Sartori", "Meet me in Austin, TX"),
+        _message(telegram, 1, "Alexander Morgan", "Meet me in Austin, TX"),
         _message(messenger, 3, "Dan Brown", "See you in Austin next week"),
     ]
     counted, _report = _write(store, [telegram, messenger], messages)
@@ -186,8 +186,8 @@ def test_the_same_place_on_two_platforms_becomes_merged(store):
 
 
 def test_a_place_on_one_platform_is_not_merged(store):
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    _write(store, [chat], [_message(chat, 1, "David Sartori", "Meet me in Denver")])
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    _write(store, [chat], [_message(chat, 1, "Alexander Morgan", "Meet me in Denver")])
 
     row = _places()["place:denver"]
     assert row["ps"] == ["telegram"]
@@ -202,8 +202,8 @@ def test_mentions_hang_off_the_message_and_project_to_the_thread(store):
     engine would want it stored. The message-level edge is the fact; `tools._EDGE_QUERIES`
     computes the thread-level line from it.
     """
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    _write(store, [chat], [_message(chat, 1, "David Sartori", "Meet me in Denver")])
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    _write(store, [chat], [_message(chat, 1, "Alexander Morgan", "Meet me in Denver")])
 
     stored = tools.run_cypher(
         "MATCH (m:Message)-[:MENTIONS]->(p:Place) RETURN m.key AS m, p.key AS p")["rows"]
@@ -222,8 +222,8 @@ def test_mentions_hang_off_the_message_and_project_to_the_thread(store):
 
 
 def test_a_place_is_drawable_once_the_caller_asks(store):
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    _write(store, [chat], [_message(chat, 1, "David Sartori", "Meet me in Denver")])
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    _write(store, [chat], [_message(chat, 1, "Alexander Morgan", "Meet me in Denver")])
 
     payload = tools.graph_slice(node_types=["Place"], edge_types=["MENTIONS_PLACE"])
     assert [node["id"] for node in payload["nodes"]] == ["place:denver"]
@@ -235,8 +235,8 @@ def test_a_place_is_drawable_once_the_caller_asks(store):
 
 def test_extraction_is_re_runnable_without_a_re_ingest(store):
     """The store holds messages, not spans. A second extraction adds nothing."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    messages = [_message(chat, 1, "David Sartori", "Meet me in Denver")]
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    messages = [_message(chat, 1, "Alexander Morgan", "Meet me in Denver")]
     _write(store, [chat], messages)
     before = _places()
 
@@ -258,10 +258,10 @@ def test_extraction_is_re_runnable_without_a_re_ingest(store):
 
 def test_a_place_fold_is_undoable_by_deleting_the_node(store):
     """A place node is derived; deleting it must not touch the messages."""
-    telegram = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    telegram = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     messenger = _chat("messenger", "m1", ("Dan", "Dan Brown"))
     messages = [
-        _message(telegram, 1, "David Sartori", "Meet me in Austin, TX"),
+        _message(telegram, 1, "Alexander Morgan", "Meet me in Austin, TX"),
         _message(messenger, 3, "Dan Brown", "See you in Austin next week"),
     ]
     _write(store, [telegram, messenger], messages)
@@ -283,8 +283,8 @@ def test_a_place_fold_is_undoable_by_deleting_the_node(store):
 
 def test_an_organisation_the_model_finds_is_not_a_place(store):
     """`Kensington Market` is an ORG. Guessing it is a place would be extraction deciding."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    _write(store, [chat], [_message(chat, 1, "David Sartori", "Kensington Market is closed")])
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    _write(store, [chat], [_message(chat, 1, "Alexander Morgan", "Kensington Market is closed")])
     assert _places() == {}
 
 
@@ -368,10 +368,10 @@ def test_a_bare_city_the_model_calls_a_person_is_still_a_place():
 
 def test_a_place_is_never_drawn_as_a_fuzzy_candidate(store):
     """Two places a letter apart are two places; there is no second signal to weigh."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     messages = [
-        _message(chat, 1, "David Sartori", "I am in Fargo"),
-        _message(chat, 2, "David Sartori", "I am in Largo"),
+        _message(chat, 1, "Alexander Morgan", "I am in Fargo"),
+        _message(chat, 2, "Alexander Morgan", "I am in Largo"),
     ]
     _counted, report = _write(store, [chat], messages)
 
@@ -382,9 +382,9 @@ def test_a_place_is_never_drawn_as_a_fuzzy_candidate(store):
 
 def test_a_false_positive_is_one_node_and_never_a_merge(store):
     """The accepted failure mode: model mislabels an org `GPE`, `link` must not act on it."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     _write(store, [chat], [
-        _message(chat, 1, "David Sartori", "nothing new from Databricks."),
+        _message(chat, 1, "Alexander Morgan", "nothing new from Databricks."),
     ])
     row = _places().get("place:databricks")
     if row is not None:  # the model's answer is frame-sensitive; accept either
@@ -533,7 +533,7 @@ def test_product_leg_is_a_single_switch(monkeypatch):
 
 def test_a_mention_records_what_it_could_have_been(store):
     """`candidates` is provenance: the losers are recorded, not discarded."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     body = "Meet me in Denver"
     mentions = extract.extract([("k1", chat.platform, body)])
     assert mentions
@@ -565,8 +565,8 @@ def test_the_flag_on_path_writes_a_product_node(store):
     step 3's rule ladder will emit — because there is no extractor that produces one
     yet. If this test ever fails, the Product leg is not actually plumbed.
     """
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
-    message = _message(chat, 1, "David Sartori", "we use Grafana daily")
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
+    message = _message(chat, 1, "Alexander Morgan", "we use Grafana daily")
     _counted, report = _write(store, [chat], [message])
 
     mention = extract.Mention(

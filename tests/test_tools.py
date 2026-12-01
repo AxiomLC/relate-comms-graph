@@ -479,3 +479,57 @@ def test_a_missing_store_is_a_tool_error_not_a_traceback(tmp_path):
             tools.types_present()
     finally:
         tools.configure(store=previous)
+
+
+# ------------------------------------- vector search: nodes first, messages capped
+#
+# **These test `_node_matches` and the result-shape helpers, not a live vector query.**
+# The fixture store has no embeddings and embedding needs Ollama, so a `search_vector`
+# call raises "vector store empty" in CI. The node lookup is the part that can be checked
+# without a model, and it is the part that changed.
+
+
+def test_node_matches_finds_a_correspondent_by_name(store):
+    """The fixture here is `test_tools.py`'s own three-thread store — it shadows the
+    `conftest` one, so the names are Ada / Grace / Alan, not the seeded Alexander Morgan."""
+    with tools._session() as conn:
+        rows = tools._node_matches(conn, "ada", {"q": "ada"})
+    assert any(r["type"] == "Correspondent" for r in rows), rows
+    assert all("Ada" in r["label"] for r in rows if r["type"] == "Correspondent")
+
+
+def test_node_matches_finds_a_thread_by_its_title(store):
+    """A Thread's name is its `title` (`Alpha`), not a `display_name`."""
+    with tools._session() as conn:
+        rows = tools._node_matches(conn, "alpha", {"q": "alpha"})
+    threads = [r for r in rows if r["type"] == "Thread"]
+    assert threads, rows
+    assert all(r["thread_key"] == r["key"] for r in threads)
+
+
+def test_every_node_row_carries_a_type_and_opens_its_own_pane(store):
+    """**The one real break if `type` is dropped.** `ResultRow` opens a row with no
+    `thread_key` as a *Message*, so a Correspondent row would open the wrong pane.
+
+    A Thread opens by its own key, so it sets `thread_key`; the other kinds must not.
+    """
+    with tools._session() as conn:
+        rows = tools._node_matches(conn, "a", {"q": "a"})
+    assert rows
+    for row in rows:
+        assert row["type"] in (
+            "Thread", "Correspondent", "Place", "Organization", "Product"
+        ), row
+        if row["type"] == "Thread":
+            assert row["thread_key"] == row["key"]
+        else:
+            assert row["thread_key"] is None
+
+
+def test_a_node_row_has_no_score_so_a_model_does_not_rank_it(store):
+    """A model told to "read the score band" must not find a number where there is no
+    ranking — the node is present because its name matched, not because it scored."""
+    with tools._session() as conn:
+        rows = tools._node_matches(conn, "a", {"q": "a"})
+    assert all(r["score"] is None for r in rows)
+    assert all(r["match"] == "node" for r in rows)

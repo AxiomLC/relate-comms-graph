@@ -1409,7 +1409,7 @@ def _owner_forms(
     """Every form the Owner is known by on this platform.
 
     The Owner's identifier is not interchangeable between platforms: Telegram names
-    them `user1426445212`, Messenger and LinkedIn name them `David Sartori`, Email
+    them `user1426445212`, Messenger and LinkedIn name them `Alexander Morgan`, Email
     names them an address. Comparing one form against another matches nothing, which
     is exactly how the Owner ended up written as a `Correspondent` in 236 threads.
 

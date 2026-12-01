@@ -38,13 +38,13 @@ def _result(bodies: list[str]) -> IngestResult:
 
 def test_phone_is_hidden_with_a_stable_alias():
     result, report, aliases = S.scrub_result(
-        _result(["call +1 (917) 400-4025", "again 19174004025"]))
+        _result(["call +1 (555) 000-0111", "again 15550000111"]))
     assert "917" not in result.messages[0].body
     assert "PHONE-1" in result.messages[0].body
     assert "PHONE-1" in result.messages[1].body, "same number, same alias"
     assert report.hidden.get("phones") == 2
     # `reveal` returns the first spelling seen; the normalised form is the key.
-    assert canon.phone_digits(aliases.reveal("PHONE-1")) == "19174004025"
+    assert canon.phone_digits(aliases.reveal("PHONE-1")) == "15550000111"
 
 
 def test_email_and_address_are_hidden():
@@ -59,7 +59,7 @@ def test_email_and_address_are_hidden():
 
 def test_block_refuses_the_message_and_logs_it():
     result, report, _ = S.scrub_result(
-        _result(["call +1 (917) 400-4025", "harmless"]),
+        _result(["call +1 (555) 000-0111", "harmless"]),
         policy={"phones": S.Verdict.BLOCK},
     )
     assert len(result.messages) == 1
@@ -71,9 +71,9 @@ def test_block_refuses_the_message_and_logs_it():
 
 def test_keep_leaves_everything_alone():
     result, report, aliases = S.scrub_result(
-        _result(["call +1 (917) 400-4025"]),
+        _result(["call +1 (555) 000-0111"]),
         policy={k: S.Verdict.KEEP for k in S.DEFAULT_POLICY})
-    assert result.messages[0].body == "call +1 (917) 400-4025"
+    assert result.messages[0].body == "call +1 (555) 000-0111"
     assert report.withheld_total == 0
     assert aliases.size == 0
 
@@ -88,7 +88,7 @@ def test_ordinary_numbers_are_not_scrubbed():
 
 def test_message_key_is_unchanged_by_scrubbing():
     """Scrub must not re-key a message, or re-ingest would duplicate it."""
-    before = _result(["call +1 (917) 400-4025"])
+    before = _result(["call +1 (555) 000-0111"])
     original_key = before.messages[0].key
     after, _, _ = S.scrub_result(before)
     assert after.messages[0].key == original_key
@@ -117,9 +117,9 @@ def test_real_card_number_is_still_hidden():
 
 
 def test_input_result_is_not_mutated():
-    before = _result(["call +1 (917) 400-4025"])
+    before = _result(["call +1 (555) 000-0111"])
     S.scrubbed_copy(before)
-    assert before.messages[0].body == "call +1 (917) 400-4025"
+    assert before.messages[0].body == "call +1 (555) 000-0111"
 
 
 # ------------------------------------------------------- attachment filenames

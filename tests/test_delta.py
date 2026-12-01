@@ -39,7 +39,7 @@ def _message(chat: Chat, index: int, body: str, *, minutes: int | None = None) -
         key=make_key(chat.platform, chat.chat_id, message_id),
         platform=chat.platform, chat_id=chat.chat_id, message_id=message_id,
         ts_utc=_BASE + timedelta(minutes=index if minutes is None else minutes),
-        sender_name="David Sartori", sender_id=None, body=body,
+        sender_name="Alexander Morgan", sender_id=None, body=body,
         reply_to=None, has_attachments=False, is_self=False, raw_kind="text",
     )
 
@@ -61,7 +61,7 @@ def _result(platform: str, chat: Chat, messages: list[Message]) -> IngestResult:
 
 def test_a_message_at_the_cutoff_is_dropped():
     """At, not after: the watermark message is already stored."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     result = _result("telegram", chat, [_message(chat, 0, "old")])
     cutoff = "2026-01-01T12:00:00Z"
 
@@ -72,7 +72,7 @@ def test_a_message_at_the_cutoff_is_dropped():
 
 
 def test_a_message_one_second_after_the_cutoff_is_kept():
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     result = _result("telegram", chat, [_message(chat, 0, "new", minutes=1)])
     delta, dropped = ingest.apply_delta(result, "2026-01-01T12:00:00Z")
 
@@ -82,7 +82,7 @@ def test_a_message_one_second_after_the_cutoff_is_kept():
 
 def test_no_cutoff_keeps_everything():
     """An empty store must never skip anything — the watermark is absent, not zero."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     result = _result("telegram", chat, [_message(chat, 0, "a"), _message(chat, 1, "b")])
     delta, dropped = ingest.apply_delta(result, None)
 
@@ -91,7 +91,7 @@ def test_no_cutoff_keeps_everything():
 
 
 def test_the_skip_is_counted_once_not_per_message():
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     result = _result("telegram", chat,
                      [_message(chat, i, "old") for i in range(5)])
     delta, dropped = ingest.apply_delta(result, "2030-01-01T00:00:00Z")
@@ -104,7 +104,7 @@ def test_the_skip_is_counted_once_not_per_message():
 
 def test_the_original_result_is_not_mutated():
     """A caller may still want the whole parse — the report counts what was read."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     result = _result("telegram", chat, [_message(chat, 0, "old")])
     ingest.apply_delta(result, "2030-01-01T00:00:00Z")
 
@@ -123,7 +123,7 @@ def test_watermark_is_none_for_an_empty_platform(store):
 
 
 def test_watermark_is_the_newest_ts_for_that_platform(store):
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     other = _chat("sms", "s1", ("Dave", "+27845189029"))
     result = _result("telegram", chat, [_message(chat, 0, "a"), _message(chat, 5, "b")])
     other_result = _result("sms", other, [_message(other, 0, "c", minutes=99)])
@@ -140,7 +140,7 @@ def test_watermark_is_the_newest_ts_for_that_platform(store):
 
 
 def test_watermarks_omit_platforms_with_no_rows(store):
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     conn = writer.connect(store)
     try:
         writer.write(conn, _result("telegram", chat, [_message(chat, 0, "a")]))
@@ -156,7 +156,7 @@ def test_watermarks_omit_platforms_with_no_rows(store):
 
 def test_a_second_ingest_writes_nothing(store):
     """The headline guarantee: re-running the same export is free."""
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     first = _result("telegram", chat, [_message(chat, i, f"m{i}") for i in range(5)])
     conn = writer.connect(store)
     try:
@@ -176,7 +176,7 @@ def test_ingest_writes_nothing_on_a_second_run(tmp_path):
     spool = tmp_path / "spool"
     spool.mkdir()
     (spool / "chat.txt").write_text(
-        "[01/01/2026, 12:00:00] David Sartori: meet me in Kensington\n"
+        "[01/01/2026, 12:00:00] Alexander Morgan: meet me in Kensington\n"
         "[01/01/2026, 12:05:00] You: see you there\n",
         encoding="utf-8",
     )
@@ -197,7 +197,7 @@ def test_delta_false_rewrites_the_same_rows(tmp_path):
     spool = tmp_path / "spool"
     spool.mkdir()
     (spool / "chat.txt").write_text(
-        "[01/01/2026, 12:00:00] David Sartori: meet me in Kensington\n",
+        "[01/01/2026, 12:00:00] Alexander Morgan: meet me in Kensington\n",
         encoding="utf-8",
     )
     store = tmp_path / "graph.rl"
@@ -216,7 +216,7 @@ def test_a_backdated_message_is_dropped_and_that_is_a_known_limit(store):
     stored, so a genuinely late-arriving backdated message needs `delta=False`.
     Exports are written in time order, so this is rare; the escape hatch exists.
     """
-    chat = _chat("telegram", "t1", ("Dave", "David Sartori"))
+    chat = _chat("telegram", "t1", ("Dave", "Alexander Morgan"))
     conn = writer.connect(store)
     try:
         writer.write(conn, _result("telegram", chat, [_message(chat, 10, "recent")]))

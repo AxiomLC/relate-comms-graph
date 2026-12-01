@@ -48,11 +48,11 @@ Repeat per chat. There is no official "all chats" export; a third-party tool exi
 but is not required and is not supported by this app.
 
 **You get:** a `.zip` (or a `.txt`) named after the contact, e.g.
-`+1 (917) 400-4025.zip`, containing `chat.txt` and a twin `chat.md`.
+`+1 (555) 000-0111.zip`, containing `chat.txt` and a twin `chat.md`.
 
 | What it looks like inside |
 |---|
-| `[5/22/26, 8:45:50 AM] +1 (917) 400-4025: Hi` |
+| `[5/22/26, 8:45:50 AM] +1 (555) 000-0111: Hi` |
 | a message can continue over several lines |
 | system notices start with `- ` instead of a name |
 | media appears as `<image omitted>`, `<document omitted> name.docx`, `<album message>` |
@@ -207,9 +207,9 @@ never deleted.
 You get a line per file:
 
 ```
-  ok       whatsapp  Downloads/+1 (917) 400-4025.zip  160 msgs, 2 attach
+  ok       whatsapp  Downloads/+1 (555) 000-0111.zip  160 msgs, 2 attach
   ok       linkedin  Downloads/Basic_LinkedInDataExport_11-14-2026.zip  292 msgs
-  ok       messenger Downloads/facebook-davidsartori796-...zip  10,605 msgs, 14 attach
+  ok       messenger Downloads/facebook-davidmorgan796-...zip  10,605 msgs, 14 attach
   ok       outlook   Downloads/outlook.pst  1,204 msgs, 18 attach
 ```
 

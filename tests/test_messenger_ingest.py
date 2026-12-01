@@ -34,7 +34,7 @@ def _section(sender: str, body: str, stamp: str | None) -> str:
 
 def _archive(tmp_path: Path, threads: dict[str, list[str]]) -> Path:
     """threads: folder -> list of section html. One `message_1.html` per thread."""
-    target = tmp_path / "facebook-davidsartori796-2026-11-14-TEST.zip"
+    target = tmp_path / "facebook-davidmorgan796-2026-11-14-TEST.zip"
     with zipfile.ZipFile(target, "w") as archive:
         for folder, sections in threads.items():
             path = f"your_facebook_activity/messages/inbox/{folder}/message_1.html"
@@ -46,9 +46,9 @@ def _archive(tmp_path: Path, threads: dict[str, list[str]]) -> Path:
 # --------------------------------------------------------------------------- unit
 
 def test_sender_is_the_h2_unlike_instagram():
-    html = _section("David Sartori", "hello", "Jan 06, 2026 8:09:48 pm")
+    html = _section("Alexander Morgan", "hello", "Jan 06, 2026 8:09:48 pm")
     sender, body_html, footer = messenger._section_parts(html)
-    assert sender == "David Sartori"
+    assert sender == "Alexander Morgan"
     assert messenger._text(body_html) == "hello"
     assert footer and "Jan 06" in footer
 
@@ -56,7 +56,7 @@ def test_sender_is_the_h2_unlike_instagram():
 def test_metadata_sections_have_no_footer():
     """`Participants: ...` is a section with an h2 and no footer. Not a message."""
     participants = (
-        '<section class="_a6-g"><h2>Participants: David Sartori, Alex Albarran</h2>'
+        '<section class="_a6-g"><h2>Participants: Alexander Morgan, Alex Albarran</h2>'
         '<div></div></section>'
     )
     sender, body_html, footer = messenger._section_parts(participants)
@@ -94,16 +94,16 @@ def test_messages_are_reversed_to_chronological(tmp_path):
         _section("Alice", "second", "Jan 02, 2026 10:00:00 am"),
         _section("Alice", "first", "Jan 01, 2026 10:00:00 am"),
     ]})
-    result = messenger.parse(archive, self_id="David Sartori")
+    result = messenger.parse(archive, self_id="Alexander Morgan")
     assert [m.body for m in result.messages] == ["first", "second"]
 
 
 def test_is_self_from_stated_sender(tmp_path):
     archive = _archive(tmp_path, {"alice_111": [
-        _section("David Sartori", "mine", "Jan 01, 2026 10:00:00 am"),
+        _section("Alexander Morgan", "mine", "Jan 01, 2026 10:00:00 am"),
         _section("Alice", "theirs", "Jan 01, 2026 10:01:00 am"),
     ]})
-    result = messenger.parse(archive, self_id="David Sartori")
+    result = messenger.parse(archive, self_id="Alexander Morgan")
     by_body = {m.body: m for m in result.messages}
     assert by_body["mine"].is_self is True
     assert by_body["theirs"].is_self is False
@@ -124,13 +124,13 @@ def test_owner_inferred_by_thread_breadth_not_volume(tmp_path):
     # The owner spread thinly across several threads, each with a different contact.
     for n in range(4):
         threads[f"friend{n}_{200 + n}"] = [
-            _section("David Sartori", "hi", "Jan 01, 2026 10:00:00 am"),
+            _section("Alexander Morgan", "hi", "Jan 01, 2026 10:00:00 am"),
             _section(f"Friend{n}", "hey", "Jan 01, 2026 10:01:00 am"),
         ]
 
     archive = _archive(tmp_path, threads)
     result = messenger.parse(archive)
-    assert any("owner inferred as 'David Sartori'" in w for w in result.warnings), result.warnings
+    assert any("owner inferred as 'Alexander Morgan'" in w for w in result.warnings), result.warnings
     assert sum(m.is_self for m in result.messages) == 4
 
 
@@ -141,7 +141,7 @@ def test_media_paths_are_kept_but_not_statd(tmp_path):
         'inbox/alice_111/photos/1.jpg" /></a></div></div>'
         '<footer><div>Jan 01, 2026 10:00:00 am</div></footer></section>',
     ]})
-    result = messenger.parse(archive, self_id="David Sartori")
+    result = messenger.parse(archive, self_id="Alexander Morgan")
     assert len(result.attachments) == 1
     assert result.attachments[0].path.endswith("photos/1.jpg")
     assert result.messages[0].has_attachments is True
@@ -151,10 +151,10 @@ def test_missed_call_is_kinded_not_attributed(tmp_path):
     archive = _archive(tmp_path, {"kenny_1016": [
         _section("Kenny", "You missed a call from Kenny.", "Jan 06, 2026 8:10:30 pm"),
     ]})
-    result = messenger.parse(archive, self_id="David Sartori")
+    result = messenger.parse(archive, self_id="Alexander Morgan")
     assert result.messages[0].raw_kind == "call"
 
-    excluded = messenger.parse(archive, self_id="David Sartori", include_service=False)
+    excluded = messenger.parse(archive, self_id="Alexander Morgan", include_service=False)
     assert not excluded.messages
     assert excluded.skipped.get("service excluded by request") == 1
 
@@ -163,7 +163,7 @@ def test_same_second_duplicate_rows_stay_distinct(tmp_path):
     archive = _archive(tmp_path, {"alice_111": [
         _section("Alice", "", "Jan 01, 2026 10:00:00 am") for _ in range(3)
     ]})
-    result = messenger.parse(archive, self_id="David Sartori")
+    result = messenger.parse(archive, self_id="Alexander Morgan")
     assert len({m.key for m in result.messages}) == 3
     assert result.unknown_kinds.get("same-second repeats") == 1
 
@@ -172,8 +172,8 @@ def test_key_is_stable_across_reparse(tmp_path):
     archive = _archive(tmp_path, {"alice_111": [
         _section("Alice", "hello", "Jan 01, 2026 10:00:00 am"),
     ]})
-    first = messenger.parse(archive, self_id="David Sartori")
-    again = messenger.parse(archive, self_id="David Sartori")
+    first = messenger.parse(archive, self_id="Alexander Morgan")
+    again = messenger.parse(archive, self_id="Alexander Morgan")
     assert [m.key for m in first.messages] == [m.key for m in again.messages]
 
 
@@ -184,8 +184,8 @@ def test_filtered_threads_are_included_by_default(tmp_path):
             archive.writestr(
                 f"your_facebook_activity/messages/{folder}/x_1/message_1.html",
                 _section("Alice", sections, "Jan 01, 2026 10:00:00 am"))
-    assert len(messenger.parse(target, self_id="David Sartori").messages) == 2
-    assert len(messenger.parse(target, self_id="David Sartori",
+    assert len(messenger.parse(target, self_id="Alexander Morgan").messages) == 2
+    assert len(messenger.parse(target, self_id="Alexander Morgan",
                                include_filtered=False).messages) == 1
 
 
@@ -199,17 +199,17 @@ def test_detect_accepts_messenger_zip(tmp_path):
 def test_pipeline_ingest_and_idempotency(tmp_path):
     archive = _archive(tmp_path, {"alice_111": [
         _section("Alice", "hello", "Jan 01, 2026 10:00:00 am"),
-        _section("David Sartori", "hi back", "Jan 01, 2026 10:01:00 am"),
+        _section("Alexander Morgan", "hi back", "Jan 01, 2026 10:01:00 am"),
     ]})
     spool = tmp_path / "spool"
     store = tmp_path / "fb.rl"
     ingest_module.stage([archive], root=spool)
 
-    first = ingest_module.ingest(root=spool, store=store, workers=1, self_id="David Sartori")
+    first = ingest_module.ingest(root=spool, store=store, workers=1, self_id="Alexander Morgan")
     assert first.ok, ingest_module.format_report(first)
     assert first.written == 2
 
-    second = ingest_module.ingest(root=spool, store=store, workers=1, self_id="David Sartori")
+    second = ingest_module.ingest(root=spool, store=store, workers=1, self_id="Alexander Morgan")
     conn = writer.connect(store)
     try:
         keys = writer.stored_keys(conn, "messenger")
@@ -233,15 +233,15 @@ def test_silent_group_is_dropped_only_when_asked(tmp_path):
         ],
         "mine_102": [
             _section("Alice", "yo", "Jan 01, 2026 10:00:00 am"),
-            _section("David Sartori", "hello", "Jan 01, 2026 10:01:00 am"),
+            _section("Alexander Morgan", "hello", "Jan 01, 2026 10:01:00 am"),
         ],
     })
 
-    kept = messenger.parse(archive, self_id="David Sartori")
+    kept = messenger.parse(archive, self_id="Alexander Morgan")
     assert len(kept.chats) == 2
     assert len(kept.messages) == 4
 
-    trimmed = messenger.parse(archive, self_id="David Sartori",
+    trimmed = messenger.parse(archive, self_id="Alexander Morgan",
                               exclude_silent_groups=True)
     assert len(trimmed.chats) == 1
     assert len(trimmed.messages) == 2
@@ -255,7 +255,7 @@ def test_silent_gate_never_drops_a_one_to_one(tmp_path):
     archive = _archive(tmp_path, {"alice_111": [
         _section("Alice", "hello", "Jan 01, 2026 10:00:00 am"),
     ]})
-    result = messenger.parse(archive, self_id="David Sartori",
+    result = messenger.parse(archive, self_id="Alexander Morgan",
                              exclude_silent_groups=True)
     assert len(result.chats) == 1
     assert len(result.messages) == 1

@@ -3,7 +3,7 @@
 Validated against two real exports from this machine (2026-11-14), both produced by
 WhatsApp Web/Desktop "Export chat — without media":
 
-    [5/22/26, 8:45:50 AM] +1 (917) 400-4025: Hi
+    [5/22/26, 8:45:50 AM] +1 (555) 000-0111: Hi
     [4/19/26, 2:32:33 PM] +27 84 518 9029: line one
     line two, a continuation
     [4/19/26, 2:32:35 PM] - Messages and calls are end-to-end encrypted. ...
