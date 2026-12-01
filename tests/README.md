@@ -33,9 +33,11 @@ python -m pytest -q -m ""           # everything, before calling a step done
 | one adapter (`adapters/*.py`) | that adapter's `test_<platform>_ingest.py` | 2 s |
 | `relate_comms/ingest.py` | `test_ingest_pipeline.py test_delta.py test_stage_artifacts.py` | 35 s |
 | `sample_writer/**` | `test_sample_writer.py` | 7 s |
-| **anything in `PARAMS.md`** | the 8-file set below | **8 s** |
+| **anything in the chat/tool layer** | the 8-file set below | **8 s** |
 
-**The `PARAMS.md` set** — chat, tools, search, cypher guard, jobs, MCP server/config/activity:
+**The chat and tool layer set** — chat, tools, search, cypher guard, jobs, MCP
+server/config/activity. (Named for `PARAMS.md`, the design record this lane was built
+against; the doc is gone, the lane is not.)
 
 ```bash
 python -m pytest -q tests/test_chat.py tests/test_tools.py tests/test_search.py \

@@ -289,21 +289,38 @@ export default function App() {
     async (query, mode) => {
       setSearchBusy(true);
       const started = performance.now();
-      const label =
-        mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
+      // **`run_query` is its own mode**, not a flavour of cypher. A template is a query
+      // someone else already wrote; raw cypher is one the user typed. Same pane, different
+      // promise, and the picker in `CommandBar` sends `{template, params}` here.
+      const isTemplate = mode === "run_query";
+      const label = isTemplate
+        ? "template"
+        : mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
       try {
-        const result = await api.search({
-          query,
-          mode,
-          limit: mode === "cypher" ? 200 : 40,
-        });
+        const result = isTemplate
+          ? await api.runQuery(query.template, query.params)
+          : await api.search({
+              query,
+              mode,
+              limit: mode === "cypher" ? 200 : 40,
+            });
         activity.push({
           source: "search",
-          text: `${label} “${query}” → ${result.count || 0}`,
+          text: `${label} “${isTemplate ? query.template : query}” → ${result.count || 0}`,
           ms: performance.now() - started,
         });
 
-        if (mode === "cypher") {
+        if (isTemplate) {
+          viewer.push({
+            kind: "results",
+            mode: "template",
+            query: query.template,
+            template: result.template,
+            rows: result.rows || [],
+            count: result.count || 0,
+            truncated: !!result.truncated,
+          });
+        } else if (mode === "cypher") {
           viewer.push({
             kind: "results",
             mode: "cypher",

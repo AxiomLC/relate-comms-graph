@@ -111,6 +111,16 @@ export const api = {
       body: JSON.stringify({ platforms }),
     }),
 
+  templates: () => request("/api/templates"),
+
+  // A pre-written query by id, with its slots. Separate from `search` because it is a
+  // different tool (`run_query`), and the server validates the slot names.
+  runQuery: (template, params) =>
+    request("/api/search/query", {
+      method: "POST",
+      body: JSON.stringify({ template, params: params || {} }),
+    }),
+
   search: ({
     query,
     mode = "fulltext",

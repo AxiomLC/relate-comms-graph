@@ -85,6 +85,57 @@ Yellow outranks the store state — it is the one thing the user must notice. `m
 true while `store/profile/mcp.heartbeat` is under 120 s old; a missing, stale, future-dated
 or unparseable file all read as **false**.
 
+### The search bar
+
+**Three modes, three labels, and the label is the promise.** `fulltext` reads **search**,
+`vector` reads **vector** (it was "semantic" — renamed 2026-12-01 because the chat dropdown
+said "Vector" and the same feature answering to two names is a support question waiting to
+happen), `cypher` reads **cypher**.
+
+**A spinner sits inside the box while a search runs.** The only progress indicator used to be
+a chip over the canvas, which is out of view once the Viewer is open — so a 1.5 s vector query
+read as "nothing happened". `App.jsx` owns `searchBusy`; `CommandBar` renders the icon and
+refuses a second submit while it is set, which also stops the duplicate request a fast double
+Enter used to send.
+
+**The `run embeds` pill appears only when `missing > 0`.** A half-embedded store still answers,
+just from fewer messages, so a store with *some* vectors is not a warning.
+
+### The chat panel
+
+`ChatPanel.jsx` — the AI column. Transcript in `localStorage`, model and tool selectors in the
+header, results pushed to the Viewer.
+
+**The tool dropdown offers four pins plus `-auto-`.** `Search`, `Vector`, `Cypher template`,
+`KB`, then `-auto-` last. There is **no raw-Cypher pin** — `run_cypher` is never offered there,
+because a pin freezes a weak model onto the one tool it cannot use. Under `-auto-` the server
+may still hand a capable model `run_cypher`; that is a server decision, not a menu item.
+
+**A pin must be a name in `_CHAT_TOOLS`.** A value the session cannot serve is not a 400 — the
+turn falls back to `-auto-` and prefixes the reply saying so. It used to raise *before* any
+model call, which left `busy` set and the panel locked until a browser refresh. If you add a
+pin, add it to that tuple first.
+
+**`SHOW:<key>` is how the chat opens a node.** Any model is told about the marker; the server
+parses it, and the key's *shape* decides the node type — a key not in this turn's results is
+still honoured, and a bad one surfaces as `wrong node key` in the pane rather than silently
+doing nothing.
+
+**`collectHits` decides what reaches the Viewer, and `app/routers/chat_viewer.py` mirrors it.**
+The duplication is deliberate — one is JSX, one is Python — and `tests/test_chat_trace.py`
+holds the pair together. Change one, change the other or that test fails.
+
+### The boot log
+
+`BootLog.jsx` — the self-check card shown on every load, before the app fades in.
+
+**Clicking the backdrop dismisses it, at any point** — except on a *critical* failure, which
+blocks because it means the data may be exposed. The user should not wait for eleven lines to
+tick down before using the app; the log stays reachable from the badge afterwards.
+
+**It is a backdrop, not a dialog.** `event.target === event.currentTarget` is the test, so a
+click on an inner line does not close it.
+
 ---
 
 ## 0. The one rule that explains most of this file

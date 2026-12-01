@@ -87,7 +87,7 @@ def normalise_entity(value: str | None) -> str | None:
 # `about` is a **tag phrase written for matching, not for reading**: a noun phrase, no article,
 # no verb, ≤ 40 chars. That is load-bearing: the model's only decision is choosing between
 # neighbours, so two entries that read alike are one entry with two names, and prose costs
-# context on every `-auto-` turn. See SCRATCH-chat-testing.md §1b.
+# context on every `-auto-` turn, which is the single largest fixed cost of a turn.
 #
 # **Two entries were dropped on 2026-11-30, not silently trimmed.** `person_albums` returned
 # 0 rows on every live sample (it needs group threads to fire) and `people_i_never_spoke_to`

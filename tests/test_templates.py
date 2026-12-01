@@ -36,7 +36,7 @@ def test_template_ids_are_unique():
 
 
 def test_the_map_is_twenty():
-    """**22 → 20 on 2026-11-30 (SCRATCH §1a).** `person_albums` returned 0 rows on every
+    """**22 → 20 on 2026-11-30.** `person_albums` returned 0 rows on every
     live sample and `people_i_never_spoke_to` was included on completeness grounds. Asserted
     so a re-add is a decision made in a test, not a drift.
     """

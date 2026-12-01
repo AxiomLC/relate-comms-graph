@@ -24,19 +24,8 @@ privacy-scrubbed graph.
 Seven legs, one store. Ingest any subset, in any order, any number of times — every write is
 a `MERGE` on a stable key, so a re-ingest updates rather than duplicates.
 
-**The two mail legs.** Email is **IMAP only** — live, or a folder of saved `.eml`. There is no
-mbox / Takeout / webmail-archive reader; those files are reported `unrecognised`. Outlook is
-**`.pst` only**. Ingesting again only adds mail newer than what is stored. Switching the mailbox
-address replaces the email leg: the modal turns red naming the mailbox it will overwrite.
-
-**WhatsApp and Android SMS have no official bulk export.** Both are handled by well-known
-third-party apps that write the same shapes this reads — the per-chat `.txt`/`.zip` for
-WhatsApp, and *SMS Backup & Restore*'s XML for SMS. [`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md)
-names them.
-
-**Outlook is its own platform, not a variant of Email.** A `.pst` is a file exported at a
-point in time; IMAP is a live mailbox. Different provenance, different keys, and merging them
-would make "where did this come from" unanswerable.
+**Click-by-click for every platform, the traps each one has, and what a good export looks
+like: [`SETUP.md` §2](SETUP.md).**
 
 ---
 
@@ -66,9 +55,9 @@ walkable structure:
   answer comes from a tool call, and the trace of what it asked is shown beside the reply.
   It also answers questions about the app itself — how to export a platform, what is
   scrubbed, whether the data is safe — from the same `kb` tool. **Experimental:** it has
-  not been shown to work well on small local models. See the note under *How to run it*.
+  not been shown to work well on small local models. See [`SETUP.md` §3](SETUP.md).
 - **MCP** — your IDE's agent (Zed, Claude Code, anything that speaks MCP) reads the same
-  graph through the same 20 tools, behind **two keys**: a read key and a write key.
+  graph through the same 21 tools, behind **two keys**: a read key and a write key.
 
 ---
 
@@ -137,117 +126,25 @@ would not: it is Cypher 25 against Relate's embedded API, so a port means re-wri
 
 ---
 
-## Setup
+## Install and run
 
 Requires **Python 3.11+**. Node 22+ only if you change the UI — `dist/app.js` is committed,
 so a clone runs without npm.
 
 ```bash
 pip install -e ".[resolve,app]"
-```
-
-**Run it:**
-
-```bash
 python -m app          # http://127.0.0.1:8100
 start.bat              # Windows: opens the browser and the server
 ```
 
-Port **8100**, not 8000 — 8000 is held by another app on this machine.
-
-**Optional, for the AI chat:** install [Ollama](https://ollama.com) and pull any model that
-supports tool calling.
-
-```bash
-ollama pull <model>
-```
-
-**The chat is the least proven part of this app, and the most model-dependent.** It is
-included because it works, not because it has been shown to work well on small models.
-Measured on this machine, 4B-class models failed at tool use outright — calling no tool,
-printing the tool call as text, or writing queries against labels that do not exist. Treat
-the chat as **experimental** until you have tested it against your own model and data, and
-expect to tweak the prompt in [`app/routers/chat.py`](app/routers/chat.py) for how yours
-behaves.
-
-If you do not have a model you trust, the rest of the app is unaffected: search, the
-canvas, the Viewer and ingest all work without Ollama, and the chat box hides itself when
-none is reachable.
-
-**To change the model**, edit the tuple in [`relate_comms/models.py`](relate_comms/models.py).
-The list also drives the chat dropdown, and two capability tuples beside it gate the Cypher
-pin and the Viewer's open-one-node feature — a name outside those lists is trusted, so your
-own model is never blocked.
-
----
-
-## How to run it
-
-**1. Get your exports.** No platform offers an API for your own history, and that is
-deliberate on their part. [`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md)
-has the click-by-click for every platform, including the traps — Gmail needs an App Password,
-Meta's download link expires in four days, LinkedIn's *Basic* archive is enough.
-
-> **A savvy architect can automate this.** Most platforms email a download link on request,
-> and several can be scripted — a cron job that requests the export, polls for the link, and
-> drops the file into `spool/real/` turns this into a weekly refresh. The app does not do that
-> for you; it only reads what lands in the spool.
-
-**2. Drop it in.** Press **Ingest** in the title bar and drag the file or folder onto the drop
-zone. Files are **copied** into `spool/real/`, never moved — your download is untouched.
+Then press **Ingest** in the title bar and drop an export on the drop zone. Files are copied
+into `spool/real/`, never moved.
 
 ![The Ingest modal: drop zone, IMAP mailbox, gates, and the log](screenshot-ingest.webp)
 
-**Email is the one live source.** Gmail and any IMAP mailbox are read directly — no file to
-download. Enter the address, password, host and port in the Ingest modal; the credentials are
-written to `.env` **only after the ingest succeeds**, so a wrong password leaves nothing
-behind. Outlook is the exception: Microsoft killed basic auth, so use the `.pst` export.
-
-### The two mail legs
-
-**Email is IMAP only.** Enter the address in the modal; nothing is downloaded. Gmail Takeout
-`.mbox` and webmail `.eml` zips are not read and show up as `unrecognised`.
-
-**Outlook is `.pst` only**, and counts as its own platform (`outlook`), not as `email`.
-
-**Ingesting again only adds new mail.** Both legs remember the newest message they stored and
-skip everything at or before it. So the weekly loop is: read, drop, ingest — only the new mail
-is written.
-
-One consequence worth knowing: **it only moves forward.** Mail that arrives with an older date
-than what is already stored — a backdated delivery, or a `.pst` re-exported with older mail
-taken from a fuller backup — is skipped as already-stored, with no error.
-
-**Switching mailboxes overwrites the email leg.** The graph keeps one mailbox's worth of email,
-not two. Type a different address in the modal and it turns **red**, naming the mailbox it will
-replace; on Ingest every stored email message is deleted before the new mailbox is read. Other
-platforms are untouched. The mailbox in `.env` is the one the graph holds.
-
-**Truncate and delete spool are different buttons.** Truncate empties the graph (and its
-`ingested.json`), keeping `identity.json` and the spool. Delete spool empties `spool/real/` and
-keeps the graph. IMAP has no spool at all, so the spool button does nothing to it.
-
-**The sample emulates the IMAP read, not a download.** `sample_writer` writes
-`email_eml/Inbox/<thread>/NNN.eml` and `email_eml/Sent/<thread>/NNN.eml`. The `Sent/` folder
-is not decoration: `folder_is_sent()` is the only structural ownership signal a *saved*
-mailbox carries, the same one a live IMAP server states outright. Without it the sample would
-exercise only the address-matching fallback. `email_imap.detect()` returns False by design —
-there is no download button being imitated.
-
-**3. Ingest again whenever you like.** Only new mail and new messages are written. Measured
-on a realistic weekly case — 10,000 stored + 500 new:
-
-| Run | Time |
-|---|---|
-| full re-process | 25.7 s |
-| only the new mail | 2.6 s |
-
-So the loop is: export again, drop it in, ingest.
-
-**To try that loop without real exports**, `sample_writer` can extend a world's clock:
-set `END` in [`sample_writer/config.py`](sample_writer/config.py) to a past date, build and
-ingest, move `END` forward, run `python -m sample_writer append`, and ingest again — the
-second run should report most messages dropped as already stored.
+**The rest of the operational detail lives in [`SETUP.md`](SETUP.md)** — one section per
+platform, the AI chat and its model choice, MCP keys, the routine weekly refresh, and what it
+takes to move the graph to another engine.
 
 ---
 
@@ -271,14 +168,14 @@ Every capability is a plain function in `relate_comms/tools.py`. Three surfaces 
 functions and differ only in policy:
 
 ```
-relate_comms/tools.py   REGISTRY — 20 tools
+relate_comms/tools.py   REGISTRY — 21 tools
         |
         +-- app/routers/*.py     the UI's HTTP routes
         +-- app/routers/chat.py  the AI chat: 4 read-only tools + platform filter
         +-- app/mcp/server.py    MCP: all 20 + two keys + a path rule
 ```
 
-**20 tools**, by access:
+**21 tools**, by access:
 
 | Access | Tools |
 |---|---|
@@ -306,7 +203,7 @@ service to keep running. **Two keys** live in `store/profile/mcp.json`:
 | Key | Grants |
 |---|---|
 | `read_key` | 17 tools — **full read, zero write** |
-| `write_key` | 22 tools — read + write, including Cypher that can delete the graph |
+| `write_key` | 23 tools — read + write, including Cypher that can delete the graph |
 
 **Use `read_key` unless the agent must ingest.** It reads everything — every message,
 sender and entity, plus `run_cypher` for queries — but cannot modify or delete a row.
@@ -421,11 +318,12 @@ the Log modal.
 
 | Doc | What is in it |
 |---|---|
+| [`SETUP.md`](SETUP.md) | install, one section per platform's export, the AI chat and its model, MCP keys, the weekly refresh, porting off Relate |
 | [`TECHREADME.md`](TECHREADME.md) | the pipeline, the modules, the invariants — written for an AI |
-| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the 19-tool registry |
+| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the tool registry |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 | [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
-| [`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md) | how to get each platform's export |
+| [`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md) | the long-form export walkthrough, with screenshots |
 | [`archive_docs/Ollama.md`](archive_docs/Ollama.md) | local model setup on Windows |
 | [`sample_writer/README.md`](sample_writer/README.md) | the generator — every knob |
 

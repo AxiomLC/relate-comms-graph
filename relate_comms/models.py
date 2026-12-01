@@ -22,17 +22,25 @@ from __future__ import annotations
 # UI offers them in a dropdown: 1 is the chat default, 2 and 3 are alternates a user
 # can pick for a turn. The tuple is the single source for both `pick()` and the
 # `/api/chat` health->models list, so a model swap is one line here.
+#
+# ⚠️ **These are the models this one CPU-only box happened to have, not a
+# recommendation.** Measured 2026-12-01: only `qwen3.5:4b` completed a turn reasonably.
+# A stronger model — local or hosted — will do better at tool calling and constrained
+# selection, and a fork should measure its own hardware before trusting this order.
 MODELS = (
-    # 1 — default chat model. Dense-answer MoE; always calls tools but is slow on a
-    #     CPU-only box because it emits a thinking chain before every tool decision.
-    "lfm2.5:8b",
-    # 2 — 5.2 GB, native tool calling, and the smallest general model that writes usable
-    #     Cypher. Measured 2026-11-30: the alternative below it (`qwen3:1.7b`) printed a
-    #     tool call instead of making one, and `qwen3.5:4b` is not 8B. Below 8B the
-    #     general-purpose models do not reliably do tool calling *and* Cypher.
-    "qwen3:8b",
-    # 3 — fallback for long-form tasks where consistency beats speed.
+    # 1 — **the default, and the one that works here.** Dense, tool-calling, and small
+    #     enough to answer inside a CPU-only box's patience. Measured 2026-12-01: the only
+    #     model of the three that completed a chat turn reasonably.
     "qwen3.5:4b",
+    # 2 — 5.2 GB, native tool calling, and the strongest available locally on paper. In
+    #     practice it stalled on a template pin (21 tokens, `done_reason: stop`, no call)
+    #     while the 4B answered the same prompt correctly. A bigger count is not a
+    #     better router. Kept as the second choice for a machine with more headroom.
+    "qwen3:8b",
+    # 3 — a reasoning-only MoE with no switch to turn the chain off. Measured 2026-12-01:
+    #     it reasons for ~60 s, calls the tool correctly, then is cut off mid-thought and
+    #     returns an empty reply. Kept because a user may want to watch it try.
+    "lfm2.5:8b",
 )
 
 # **Which models are shown the raw-Cypher tool under `-auto-`.**
@@ -128,9 +136,10 @@ KEEP_ALIVE = "5m"
 def pick(task: str, explicit: str | None = None) -> str:
     """Choose a model for a task.
 
-    `explicit` wins (the UI dropdown). Default is index 0 of `MODELS`. The two
-    long-form tasks prefer the dense model (index 2) because a wrong structured
-    answer is expensive and they value consistency over speed.
+    `explicit` wins (the UI dropdown). Default is index 0 of `MODELS`, which is
+    `qwen3.5:4b` — the only model that completes a turn on this box. The two long-form
+    tasks prefer the dense model (index 2) because a wrong structured answer is expensive
+    and they value consistency over speed.
     """
     if explicit:
         return explicit

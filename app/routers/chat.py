@@ -81,8 +81,9 @@ _CHAT_TOOLS = (
 #
 # At 2,500 that summed to ~10,600 and Ollama truncated from the front, dropping the system
 # prompt in exactly the turns with the most hits. At 1,200 the worst case is ~9,300, still
-# over — so `-auto-` also needs either a smaller history or a bigger window (see
-# SCRATCH-chat-testing.md §3). Pinned turns fit comfortably either way.
+# over — so `-auto-` also needs either a smaller history or a bigger window. Both were
+# settled 2026-11-30: the tool schemas shrank 3,181 → 2,830 and the prompt to 1,897, which
+# fits 8,192 with ~1,200 to spare, so `num_ctx` was never raised. Pinned turns fit easily.
 #
 # The cap is not arbitrary: measured tool results in the live log run 93–2,352 chars, so
 # 1,200 covers a normal ten-row result with snippets and truncates only a pathological one.
@@ -132,7 +133,7 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 #     typed = search_fulltext", which was the whole cause.
 # Headroom is still ~1,200 chars: a trade, not a squeeze.
 #
-# **Rewritten 2026-11-30 (SCRATCH §2): no blank lines, no Cypher, no property names.**
+# **Rewritten 2026-11-30: no blank lines, no Cypher, no property names.**
 
 PROMPT_BUDGET = 1900
 

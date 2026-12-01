@@ -1228,6 +1228,11 @@ def search_fulltext(
     with _session(read_only=False) as conn:
         ensure_fulltext_index(conn)
         name_hits = _name_matches(conn, needle, params)
+        # **Nodes whose name matches rank above message bodies, as in `search_vector`.**
+        # Measured 2026-12-01: BM25 for `louisville` returned two messages and no Place
+        # node, so the entity the corpus actually names was invisible — the user had to
+        # guess it existed. Same rule as vector, so the two modes agree on shape.
+        node_hits = _node_matches(conn, needle, params)
         rows = _fetch(
             conn,
             f"MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX {FULLTEXT_INDEX} "
@@ -1255,15 +1260,26 @@ def search_fulltext(
         for row in rows
     ]
 
-    # A thread already surfaced by a name match is not repeated as a body hit.
-    seen = {hit["thread_key"] for hit in name_hits}
-    hits = name_hits + [h for h in body_hits if h["thread_key"] not in seen]
+    # Nodes first, then name-matched threads, then message evidence — the same order
+    # `search_vector` uses, so a mode switch does not rearrange the result.
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for hit in node_hits + name_hits:
+        identity = hit.get("key") or hit.get("thread_key")
+        if identity:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        ordered.append(hit)
+    ordered.extend(h for h in body_hits if h["thread_key"] not in seen)
+    hits = ordered
 
     return {
         "query": needle,
         "mode": "fulltext",
         "hits": hits[:limit],
-        "count": len(hits[:limit]),
+        "count": len(body_hits),
+        "node_count": len({h.get("key") for h in node_hits if h.get("key")}),
         "name_matches": len(name_hits),
         "body_matches": len(body_hits),
         "limit": limit,

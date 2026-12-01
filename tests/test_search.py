@@ -80,11 +80,15 @@ def test_a_correspondents_name_is_findable(store):
 
     assert result["name_matches"] == 1
     assert result["body_matches"] == 0, "no body contains the surname"
-    assert result["hits"][0]["match"] == "name"
-    assert "Alicia Moreno" in result["hits"][0]["snippet"]
-    # A name hit is a THREAD row, so the Viewer opens the conversation.
-    assert result["hits"][0]["type"] == "Thread"
-    assert result["hits"][0]["thread_key"] == "telegram:c1"
+    # **Node rows rank above name rows, and dedupe collapses the overlap.** The Thread
+    # appears once — `_node_matches` found it by title and `_name_matches` by correspondent,
+    # and the same key is kept once. So there may be no `name` row at all; what must hold is
+    # that the conversation is reachable as a Thread row with its thread key.
+    assert result["hits"][0]["match"] == "node"
+    threads = [h for h in result["hits"] if h.get("type") == "Thread"]
+    assert threads, result["hits"]
+    assert threads[0]["thread_key"] == "telegram:c1"
+    assert "Alicia Moreno" in (threads[0].get("label") or threads[0].get("snippet") or "")
 
 
 def test_a_surname_fragment_matches_a_full_name(store):

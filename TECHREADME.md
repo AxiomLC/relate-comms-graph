@@ -123,7 +123,7 @@ compiled into the bundle.
 ## 3. Schema and the tool layer
 
 **Moved to [`SCHEMA.md`](SCHEMA.md)** — the store's data model (every node and edge type,
-the property rules, the locked thread-title format) and the 20-tool registry with its three
+the property rules, the locked thread-title format) and the 21-tool registry with its three
 bindings.
 
 That file is the one to read before writing a query or adding a tool. This one covers the
@@ -233,6 +233,13 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | **A platform with two dialects is routed per file, not per platform** | Both WhatsApp dialects report `whatsapp`, so `_parser_for()` decides. Asserting on `detect_platform()` alone passes while the file goes to the wrong adapter. |
 | **A recognised directory is one batch, not one per file** | `discover()` offers a folder to `detect_platform()` first and emits it whole if claimed. Messenger and Telegram resolve thread ids from the archive-relative path, so handing them a single `message_1.html` makes each batch parse the *whole* export — measured at 29 batches and 18,330 messages to write 611. |
 | **`detect_platform()` answers for a directory too** | `discover()` needs to know whether to emit a folder or walk into it. Only the adapters that can read a folder are consulted (messenger, linkedin, whatsapp_html, `_detect_whatsapp`). |
+| **Chat is read-only, permanently** | No write toggle, no `ingest`, no write tool. `_CHAT_TOOLS` in `app/routers/chat.py` is the whole chat surface; MCP's write key is the write surface. Writing from a conversational box is the one place a misread model turn costs data. |
+| **`num_predict: 2048`, `num_thread: 4`, `keep_alive: 5m`** | `num_predict` **must** be set: the default `-1` lets reasoning tokens eat the answer, which is the empty-reply bug. Lowering it cuts the chain mid-thought and *causes* the same bug. `num_thread 4` because the CPU is 4 P-cores + 8 E-cores. |
+| **`think: false` is a 28× speedup where honoured** | `qwen3.5:4b` honours it; `lfm2.5:8b` has no switch. Load-bearing on the models that support it, harmless where it is not. See `tools/set_ollama_env.ps1`. |
+| **`OLLAMA_CONTEXT_LENGTH` must equal `num_ctx`** | The env var and the per-request option disagreeing means Ollama truncates at whichever is smaller — from the **front**, which is the system prompt. Re-run the script after changing either. |
+| **Only `Message` carries an embedding** | Thread, Correspondent and every entity kind have zero vectors, so they can never be ranked by similarity. `search_*` find them by **name** (`_node_matches`), which is why the two modes agree on node rows and why a phrasing-only query finds no node. |
+| **Vector search returns one message per thread** | A long conversation otherwise supplies every row: measured, a 440-message thread is 21.6% of the store and appeared in every result list. `MSG_CAP` bounds it to one row, best score winning. |
+| **A node row must carry its `type`** | `ResultRow` opens a row with no `thread_key` as a *Message*; without `type` a Place row asked the Viewer for `place:x` as a message and reported "no message with key". |
 
 ## 6. Ingest — the modal and its gates
 
@@ -509,12 +516,12 @@ The owner copies one into their client config, which passes it as `RELATE_MCP_KE
 | Key presented | Result |
 |---|---|
 | none | **refuses to start** |
-| `read_key` | 16 tools — **full read, zero write** |
-| `write_key` | 21 tools — read + write |
+| `read_key` | 17 tools — **full read, zero write** |
+| `write_key` | 23 tools — read + write |
 
 **`read_key` is full read, not limited access.** It grants every read tool including
 `run_cypher`, so an agent can query every message body, sender, entity and timestamp in the
-graph. "16 tools" is not a restriction on *content* — it is a restriction on *writing*. The
+graph. "17 tools" is not a restriction on *content* — it is a restriction on *writing*. The
 write half it withholds is exactly `CREATE` / `MERGE` / `SET` / `REMOVE` / `DELETE` /
 `DETACH DELETE` / `DROP`, plus `ingest`, `embed_messages`, `flush_embeddings`,
 `truncate_store`, `prune_spool` and `delete_spool`.
@@ -574,16 +581,16 @@ not *construction of a fake one*.
 
 ## 12. Where the rest of the detail lives
 
-**Five root docs, and they are the app.** If something is not in one of these, it is not
+**Six root docs, and they are the app.** If something is not in one of these, it is not
 current.
 
 | Doc | What it is |
 |---|---|
+| [`SETUP.md`](SETUP.md) | install, per-platform export steps, chat model, MCP keys, weekly refresh, porting off Relate |
 | [`TECHREADME.md`](TECHREADME.md) | this file — the pipeline, the modules, the invariants |
-| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the 20-tool registry |
+| [`SCHEMA.md`](SCHEMA.md) | the store.s data model and the 21-tool registry |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 | [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
-| [`PARAMS.md`](PARAMS.md) | the chat/KB design record, with verified edit sites |
 
 **Adjacent, current:** [`sample_writer/README.md`](sample_writer/README.md) (every knob and
 the `append` cycle) · [`tests/README.md`](tests/README.md) (payloads, wiring a new format) ·
@@ -595,3 +602,73 @@ settings).
 resolve: `UNDESIRABLES.md` (the generator spec the sample world is coded against),
 `locking_in_node_extraction.md` (how extraction was settled), `detacheable_graph.md` (the
 portable-module study). **Do not treat anything there as describing the app today.**
+
+
+## 13. Test index — what each file guards
+
+**`tests/README.md` answers "which lane do I run for this edit".** This answers the other
+question: *what does this file prove?* Both are needed — the first is a command, the second
+is a map.
+
+770 tests, 11 skipped. `-m ""` runs everything (~50 s); the bare `pytest` is the fast lane
+(~25 s) because `addopts = "-m 'not slow'"` deselects the world rebuild.
+
+### The app
+
+| file | n | guards |
+|---|---|---|
+| `test_chat.py` | 49 | routing, the one-round contract, the prompt budget and its every claim, `SHOW:` handling, pin fallback, `run_cypher` gating |
+| `test_chat_trace.py` | 24 | the trace schema, and the **Python mirror of the browser's `collectHits`** |
+| `test_tools.py` | 46 | registry, cypher guard surface, `graph_slice`, `_node_matches`, write gating |
+| `test_templates.py` | 26 | all 20 templates run; no template regresses to a known mistake; thread-key check |
+| `test_search.py` | 14 | BM25, name matching, `screen_body` |
+| `test_search_nodes.py` | 4 | **node rows first, in both modes**, and the `type` a row needs to open |
+| `test_search_bench.py` | 4 | the bench reports the Viewer's rule, not its own |
+| `test_kb.py` | 12 | 15 sections, `DOC_BUDGET`, live stats |
+| `test_cypher_guard.py` | 5 | the write-keyword scan, and that it does not refuse `:Merged` |
+| `test_jobs.py` | 9 | the ingest job registry |
+
+### Ingest and the data model
+
+| file | n | guards |
+|---|---|---|
+| `test_canon.py` | 41 | name normalisation, nicknames, initials, owner guard, fuzzy candidates |
+| `test_canon_wiring.py` | 27 | the owner is never a Correspondent; one person, many threads, one node |
+| `test_extract_places.py` | 42 | Place extraction and arbitration |
+| `test_extract_hygiene.py` | 15 | what must *not* become an entity |
+| `test_products.py` | 16 | the four-rule ladder |
+| `test_link.py` | 12 | cross-platform folding |
+| `test_scrub.py` | 12 | aliases, Luhn, the memory-only map |
+| `test_ingest_pipeline.py` | 15 | discover → stage → parse → write |
+| `test_delta.py` | 12 | only new messages are written |
+| `test_manifest_preview.py` | 8 | the pre-ingest report |
+| `test_stage_artifacts.py` · `test_stage_replace.py` | 10 | spool staging and fixed-name replacement |
+| `test_truncate.py` · `test_prune_keep.py` · `test_spool_scaffold.py` | 19 | the destructive paths |
+| `test_tz_offset.py` | 15 | wall-clock keys per platform |
+| `test_imap_state.py` · `test_email_slots.py` | 15 | IMAP watermarks and `.env` slots |
+
+### One per adapter — the payloads, not the logic
+
+| file | n |
+|---|---|
+| `test_telegram_ingest.py` | 13 |
+| `test_whatsapp_ingest.py` · `test_whatsapp_html_ingest.py` | 41 |
+| `test_messenger_ingest.py` | 18 |
+| `test_linkedin_ingest.py` | 24 |
+| `test_sms_ingest.py` | 36 |
+| `test_outlook_ingest.py` | 19 |
+
+### Infrastructure
+
+| file | n | guards |
+|---|---|---|
+| `test_sample_writer.py` | 50 | the generator's contract — every knob is exercised |
+| `test_mcp_server.py` · `test_mcp_config.py` · `test_mcp_activity.py` · `test_mcp_ingest.py` · `test_mcp_stdio.py` | 48 | keys, the tool allowlists, the heartbeat and the trace |
+| `test_selfcheck.py` | 15 | the nine boot promises |
+
+**No test covers `app/ui/src/**`.** `npm run build` is the check there, because the renderers
+are exercised against Cytoscape's runtime, which jsdom does not provide. That gap is why
+`tests/test_chat_trace.py` exists — it pins the *Python mirror* of the browser rule, so the
+one place the two runtimes must agree has a test even though the JSX does not.
+
+---

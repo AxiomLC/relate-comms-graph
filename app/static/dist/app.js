@@ -14653,6 +14653,13 @@
       method: "POST",
       body: JSON.stringify({ platforms })
     }),
+    templates: () => request("/api/templates"),
+    // A pre-written query by id, with its slots. Separate from `search` because it is a
+    // different tool (`run_query`), and the server validates the slot names.
+    runQuery: (template, params) => request("/api/search/query", {
+      method: "POST",
+      body: JSON.stringify({ template, params: params || {} })
+    }),
     search: ({
       query,
       mode = "fulltext",
@@ -15691,8 +15698,17 @@
   __iconData3.node;
   var BookOpen = createLucideIcon(__iconData3);
 
-  // node_modules/lucide-react/dist/esm/icons/corner-down-right.mjs
+  // node_modules/lucide-react/dist/esm/icons/chevron-down.mjs
   var __iconData4 = {
+    name: "chevron-down",
+    size: 24,
+    node: [["path", { d: "m6 9 6 6 6-6", key: "qrunsl" }]]
+  };
+  __iconData4.node;
+  var ChevronDown = createLucideIcon(__iconData4);
+
+  // node_modules/lucide-react/dist/esm/icons/corner-down-right.mjs
+  var __iconData5 = {
     name: "corner-down-right",
     size: 24,
     node: [
@@ -15700,11 +15716,11 @@
       ["path", { d: "M4 4v7a4 4 0 0 0 4 4h12", key: "z08zvw" }]
     ]
   };
-  __iconData4.node;
-  var CornerDownRight = createLucideIcon(__iconData4);
+  __iconData5.node;
+  var CornerDownRight = createLucideIcon(__iconData5);
 
   // node_modules/lucide-react/dist/esm/icons/file-up.mjs
-  var __iconData5 = {
+  var __iconData6 = {
     name: "file-up",
     size: 24,
     node: [
@@ -15720,21 +15736,21 @@
       ["path", { d: "m15 15-3-3-3 3", key: "15xj92" }]
     ]
   };
-  __iconData5.node;
-  var FileUp = createLucideIcon(__iconData5);
+  __iconData6.node;
+  var FileUp = createLucideIcon(__iconData6);
 
   // node_modules/lucide-react/dist/esm/icons/loader-circle.mjs
-  var __iconData6 = {
+  var __iconData7 = {
     name: "loader-circle",
     size: 24,
     node: [["path", { d: "M21 12a9 9 0 1 1-6.219-8.56", key: "13zald" }]],
     aliases: ["loader-2"]
   };
-  __iconData6.node;
-  var LoaderCircle = createLucideIcon(__iconData6);
+  __iconData7.node;
+  var LoaderCircle = createLucideIcon(__iconData7);
 
   // node_modules/lucide-react/dist/esm/icons/orbit.mjs
-  var __iconData7 = {
+  var __iconData8 = {
     name: "orbit",
     size: 24,
     node: [
@@ -15745,11 +15761,11 @@
       ["circle", { cx: "5", cy: "19", r: "2", key: "v8kfzx" }]
     ]
   };
-  __iconData7.node;
-  var Orbit = createLucideIcon(__iconData7);
+  __iconData8.node;
+  var Orbit = createLucideIcon(__iconData8);
 
   // node_modules/lucide-react/dist/esm/icons/palette.mjs
-  var __iconData8 = {
+  var __iconData9 = {
     name: "palette",
     size: 24,
     node: [
@@ -15766,11 +15782,11 @@
       ["circle", { cx: "8.5", cy: "7.5", r: ".5", fill: "currentColor", key: "fotxhn" }]
     ]
   };
-  __iconData8.node;
-  var Palette = createLucideIcon(__iconData8);
+  __iconData9.node;
+  var Palette = createLucideIcon(__iconData9);
 
   // node_modules/lucide-react/dist/esm/icons/rotate-ccw.mjs
-  var __iconData9 = {
+  var __iconData10 = {
     name: "rotate-ccw",
     size: 24,
     node: [
@@ -15778,11 +15794,11 @@
       ["path", { d: "M3 3v5h5", key: "1xhq8a" }]
     ]
   };
-  __iconData9.node;
-  var RotateCcw = createLucideIcon(__iconData9);
+  __iconData10.node;
+  var RotateCcw = createLucideIcon(__iconData10);
 
   // node_modules/lucide-react/dist/esm/icons/search.mjs
-  var __iconData10 = {
+  var __iconData11 = {
     name: "search",
     size: 24,
     node: [
@@ -15790,11 +15806,11 @@
       ["circle", { cx: "11", cy: "11", r: "8", key: "4ej97u" }]
     ]
   };
-  __iconData10.node;
-  var Search = createLucideIcon(__iconData10);
+  __iconData11.node;
+  var Search = createLucideIcon(__iconData11);
 
   // node_modules/lucide-react/dist/esm/icons/send.mjs
-  var __iconData11 = {
+  var __iconData12 = {
     name: "send",
     size: 24,
     node: [
@@ -15808,11 +15824,11 @@
       ["path", { d: "m21.854 2.147-10.94 10.939", key: "12cjpa" }]
     ]
   };
-  __iconData11.node;
-  var Send = createLucideIcon(__iconData11);
+  __iconData12.node;
+  var Send = createLucideIcon(__iconData12);
 
   // node_modules/lucide-react/dist/esm/icons/sliders-horizontal.mjs
-  var __iconData12 = {
+  var __iconData13 = {
     name: "sliders-horizontal",
     size: 24,
     node: [
@@ -15827,11 +15843,11 @@
       ["path", { d: "M8 12H3", key: "a7s4jb" }]
     ]
   };
-  __iconData12.node;
-  var SlidersHorizontal = createLucideIcon(__iconData12);
+  __iconData13.node;
+  var SlidersHorizontal = createLucideIcon(__iconData13);
 
   // node_modules/lucide-react/dist/esm/icons/sparkles.mjs
-  var __iconData13 = {
+  var __iconData14 = {
     name: "sparkles",
     size: 24,
     node: [
@@ -15848,11 +15864,11 @@
     ],
     aliases: ["stars"]
   };
-  __iconData13.node;
-  var Sparkles = createLucideIcon(__iconData13);
+  __iconData14.node;
+  var Sparkles = createLucideIcon(__iconData14);
 
   // node_modules/lucide-react/dist/esm/icons/trash.mjs
-  var __iconData14 = {
+  var __iconData15 = {
     name: "trash",
     size: 24,
     node: [
@@ -15864,11 +15880,11 @@
     ],
     aliases: ["trash-2"]
   };
-  __iconData14.node;
-  var Trash = createLucideIcon(__iconData14);
+  __iconData15.node;
+  var Trash = createLucideIcon(__iconData15);
 
   // node_modules/lucide-react/dist/esm/icons/upload.mjs
-  var __iconData15 = {
+  var __iconData16 = {
     name: "upload",
     size: 24,
     node: [
@@ -15877,11 +15893,11 @@
       ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", key: "ih7n3h" }]
     ]
   };
-  __iconData15.node;
-  var Upload = createLucideIcon(__iconData15);
+  __iconData16.node;
+  var Upload = createLucideIcon(__iconData16);
 
   // node_modules/lucide-react/dist/esm/icons/x.mjs
-  var __iconData16 = {
+  var __iconData17 = {
     name: "x",
     size: 24,
     node: [
@@ -15889,8 +15905,8 @@
       ["path", { d: "m6 6 12 12", key: "d8bk6v" }]
     ]
   };
-  __iconData16.node;
-  var X = createLucideIcon(__iconData16);
+  __iconData17.node;
+  var X = createLucideIcon(__iconData17);
 
   // app/ui/src/components/ChatPanel.jsx
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
@@ -15954,7 +15970,7 @@
   }) {
     const [transcript, setTranscript] = (0, import_react7.useState)(loadTranscript);
     const [input, setInput] = (0, import_react7.useState)("");
-    const [busy, setBusy] = (0, import_react7.useState)(false);
+    const [busy2, setBusy] = (0, import_react7.useState)(false);
     const [error, setError] = (0, import_react7.useState)(null);
     const [health, setHealth] = (0, import_react7.useState)(null);
     const [model, setModel] = (0, import_react7.useState)(null);
@@ -15988,10 +16004,10 @@
     }, [transcript, theme.chat.maxTranscript]);
     (0, import_react7.useEffect)(() => {
       bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
-    }, [transcript, busy]);
+    }, [transcript, busy2]);
     const send = (0, import_react7.useCallback)(async () => {
       const text = input.trim();
-      if (!text || busy) return;
+      if (!text || busy2) return;
       setBusy(true);
       setError(null);
       setInput("");
@@ -16065,13 +16081,13 @@
       } finally {
         setBusy(false);
       }
-    }, [input, busy, transcript, context, onResults, onActivity, model, tool]);
+    }, [input, busy2, transcript, context, onResults, onActivity, model, tool]);
     const clear = () => {
       setTranscript([]);
       setError(null);
       localStorage.setItem(SESSION_KEY, newSessionId());
     };
-    const disabled = health && !health.ok;
+    const disabled2 = health && !health.ok;
     const modelChoices = health?.available_models?.length ? health.available_models : health?.configured_models ?? [];
     const toolChoices = [...TOOL_PINS, AUTO_TOOL];
     const pinTitle = (choice) => {
@@ -16088,7 +16104,7 @@
               className: "chat-control",
               title: "Model for the next turn",
               value: model || "",
-              disabled: disabled || busy,
+              disabled: disabled2 || busy2,
               onChange: (event) => setModel(event.target.value || null),
               children: [
                 !model && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("option", { value: "", children: "default" }),
@@ -16102,7 +16118,7 @@
               className: `chat-control${tool === "auto" ? " auto" : ""}`,
               title: pinTitle(TOOL_PINS.find((p) => p.value === tool) || AUTO_TOOL),
               value: tool,
-              disabled: disabled || busy,
+              disabled: disabled2 || busy2,
               onChange: (event) => setTool(event.target.value),
               children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
                 "option",
@@ -16130,7 +16146,7 @@
         ] })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "chat-body", ref: bodyRef, children: [
-        disabled && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "error", children: [
+        disabled2 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "error", children: [
           "Ollama is not reachable at ",
           health.host || "127.0.0.1:11434",
           ".",
@@ -16139,7 +16155,7 @@
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("code", { children: "ollama serve" }),
           ". The graph works without it."
         ] }),
-        !transcript.length && !disabled && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "empty", children: [
+        !transcript.length && !disabled2 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "empty", children: [
           "Ask about your own messages. The model runs on this machine and sees the whole store.",
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("br", {}),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("br", {}),
@@ -16168,7 +16184,7 @@
             ] }, callIndex))
           ] })
         ] }, index)),
-        busy && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "turn assistant", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "bubble", children: [
+        busy2 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "turn assistant", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "bubble", children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(LoaderCircle, { size: 13, className: "spin" }),
           " thinking\u2026"
         ] }) }),
@@ -16179,9 +16195,9 @@
           "textarea",
           {
             rows: 1,
-            placeholder: disabled ? "Ollama is offline" : "Ask\u2026",
+            placeholder: disabled2 ? "Ollama is offline" : "Ask\u2026",
             value: input,
-            disabled: disabled || busy,
+            disabled: disabled2 || busy2,
             onChange: (event) => setInput(event.target.value),
             onKeyDown: (event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -16191,7 +16207,7 @@
             }
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: send, disabled: disabled || busy || !input.trim(), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Send, { size: 13 }) })
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { onClick: send, disabled: disabled2 || busy2 || !input.trim(), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Send, { size: 13 }) })
       ] })
     ] });
   }
@@ -16274,6 +16290,30 @@
     searching = false
   }) {
     const [query, setQuery] = (0, import_react8.useState)("");
+    const [templates, setTemplates] = (0, import_react8.useState)(null);
+    const [picking, setPicking] = (0, import_react8.useState)(false);
+    const [chosen, setChosen] = (0, import_react8.useState)(null);
+    const [slots, setSlots] = (0, import_react8.useState)({});
+    const pickerRef = (0, import_react8.useRef)(null);
+    (0, import_react8.useEffect)(() => {
+      if (searchMode !== "cypher" || templates) return;
+      api.templates().then((r) => setTemplates(r.templates || [])).catch(() => setTemplates([]));
+    }, [searchMode, templates]);
+    (0, import_react8.useEffect)(() => {
+      if (!picking) return void 0;
+      const close = (event) => {
+        if (pickerRef.current && !pickerRef.current.contains(event.target)) setPicking(false);
+      };
+      document.addEventListener("mousedown", close);
+      return () => document.removeEventListener("mousedown", close);
+    }, [picking]);
+    const runTemplate = () => {
+      if (!chosen) return;
+      const missing = (chosen.slots || []).filter((s) => !String(slots[s] || "").trim());
+      if (missing.length) return;
+      onSearch({ template: chosen.id, params: slots }, "run_query");
+      setPicking(false);
+    };
     const submit = () => {
       const text = query.trim();
       if (text && !searching) onSearch(text, searchMode);
@@ -16318,7 +16358,7 @@
         {
           className: "searchbox",
           type: "search",
-          placeholder: searching ? "searching\u2026" : searchMode === "cypher" ? "MATCH (m:Message) RETURN m LIMIT 10" : searchMode === "vector" ? "Describe what you are looking for\u2026" : "Search messages\u2026",
+          placeholder: searching ? "searching\u2026" : searchMode === "cypher" ? chosen ? `${chosen.id} \u2014 fill the fields` : "Pick a template, or type Cypher" : searchMode === "vector" ? "Describe what you are looking for\u2026" : "Search messages\u2026",
           value: query,
           onChange: (event) => setQuery(event.target.value),
           onKeyDown: (event) => {
@@ -16327,6 +16367,50 @@
         }
       ),
       searching && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "search-spinner", title: "Searching\u2026", "aria-label": "Searching", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(LoaderCircle, { size: 13, className: "spin" }) }),
+      searchMode === "cypher" && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "template-picker", ref: pickerRef, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "button",
+          {
+            className: "ghost icon",
+            title: "Pick a pre-written query",
+            onClick: () => setPicking((open) => !open),
+            disabled: disabled || busy,
+            children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(ChevronDown, { size: 13 })
+          }
+        ),
+        picking && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "template-menu", role: "menu", children: (templates || []).map((t) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "button",
+          {
+            role: "menuitem",
+            className: `template-item${chosen?.id === t.id ? " on" : ""}`,
+            title: t.about,
+            onClick: () => {
+              setChosen(t);
+              setSlots({});
+              setQuery(t.id);
+              setPicking(false);
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "template-id", children: t.id }),
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "template-about", children: t.about })
+            ]
+          },
+          t.id
+        )) })
+      ] }),
+      chosen && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "template-slots", children: [
+        (chosen.slots || []).map((slot) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "input",
+          {
+            className: "chat-control",
+            placeholder: slot,
+            value: slots[slot] || "",
+            onChange: (e) => setSlots((s) => ({ ...s, [slot]: e.target.value }))
+          },
+          slot
+        )),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { className: "ghost", onClick: runTemplate, disabled: disabled || busy, children: "Run" })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "mode-radios", role: "radiogroup", "aria-label": "Search mode", children: MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "label",
         {
@@ -17937,9 +18021,13 @@
       )
     ] });
   }
-  var ENTITY_TYPES = new Set(
-    Object.entries(NODE_TYPES).filter(([, meta]) => meta.countKey === "mention_count").map(([type]) => type)
-  );
+  var ENTITY_TYPES = /* @__PURE__ */ new Set([
+    ...Object.entries(NODE_TYPES).filter(([, meta]) => meta.countKey === "mention_count").map(([type]) => type),
+    // Not an "entity" by that rule — a Correspondent has no `mention_count` — but it is
+    // the same problem: a row with its own `key` and no `thread_key`, which would
+    // otherwise be opened as a Message.
+    "Correspondent"
+  ]);
   function EmptyViewer() {
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "pane-body", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "empty", children: [
       "Click a thread on the canvas to read it.",
@@ -18027,6 +18115,16 @@
         });
         return;
       }
+      if (ENTITY_TYPES.has(row.type)) {
+        onOpen?.({
+          kind: "node",
+          nodeType: row.type,
+          id: row.key || row.id,
+          label: row.label || row.title || row.key,
+          platform
+        });
+        return;
+      }
       if (threadKey) {
         onOpen?.({
           kind: "node",
@@ -18077,7 +18175,7 @@
     const buffer = (0, import_react10.useRef)([]);
     const cursor = (0, import_react10.useRef)(0);
     const exhausted = (0, import_react10.useRef)(false);
-    const busy = (0, import_react10.useRef)(false);
+    const busy2 = (0, import_react10.useRef)(false);
     const marks = (0, import_react10.useRef)([0]);
     const [page, setPage] = (0, import_react10.useState)(0);
     const fetchPage = (0, import_react10.useCallback)(
@@ -18098,8 +18196,8 @@
     );
     const fill = (0, import_react10.useCallback)(
       async (nextQuery, { append = false } = {}) => {
-        if (busy.current) return;
-        busy.current = true;
+        if (busy2.current) return;
+        busy2.current = true;
         if (append) setLoadingMore(true);
         else setLoading(true);
         setError(null);
@@ -18131,7 +18229,7 @@
         } catch (err) {
           setError(err.message);
         } finally {
-          busy.current = false;
+          busy2.current = false;
           setLoading(false);
           setLoadingMore(false);
         }
@@ -19352,7 +19450,7 @@
     const [spamGroups, setSpamGroups] = (0, import_react14.useState)(false);
     const [sponsoredThreads, setSponsoredThreads] = (0, import_react14.useState)(true);
     const [writeEnabled, setWriteEnabled] = (0, import_react14.useState)(false);
-    const [busy, setBusy] = (0, import_react14.useState)(false);
+    const [busy2, setBusy] = (0, import_react14.useState)(false);
     const [report, setReport] = (0, import_react14.useState)(null);
     const [error, setError] = (0, import_react14.useState)(null);
     const [preview, setPreview] = (0, import_react14.useState)(null);
@@ -19647,9 +19745,9 @@
             {
               className: "primary",
               onClick: run,
-              disabled: busy || !writeEnabled || !hasInput,
+              disabled: busy2 || !writeEnabled || !hasInput,
               children: [
-                busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Upload, { size: 13 }),
+                busy2 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Upload, { size: 13 }),
                 "Ingest"
               ]
             }
@@ -19671,30 +19769,30 @@
               },
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                  wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(1), disabled: busy, children: "Truncate Graph DB" }),
+                  wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(1), disabled: busy2, children: "Truncate Graph DB" }),
                   wipeStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Keep it" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setWipeStep(2), disabled: busy, children: "Yes, delete" })
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy2, children: "Keep it" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setWipeStep(2), disabled: busy2, children: "Yes, delete" })
                   ] }),
                   wipeStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Cancel" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: () => truncate(), disabled: busy, children: [
-                      busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy2, children: "Cancel" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: () => truncate(), disabled: busy2, children: [
+                      busy2 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
                       "Delete everything"
                     ] })
                   ] }),
                   wipeResult && wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "pager-info", style: { color: "var(--orange-text)" }, children: "graph truncated" })
                 ] }),
                 /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                  spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(1), disabled: busy, children: "Delete Spool" }),
+                  spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(1), disabled: busy2, children: "Delete Spool" }),
                   spoolStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Keep them" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setSpoolStep(2), disabled: busy, children: "Yes, delete" })
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy2, children: "Keep them" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setSpoolStep(2), disabled: busy2, children: "Yes, delete" })
                   ] }),
                   spoolStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Cancel" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: deleteSpool, disabled: busy, children: [
-                      busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy2, children: "Cancel" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: deleteSpool, disabled: busy2, children: [
+                      busy2 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
                       "Delete spool"
                     ] })
                   ] }),
@@ -19998,8 +20096,8 @@
               batch.error
             ] }, batch.platform)) }),
             /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: continueWithout, disabled: busy, children: "Exclude and continue" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: cancelRun, disabled: busy, children: "Cancel" })
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: continueWithout, disabled: busy2, children: "Exclude and continue" }),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: cancelRun, disabled: busy2, children: "Cancel" })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "pager-info", style: { marginTop: 8 }, children: "Continuing re-runs the whole ingest without that leg. Every write is a MERGE on a stable key, so nothing already written is duplicated." })
           ] }),
@@ -20233,7 +20331,7 @@
   function UtilitiesModal({ onClose, onChanged }) {
     const [rows, setRows] = (0, import_react15.useState)(null);
     const [enabled, setEnabled] = (0, import_react15.useState)(null);
-    const [busy, setBusy] = (0, import_react15.useState)(false);
+    const [busy2, setBusy] = (0, import_react15.useState)(false);
     const [error, setError] = (0, import_react15.useState)(null);
     const [embed, setEmbed] = (0, import_react15.useState)(null);
     const [embedBusy, setEmbedBusy] = (0, import_react15.useState)(false);
@@ -20352,11 +20450,11 @@
         footer: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "pager-info", children: [
             enabled ? `${enabled.length} of ${all.length} on` : "\u2026",
-            busy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoaderCircle, { size: 12, className: "spin", style: { marginLeft: 6 } })
+            busy2 && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoaderCircle, { size: 12, className: "spin", style: { marginLeft: 6 } })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "spacer" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply([]), disabled: busy, children: "None" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply(null), disabled: busy, children: "All" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply([]), disabled: busy2, children: "None" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply(null), disabled: busy2, children: "All" }),
           /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { onClick: onClose, children: "Done" })
         ] }),
         children: [
@@ -20370,7 +20468,7 @@
                 type: "checkbox",
                 checked: !!enabled?.includes(row.platform),
                 onChange: () => toggle(row.platform),
-                disabled: busy || !row.built
+                disabled: busy2 || !row.built
               }
             ),
             /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -20588,19 +20686,30 @@
       async (query, mode) => {
         setSearchBusy(true);
         const started = performance.now();
-        const label = mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
+        const isTemplate = mode === "run_query";
+        const label = isTemplate ? "template" : mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
         try {
-          const result = await api.search({
+          const result = isTemplate ? await api.runQuery(query.template, query.params) : await api.search({
             query,
             mode,
             limit: mode === "cypher" ? 200 : 40
           });
           activity.push({
             source: "search",
-            text: `${label} \u201C${query}\u201D \u2192 ${result.count || 0}`,
+            text: `${label} \u201C${isTemplate ? query.template : query}\u201D \u2192 ${result.count || 0}`,
             ms: performance.now() - started
           });
-          if (mode === "cypher") {
+          if (isTemplate) {
+            viewer.push({
+              kind: "results",
+              mode: "template",
+              query: query.template,
+              template: result.template,
+              rows: result.rows || [],
+              count: result.count || 0,
+              truncated: !!result.truncated
+            });
+          } else if (mode === "cypher") {
             viewer.push({
               kind: "results",
               mode: "cypher",
@@ -20874,6 +20983,7 @@ lucide-react/dist/esm/createLucideIcon.mjs:
 lucide-react/dist/esm/icons/arrow-left.mjs:
 lucide-react/dist/esm/icons/arrow-right.mjs:
 lucide-react/dist/esm/icons/book-open.mjs:
+lucide-react/dist/esm/icons/chevron-down.mjs:
 lucide-react/dist/esm/icons/corner-down-right.mjs:
 lucide-react/dist/esm/icons/file-up.mjs:
 lucide-react/dist/esm/icons/loader-circle.mjs:

@@ -31,6 +31,46 @@ class SearchRequest(BaseModel):
     params: dict[str, Any] | None = None
 
 
+class QueryRequest(BaseModel):
+    """One template id and its slot values, from the search bar's Cypher picker."""
+
+    template: str = Field(min_length=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/templates")
+def templates() -> dict:
+    """The 20 pre-written queries, for the Cypher-mode picker in the search bar.
+
+    **The same list `run_query` gives the chat**, so a user and a model can ask the graph
+    the same questions. Exposed over HTTP because the picker needs it on load, and hand-
+    writing 20 entries in JSX would be a second copy to drift.
+
+    Each entry carries its `slots`, which is what lets the picker show the form to fill in
+    rather than making the user remember argument names.
+    """
+    from relate_comms import query as query_module
+
+    return query_module.list_templates()
+
+
+@router.post("/search/query")
+def search_query(request: QueryRequest) -> dict:
+    """Run one pre-written template with the user's slots — the search bar's Cypher picker.
+
+    **The same path the chat takes.** `run_query` validates the slots and the thread key
+    before anything runs, so the picker cannot send a query that returns 0 rows for a
+    spelling mistake without saying which spelling was wrong.
+    """
+    from relate_comms import query as query_module
+    from relate_comms.templates import TemplateError
+
+    try:
+        return query_module.run_query(request.template, request.params)
+    except TemplateError as exc:
+        raise tools.ToolError(str(exc)) from exc
+
+
 @router.post("/search")
 def search(request: SearchRequest) -> dict:
     """Run a search and return rows for the Viewer's `results` state.

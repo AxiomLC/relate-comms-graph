@@ -490,8 +490,10 @@ def test_a_missing_store_is_a_tool_error_not_a_traceback(tmp_path):
 
 
 def test_node_matches_finds_a_correspondent_by_name(store):
-    """The fixture here is `test_tools.py`'s own three-thread store — it shadows the
-    `conftest` one, so the names are Ada / Grace / Alan, not the seeded Alexander Morgan."""
+    """**The fixture here is `test_tools.py`'s own three-thread store, which shadows the
+    one in `conftest.py`** — so the names are Ada / Grace / Alan, not whatever the seeded
+    store holds. A test written against the shared fixture fails here for that reason alone.
+    """
     with tools._session() as conn:
         rows = tools._node_matches(conn, "ada", {"q": "ada"})
     assert any(r["type"] == "Correspondent" for r in rows), rows

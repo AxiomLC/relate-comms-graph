@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
+  ChevronDown,
   Loader2,
   Orbit,
   Palette,
@@ -8,6 +9,8 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
+
+import { api } from "../lib/api.js";
 
 /**
  * The title bar. Every control is a button here — nothing lives in a settings page
@@ -33,11 +36,44 @@ export default function CommandBar({
   searching = false,
 }) {
   const [query, setQuery] = useState("");
+  // **The template picker, Cypher mode only.** Cypher is the one mode where the user cannot
+  // guess the syntax, and 20 pre-written queries already exist for the chat — showing them
+  // here means a person and a model ask the graph the same questions, instead of the user
+  // writing `MATCH` against a schema they have not read.
+  const [templates, setTemplates] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState(null);
+  const [slots, setSlots] = useState({});
+  const pickerRef = useRef(null);
+
+  useEffect(() => {
+    if (searchMode !== "cypher" || templates) return;
+    api.templates().then((r) => setTemplates(r.templates || [])).catch(() => setTemplates([]));
+  }, [searchMode, templates]);
+
+  // A click outside closes the picker — same rule as the boot log: a popover that traps the
+  // user is worse than no popover.
+  useEffect(() => {
+    if (!picking) return undefined;
+    const close = (event) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target)) setPicking(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [picking]);
+
+  const runTemplate = () => {
+    if (!chosen) return;
+    const missing = (chosen.slots || []).filter((s) => !String(slots[s] || "").trim());
+    if (missing.length) return;
+    // **The slots are the query.** A template runs through `run_query`, not through raw
+    // Cypher, so the search that fires is the same one the chat would make.
+    onSearch({ template: chosen.id, params: slots }, "run_query");
+    setPicking(false);
+  };
 
   const submit = () => {
     const text = query.trim();
-    // `searching` guards the double-submit: a second Enter while the first request is in
-    // flight queues a duplicate the user did not ask for.
     if (text && !searching) onSearch(text, searchMode);
   };
 
@@ -92,7 +128,9 @@ export default function CommandBar({
           searching
             ? "searching…"
             : searchMode === "cypher"
-              ? "MATCH (m:Message) RETURN m LIMIT 10"
+              ? chosen
+                ? `${chosen.id} — fill the fields`
+                : "Pick a template, or type Cypher"
               : searchMode === "vector"
                 ? "Describe what you are looking for…"
                 : "Search messages…"
@@ -110,6 +148,56 @@ export default function CommandBar({
         <span className="search-spinner" title="Searching…" aria-label="Searching">
           <Loader2 size={13} className="spin" />
         </span>
+      )}
+      {searchMode === "cypher" && (
+        <div className="template-picker" ref={pickerRef}>
+          <button
+            className="ghost icon"
+            title="Pick a pre-written query"
+            onClick={() => setPicking((open) => !open)}
+            disabled={disabled || busy}
+          >
+            <ChevronDown size={13} />
+          </button>
+          {picking && (
+            <div className="template-menu" role="menu">
+              {(templates || []).map((t) => (
+                <button
+                  key={t.id}
+                  role="menuitem"
+                  className={`template-item${chosen?.id === t.id ? " on" : ""}`}
+                  title={t.about}
+                  onClick={() => {
+                    setChosen(t);
+                    setSlots({});
+                    // The id goes in the box so the user can see what will run.
+                    setQuery(t.id);
+                    setPicking(false);
+                  }}
+                >
+                  <span className="template-id">{t.id}</span>
+                  <span className="template-about">{t.about}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {chosen && (
+        <div className="template-slots">
+          {(chosen.slots || []).map((slot) => (
+            <input
+              key={slot}
+              className="chat-control"
+              placeholder={slot}
+              value={slots[slot] || ""}
+              onChange={(e) => setSlots((s) => ({ ...s, [slot]: e.target.value }))}
+            />
+          ))}
+          <button className="ghost" onClick={runTemplate} disabled={disabled || busy}>
+            Run
+          </button>
+        </div>
       )}
 
       {/* **The mode radios, always visible.** No button to reveal them: they are

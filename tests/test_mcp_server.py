@@ -146,3 +146,24 @@ def test_a_tool_without_write_enabled_is_not_passed_one(profile):
     """A READ tool has no such parameter; passing one is a TypeError."""
     bound = server._bind("evidence_counts", "write")
     assert "write_enabled" not in inspect.signature(bound).parameters
+
+
+def test_the_documented_tool_counts_match_the_registry():
+    """**Docs drift; the registry does not.** README, SCHEMA and TECHREADME each state the
+    number of tools and the size of both MCP key grants. Those numbers have been wrong three
+    separate times (16/17 read, 21/22/23 write, 19/20/21 total), so they are asserted here
+    rather than trusted.
+
+    If this fails, fix the **documents** — the registry is the fact.
+    """
+    from app.mcp import server as mcp_server
+
+    read = len(mcp_server._READ_TOOLS)
+    write = len(mcp_server._WRITE_TOOLS)
+
+    assert read == 17, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
+    assert write == 6, f"write tools = {write}"
+    assert read + write == 23, "write_key grant; update the three docs"
+    assert len(tools.REGISTRY) == 21, (
+        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 21"
+    )

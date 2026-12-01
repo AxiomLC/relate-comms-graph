@@ -138,6 +138,21 @@ most once, ever. **`#n` by date collision only**, ordered by `chat_id`, never in
 the Owner. `canon.KINDS` is the single source; `tools.ENTITY_KINDS` derives from it. An
 unknown kind raises rather than falling through to the `person` branch.
 
+### Three facts this schema cost real turns to learn — verified against the store
+
+**`:Merged` is never on a Thread.** It marks a Correspondent, Place, Organization or Product
+whose `platforms` holds more than one platform. Every Thread has exactly one platform and is
+never merged. Verified 2026-12-01: `MATCH (n:Merged)` returns only those four labels.
+
+**`display_name` is the raw name; `key` is the normalised one.** A Correspondent is
+`display_name: "Larry Almeida RN"` with `key: "person:lawrence almeida"`. So a name the user
+typed is matched against **`display_name`**, not the key — the reverse was assumed once and
+produced a template that could not find the person it was given.
+
+**Property names are not uniform, and nothing has `name`.** Entities use `display_name`,
+a Thread uses `title`, a Message uses `body`. `{name: 'Zoom'}` returns zero rows and no error,
+so a wrong property is indistinguishable from missing data.
+
 ---
 
 ## 2. The tool layer — one registry, three surfaces
@@ -146,7 +161,7 @@ unknown kind raises rather than falling through to the `person` branch.
 same functions and differ only in *policy*:
 
 ```
-relate_comms/tools.py   REGISTRY — 20 tools, one definition each
+relate_comms/tools.py   REGISTRY — 21 tools, one definition each
         |
         +-- app/routers/*.py     the UI's HTTP routes
         +-- app/routers/chat.py  _CHAT_TOOLS (6, read-only) + platform filter
@@ -156,7 +171,7 @@ relate_comms/tools.py   REGISTRY — 20 tools, one definition each
 **`Tool.schema` is derived from the signature**, in the shape Ollama and MCP both accept.
 A tool's **docstring is its description** — editing it changes what a model sees.
 
-### The 20 tools, by access
+### The 21 tools, by access
 
 | Access | Tools |
 |---|---|
@@ -222,9 +237,20 @@ link(conn, *, fold_on_name=None) -> dict   # {folded, merged_by, groups, entitie
 | `vector` | Semantic. Needs an embed pass; raises a message the UI turns into the *run embeds* pill. |
 | `cypher` | Whatever the user typed, refused if it would write. |
 
-**Both fulltext and vector call `_name_matches()`**, which substring-matches
-`Correspondent.display_name` and returns **thread** rows. Without it a person's name was
-unfindable — `Alicia Moreno` had 8 messages and zero bodies containing "moreno".
+**Both fulltext and vector return node rows first.** `_node_matches()` substring-matches a
+Thread's `title`, a Correspondent's `display_name` and an entity's `display_name`, and those
+rows lead the list. Measured 2026-12-01: BM25 for `louisville` returned two messages and no
+Place, so the entity the corpus actually names was invisible.
+
+**`_name_matches()` is the older, narrower half of that** — Correspondents only, returned as
+*thread* rows. It stays because a person's name was once unfindable: `Alicia Moreno` had 8
+messages and zero bodies containing "moreno".
+
+**Every node row carries `type`.** `ResultRow` opens a row with no `thread_key` as a
+*Message*, so a Place row without `type` asked the Viewer for `place:x` as a message.
+
+**`count` is the message count; `node_count` is separate.** The UI shows `count` as rows and
+a 4B model reads it as "messages found".
 
 **`run_cypher`'s guard is a pattern match, not a parser.** It strips string literals,
 uppercases, and looks for write keywords word-bounded. A statement it reads as a write is
@@ -233,9 +259,11 @@ a speed bump.
 
 ### The chat surface
 
-`_CHAT_TOOLS` is **4** tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher`) because
-a local 8B model given 19 overlapping options picks the wrong one. **The chat is read-only,
-permanently** — there is no write toggle to flip `ingest` in, and none will be added; writing
+`_CHAT_TOOLS` is **4** pinnable tools (`kb`, `search_vector`, `search_fulltext`, `run_query`)
+because a local model given overlapping options picks the wrong one. `run_cypher` is **not**
+pinnable: under `-auto-` it is appended per turn, only for a model `models.cypher_capable`
+says can write it. **The chat is read-only, permanently** — there is no write toggle to flip
+`ingest` in, and none will be added; writing
 from a conversational box is the one place a misread model turn costs data. `ingest` lives on
 the Ingest modal and the MCP write key instead.
 

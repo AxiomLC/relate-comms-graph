@@ -140,11 +140,15 @@ export default function Viewer({
 // The four extracted kinds. One view serves all four because the store gives them
 // one shape (`key`, `display_name`, `platforms`, `mention_count`) — only the label
 // differs. Derived from the config so a kind added there is routed here for free.
-const ENTITY_TYPES = new Set(
-  Object.entries(NODE_TYPES)
+const ENTITY_TYPES = new Set([
+  ...Object.entries(NODE_TYPES)
     .filter(([, meta]) => meta.countKey === "mention_count")
     .map(([type]) => type),
-);
+  // Not an "entity" by that rule — a Correspondent has no `mention_count` — but it is
+  // the same problem: a row with its own `key` and no `thread_key`, which would
+  // otherwise be opened as a Message.
+  "Correspondent",
+]);
 
 /* ------------------------------------------------------------------ empty */
 
@@ -241,8 +245,6 @@ function ResultsView({ entry, onOpen, onHalo, onFocus, onOpenModal }) {
 }
 
 function ResultRow({ row, onOpen, onHalo, onFocus }) {
-  // Two shapes reach here: a message hit from `search_messages`, and a raw Cypher
-  // row. Both are rendered defensively — a Cypher row is whatever the user asked for.
   const key = row.key || row.id || row.thread_key;
   const snippet = row.snippet || row.body || row.label || row.title || key;
   const platform = row.platform || "";
@@ -264,6 +266,19 @@ function ResultRow({ row, onOpen, onHalo, onFocus }) {
       onOpen?.({
         kind: "node",
         nodeType: "Thread",
+        id: row.key || row.id,
+        label: row.label || row.title || row.key,
+        platform,
+      });
+      return;
+    }
+    // **An entity or a Correspondent opens its own pane.** Without this branch a Place
+    // row fell through to the `Message` case below and the Viewer asked for
+    // `place:louisville` as a message — "no message with key 'place:louisville'".
+    if (ENTITY_TYPES.has(row.type)) {
+      onOpen?.({
+        kind: "node",
+        nodeType: row.type,
         id: row.key || row.id,
         label: row.label || row.title || row.key,
         platform,
