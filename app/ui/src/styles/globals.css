@@ -243,6 +243,28 @@ textarea::placeholder {
   max-width: none;
 }
 
+/* The search-in-progress spinner. It sits immediately after the box, so it reads as
+   belonging to the control the user just used — the previous indicator was a chip over
+   the canvas, which is out of view once the Viewer is open. */
+.search-spinner {
+  display: inline-flex;
+  align-items: center;
+  margin-left: -26px;
+  padding-right: 8px;
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.search-spinner .spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* ------------------------------------------------------------------ columns */
 .columns {
   flex: 1;

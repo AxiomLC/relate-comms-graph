@@ -59,11 +59,11 @@ raises instead of printing. Chat history sent to the model is budgeted at 5 turn
 turns: a general model writing Cypher invented a label, an edge or a property **every time** —
 `:Platform`, `MERGED`, `name` on `:Product`, `[:*?]` — and Cypher returns zero rows for a wrong
 name **with no error**, so each failure read as "the data is absent". `relate_comms/templates.py`
-now holds 22 pre-written, pre-tested queries; `relate_comms/query.py` exposes `run_query` with
+now holds **20** pre-written, pre-tested queries (was 22; two dropped 2026-11-30); `relate_comms/query.py` exposes `run_query` with
 typed slots and a lowered result cap. `run_cypher` stays in the registry and on MCP for a dev
 with a capable model; it is simply not offered to a model that cannot use it.
 
-**The prompt carries the ontology, not the schema (2026-11-30).** One prompt, 2,145 chars,
+**The prompt carries the ontology, not the schema (2026-11-30).** One prompt, **1,297 chars**,
 plus a ~150-char `pin_line(pinned)`. It states the graph's shape (Thread = conversation,
 Correspondent = the other party, `:Merged`, `is_self`), the **user's vocabulary** (`corr`,
 `sender`, `chat`, `msg`, `photo`), the tool routing, and the `run_query` contract — **no
@@ -80,18 +80,27 @@ for a wrong label **and no error**, so both read as "the data is absent". The pr
 and `count: 0` usually means a wrong name rather than an empty answer. `tests/test_chat.py`
 asserts the corrected claims so the false ones cannot return.
 
+**Trimmed to fit 8,192 with room (2026-11-30).** Schemas 3,181 → **2,830** chars, prompt
+2,145 → **1,297** (budget 1,300), templates 22 → **20**. `-auto-` worst case is now ~6,430
+against `num_ctx 8192`, so **the 16,384 raise was not made and is not needed** — that was
+step 4, gated on step 3 failing. Asserted in `tests/test_chat.py` and `tests/test_templates.py`.
+The only open chat question now is the manual matrix: whether `-auto-` picks the right
+template. It is not answered by a char count.
+
 **Chat traffic is now observable.** `app/chat_trace.py` appends one JSON line per turn to
 `store/profile/chat.activity.jsonl` (self-pruning at 200), recording `decision_ms` and
 `answer_ms` separately, plus the tools offered, the calls made and any error. `GET
 /api/chat/trace` returns the turns and a median summary. 0.6 ms per turn.
 
-**The chat can open a node in the Viewer (2026-11-30).** A capable model
-(`models.SHOW_NODE_MODELS`, currently `qwen3:8b`; unknown names trusted) is told it may end
+**The chat can open a node in the Viewer (2026-11-30).** **Every model** is told it may end
 its reply with `SHOW:<key>`. The server parses that line, **verifies the key appears in one
 of this turn's tool results**, and only then returns `shown` — the node record the pane
-opens. A hallucinated key returns `null` and the rows are listed instead, which is also what
-happens for every model that was never told about the marker. The line is stripped from the
-reply, and `shown`/`shown_by` land in the trace.
+opens. A hallucinated key returns `null` and the rows are listed instead. The line is
+stripped from the reply, and `shown`/`shown_by` land in the trace.
+
+The per-model gate (`models.SHOW_NODE_MODELS`, which held only `qwen3:8b`) is **gone**: a
+log turn showed `qwen3.5:4b` copying `messenger:9000004` verbatim while never being asked,
+so the list cost a wired feature for no safety. Verification was always the real guard.
 
 Why a marker and not a tool: the model already holds the keys in the tool result, so a
 `show_node` tool would fetch nothing and add a fifth entry to a dropdown whose design note

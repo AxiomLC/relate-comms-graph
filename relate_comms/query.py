@@ -51,11 +51,11 @@ def run_query(
     limit: int = tpl.TOP_N,
     write_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Structural question: pick a template id, fill its slots. You do not write Cypher.
+    """Structural question: pick one template id, fill its slots. Never write Cypher.
 
-    Each id in `template` says what it answers; one written `name(slot)` lists its slots.
-    `params` fills them by name; no slots means `params={}`. Results capped at ten rows.
-    If none fits, say so — do not approximate with the nearest.
+    Each id in `template` is `name(slot)` followed by what it answers. Fill the slots in
+    `params`; no slots means `params={}`. Ten rows max. If no id fits, say so — do not
+    approximate with the nearest. Names are partial and case-insensitive. 0 rows is a finding.
     """
     found = tpl.TEMPLATE_BY_ID.get(template)
     if found is None:
@@ -103,12 +103,58 @@ def run_query(
 
     from relate_comms import tools as tools_module
 
+    # **A thread key is checked against the store before the query runs.** Measured
+    # 2026-12-01 14:55: the model passed a thread *title* (`"Eric McLaughlin; 09-01-2025->"`)
+    # instead of the key (`telegram:9004711236`), the template matched nothing, and it then
+    # explained the zero rows with an invented schema claim — ":MENTIONS does not exist". A
+    # 0-row result is indistinguishable from a mistake, so a wrong key must not reach it.
+    #
+    # The check is one indexed lookup and it is worth it: the refusal names the real key, so
+    # the model can fix the slot on the round it has instead of fabricating a reason.
+    if "thread" in bound:
+        _require_thread(bound["thread"], tools_module)
+
     result = tools_module.run_cypher(
         found["cypher"], bound, limit=tpl.TOP_N, write_enabled=write_enabled,
     )
     # Same shape `run_cypher` returns, so `chat_viewer` and the Viewer need no change — plus
     # the id that produced it, which is what the trace and the UI label should show.
     return {**result, "template": template, "slots": bound}
+
+
+def _require_thread(key: str, tools_module: Any) -> None:
+    """Raise unless `key` is a real Thread key, naming a real one when it is not.
+
+    **A title is the common miss, so the error says so explicitly.** A thread's `title` is
+    what the UI displays (`Eric McLaughlin; 09-01-2025->`) and its `key` is what every
+    template needs (`telegram:9004711236`); a model reading its own previous answer has the
+    title in front of it. Naming the difference is cheaper than letting it retry blind.
+    """
+    rows = tools_module.run_cypher(
+        "MATCH (t:Thread) WHERE t.key = $k "
+        "OPTIONAL MATCH (c:Correspondent)-[:WITH]->(t) "
+        "RETURN t.key AS key, t.title AS title, collect(c.display_name) AS people LIMIT 1",
+        {"k": key},
+    ).get("rows") or []
+    if rows:
+        return
+
+    # Not a key. Was it a title? That turns "0 rows" into "you passed the title".
+    by_title = tools_module.run_cypher(
+        "MATCH (t:Thread) WHERE toLower(t.title) CONTAINS toLower($t) "
+        "RETURN t.key AS key, t.title AS title LIMIT 3",
+        {"t": key},
+    ).get("rows") or []
+    if by_title:
+        found = "; ".join(f"{r['key']!r}" for r in by_title)
+        raise TemplateError(
+            f"{key!r} is a thread title, not a key. Thread slots take the `key` "
+            f"(e.g. {found}). Titles are what the user reads; keys are what the graph uses."
+        )
+    raise TemplateError(
+        f"no thread with key {key!r}. Thread keys look like 'telegram:9004711236' or "
+        "'email:m_cef2ce5f85baec04' — a platform, a colon, and the chat id."
+    )
 
 
 def _coerce(slot: str, kind: str, value: Any) -> Any:
@@ -149,9 +195,19 @@ def _coerce(slot: str, kind: str, value: Any) -> Any:
 
     if kind == "number":
         try:
-            return int(value)
+            number = int(value)
         except (TypeError, ValueError):
             raise TemplateError(f"slot {slot!r} needs a whole number") from None
+        # **A floor of 1, because 0 is not a question.** Measured 2026-12-01: passed
+        # `min_platforms: 0`, the template returned 10 arbitrary entities — every node has
+        # `>= 0` platforms — and the model read them as "entities on zero platforms". A
+        # question about spanning platforms is always about two or more.
+        if number < 1:
+            raise TemplateError(
+                f"slot {slot!r} must be 2 or more — it counts platforms spanned, and every "
+                "node spans at least one"
+            )
+        return number
 
     raise TemplateError(f"template uses an unknown slot kind {kind!r}")
 

@@ -15363,58 +15363,68 @@
     }, [leaving, onDone]);
     const failed = report && !report.ok;
     const warnings = report ? report.checks.filter((c) => !c.ok && c.severity === "warn") : [];
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `bootlog${leaving ? " leaving" : ""}${failed ? " failed" : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-inner", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-title", children: "relate-comms" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-sub", children: "checking this machine stays private" })
-      ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-line bad", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-mark", children: "!" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-text", children: [
-          "could not reach the server: ",
-          error
-        ] })
-      ] }),
-      report && report.checks.slice(0, shown).map((check) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-        "div",
-        {
-          className: `bootlog-line ${check.ok ? "good" : check.severity === "critical" ? "bad" : "warn"}`,
-          children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-mark", children: check.ok ? "\u2713" : check.severity === "critical" ? "\u2715" : "!" }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-text", children: [
-              check.title,
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-detail", children: check.detail })
-            ] })
-          ]
+    const backdropDismissable = !failed;
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      "div",
+      {
+        className: `bootlog${leaving ? " leaving" : ""}${failed ? " failed" : ""}`,
+        onClick: (event) => {
+          if (event.target === event.currentTarget && backdropDismissable) setLeaving(true);
         },
-        check.id
-      )),
-      report && shown >= report.checks.length && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-foot", children: [
-        report.ok ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-verdict good", children: [
-          "all clear \xB7 ",
-          report.checks.length,
-          " checks \xB7 ",
-          Math.round(report.ms),
-          " ms",
-          warnings.length > 0 && ` \xB7 ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-verdict bad", children: [
-          report.checks.filter((c) => !c.ok && c.severity === "critical").length,
-          " critical failure(s) \u2014 your messages may be exposed"
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "button",
-          {
-            className: "bootlog-dismiss",
-            onClick: () => {
-              onViewLog?.();
-              setLeaving(true);
+        children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-inner", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-title", children: "relate-comms" }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-sub", children: "checking this machine stays private" })
+          ] }),
+          error && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-line bad", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-mark", children: "!" }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-text", children: [
+              "could not reach the server: ",
+              error
+            ] })
+          ] }),
+          report && report.checks.slice(0, shown).map((check) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            "div",
+            {
+              className: `bootlog-line ${check.ok ? "good" : check.severity === "critical" ? "bad" : "warn"}`,
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-mark", children: check.ok ? "\u2713" : check.severity === "critical" ? "\u2715" : "!" }),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-text", children: [
+                  check.title,
+                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "bootlog-detail", children: check.detail })
+                ] })
+              ]
             },
-            children: "view log"
-          }
-        ),
-        !report.ok && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { className: "bootlog-dismiss danger", onClick: () => setLeaving(true), children: "continue anyway" })
-      ] })
-    ] }) });
+            check.id
+          )),
+          report && shown >= report.checks.length && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "bootlog-foot", children: [
+            report.ok ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-verdict good", children: [
+              "all clear \xB7 ",
+              report.checks.length,
+              " checks \xB7 ",
+              Math.round(report.ms),
+              " ms",
+              warnings.length > 0 && ` \xB7 ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "bootlog-verdict bad", children: [
+              report.checks.filter((c) => !c.ok && c.severity === "critical").length,
+              " critical failure(s) \u2014 your messages may be exposed"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              "button",
+              {
+                className: "bootlog-dismiss",
+                onClick: () => {
+                  onViewLog?.();
+                  setLeaving(true);
+                },
+                children: "view log"
+              }
+            ),
+            !report.ok && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { className: "bootlog-dismiss danger", onClick: () => setLeaving(true), children: "continue anyway" })
+          ] })
+        ] })
+      }
+    );
   }
 
   // app/ui/src/components/ChatPanel.jsx
@@ -15886,6 +15896,7 @@
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
+  var ROW_TOOLS = /* @__PURE__ */ new Set(["run_query", "run_cypher"]);
   var TOOL_PINS = [
     {
       value: "search_fulltext",
@@ -15895,20 +15906,18 @@
     },
     {
       value: "search_vector",
-      label: "Semantic",
+      label: "Vector",
       hint: "Meaning \u2014 needs embeddings",
       target: "thread"
     },
     {
-      value: "run_cypher",
-      label: "Cypher",
-      hint: "Structural query \u2014 the model writes the Cypher",
-      needsCypher: true,
+      value: "run_query",
+      label: "Cypher template",
+      hint: "Structural question \u2014 the model picks a template, never writes Cypher",
       target: "row"
     },
     { value: "kb", label: "KB", hint: "Store stats and how this app works" }
   ];
-  var CYPHER_WARNING = "Requires an 8B+ model with Cypher capability (e.g. qwen3:8b)";
   var AUTO_TOOL = { value: "auto", label: "-auto-" };
   function newSessionId() {
     return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -16029,13 +16038,15 @@
             if (only && wantsNode(text)) {
               onResults?.({ ...only, requestedBy: "heuristic" });
             } else {
-              const toolMode = fired.name === "run_cypher" ? "cypher" : fired.result?.mode === "vector" ? "vector" : "bm25";
+              const toolMode = fired.name === "run_query" ? "template" : fired.name === "run_cypher" ? "cypher" : fired.result?.mode === "vector" ? "vector" : "bm25";
               onResults?.({
                 kind: "results",
                 mode: toolMode,
-                // The tool's own query — what was actually asked of the graph.
-                query: fired.result?.query ?? fired.args?.query ?? text,
+                // The tool's own query — what was actually asked of the graph. A template
+                // turn has no query text, so the template id is the honest title.
+                query: fired.result?.query ?? fired.args?.query ?? fired.result?.template ?? text,
                 cypher: fired.name === "run_cypher" ? fired.result?.query : void 0,
+                template: fired.result?.template,
                 rows,
                 count: fired.result?.count ?? rows.length,
                 truncated: !!fired.result?.truncated
@@ -16063,12 +16074,8 @@
     const disabled = health && !health.ok;
     const modelChoices = health?.available_models?.length ? health.available_models : health?.configured_models ?? [];
     const toolChoices = [...TOOL_PINS, AUTO_TOOL];
-    const pinnedHint = TOOL_PINS.find((pin) => pin.value === tool)?.hint || "Let the model choose the tool";
-    const effectiveModel = model || health?.model || null;
-    const cypherWarn = !!effectiveModel && Array.isArray(health?.cypher_models) && health.cypher_models.length > 0 && !health.cypher_models.includes(effectiveModel);
     const pinTitle = (choice) => {
       if (choice.value === "auto") return "Let the model choose the tool";
-      if (choice.needsCypher && cypherWarn) return CYPHER_WARNING;
       return `${choice.hint} \u2014 the model still writes the arguments`;
     };
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
@@ -16092,30 +16099,22 @@
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "select",
             {
-              className: `chat-control${tool === "auto" ? " auto" : ""}${tool === "run_cypher" && cypherWarn ? " warn" : ""}`,
-              title: tool === "auto" ? "Let the model choose the tool" : `${pinnedHint} \u2014 the model still writes the arguments`,
+              className: `chat-control${tool === "auto" ? " auto" : ""}`,
+              title: pinTitle(TOOL_PINS.find((p) => p.value === tool) || AUTO_TOOL),
               value: tool,
               disabled: disabled || busy,
               onChange: (event) => setTool(event.target.value),
-              children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+              children: toolChoices.map((choice) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
                 "option",
                 {
                   value: choice.value,
-                  className: choice.value === "auto" ? "auto" : choice.needsCypher && cypherWarn ? "warn" : void 0,
-                  title: choice.needsCypher && cypherWarn ? CYPHER_WARNING : void 0,
-                  children: [
-                    choice.label,
-                    choice.needsCypher && cypherWarn ? " \u26A0" : ""
-                  ]
+                  className: choice.value === "auto" ? "auto" : void 0,
+                  children: choice.label
                 },
                 choice.value
               ))
             }
           )
-        ] }),
-        tool === "run_cypher" && cypherWarn && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "chat-warn", title: CYPHER_WARNING, children: [
-          "\u26A0 ",
-          CYPHER_WARNING
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { marginLeft: "auto", display: "flex", gap: 4 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { className: "ghost icon", onClick: clear, title: "Clear the transcript", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Trash, { size: 13 }) }),
@@ -16202,7 +16201,7 @@
       const result = call?.result;
       if (!result || typeof result !== "object") continue;
       if (Array.isArray(result.hits)) return call;
-      if (call.name === "run_cypher" && Array.isArray(result.rows)) return call;
+      if (ROW_TOOLS.has(call.name) && Array.isArray(result.rows)) return call;
     }
     return null;
   }
@@ -16210,7 +16209,7 @@
     const result = call?.result;
     if (!result || typeof result !== "object") return [];
     if (Array.isArray(result.hits)) return result.hits.filter(Boolean);
-    if (call.name === "run_cypher" && Array.isArray(result.rows)) {
+    if (ROW_TOOLS.has(call.name) && Array.isArray(result.rows)) {
       return result.rows.filter(
         (row) => row && (row.key || row.id || row.thread_key)
       );
@@ -16271,12 +16270,13 @@
     activePlatforms,
     totalPlatforms,
     embedStatus,
-    mcpConnected
+    mcpConnected,
+    searching = false
   }) {
     const [query, setQuery] = (0, import_react8.useState)("");
     const submit = () => {
       const text = query.trim();
-      if (text) onSearch(text, searchMode);
+      if (text && !searching) onSearch(text, searchMode);
     };
     const vectorNeedsEmbeds = searchMode === "vector" && embedStatus && embedStatus.missing > 0;
     const MODES = [
@@ -16318,7 +16318,7 @@
         {
           className: "searchbox",
           type: "search",
-          placeholder: searchMode === "cypher" ? "MATCH (m:Message) RETURN m LIMIT 10" : searchMode === "vector" ? "Describe what you are looking for\u2026" : "Search messages\u2026",
+          placeholder: searching ? "searching\u2026" : searchMode === "cypher" ? "MATCH (m:Message) RETURN m LIMIT 10" : searchMode === "vector" ? "Describe what you are looking for\u2026" : "Search messages\u2026",
           value: query,
           onChange: (event) => setQuery(event.target.value),
           onKeyDown: (event) => {
@@ -16326,6 +16326,7 @@
           }
         }
       ),
+      searching && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "search-spinner", title: "Searching\u2026", "aria-label": "Searching", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(LoaderCircle, { size: 13, className: "spin" }) }),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "mode-radios", role: "radiogroup", "aria-label": "Search mode", children: MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "label",
         {
@@ -17957,7 +17958,7 @@
   function ResultsView({ entry, onOpen, onHalo, onFocus, onOpenModal }) {
     const { rows, query, mode, truncated, count, error, cypher } = entry;
     if (error) {
-      const label = mode === "vector" ? "Vector search" : mode === "cypher" ? "Cypher" : "BM25 search";
+      const label = mode === "vector" ? "Vector search" : mode === "cypher" ? "Cypher" : mode === "template" ? "Cypher template" : "BM25 search";
       const needsEmbeds = mode === "vector" && /vector store empty/i.test(error);
       return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "pane-body", children: [
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "error", children: [
@@ -17977,7 +17978,7 @@
     }
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "viewer-head", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h1", { className: "viewer-title", children: mode === "cypher" ? "Cypher result" : `\u201C${query}\u201D` }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h1", { className: "viewer-title", children: mode === "cypher" ? "Cypher result" : mode === "template" ? `Cypher template \u2014 ${entry.template || query}` : `\u201C${query}\u201D` }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "viewer-sub", children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { children: [
             formatCount(count),
@@ -20680,6 +20681,7 @@
           onSetSearchMode: setSearchMode,
           embedStatus,
           mcpConnected,
+          searching: searchBusy,
           chatOpen,
           onToggleChat: () => setChatOpen((open) => !open),
           onOpenModal: setModal,

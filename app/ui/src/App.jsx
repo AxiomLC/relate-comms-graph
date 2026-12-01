@@ -405,6 +405,7 @@ export default function App() {
         onSetSearchMode={setSearchMode}
         embedStatus={embedStatus}
         mcpConnected={mcpConnected}
+        searching={searchBusy}
         chatOpen={chatOpen}
         onToggleChat={() => setChatOpen((open) => !open)}
         onOpenModal={setModal}

@@ -199,6 +199,22 @@ textarea::placeholder {
   min-width: 160px;
   max-width: none;
 }
+.search-spinner {
+  display: inline-flex;
+  align-items: center;
+  margin-left: -26px;
+  padding-right: 8px;
+  pointer-events: none;
+  color: var(--muted);
+}
+.search-spinner .spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .columns {
   flex: 1;
   display: flex;

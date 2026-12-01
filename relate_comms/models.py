@@ -35,44 +35,51 @@ MODELS = (
     "qwen3.5:4b",
 )
 
-# **Which models may write Cypher.** `run_cypher` is the one pin whose arguments are a
-# program, and a model that cannot write one fails in a way that looks like empty data:
-# `MATCH (p:Product {name: 'Zoom'})` returns zero rows and no error. Measured on this
-# box: lfm2.5:8b produced four differently-wrong queries in four turns (a non-existent
-# label, a property that does not exist, unparseable syntax, then giving up);
-# qwen3:1.7b printed the call as JSON. 8B is the floor for a general model. The UI greys
-# the pin out below it rather than letting the user find out from a wrong answer.
+# **Which models are shown the raw-Cypher tool under `-auto-`.**
+#
+# ⚠️ **THIS IS A CAUTION CALIBRATED ON ONE LOCAL MACHINE, NOT A DESIGN LIMIT.**
+#
+# A model that cannot write Cypher fails in a way that looks like empty data:
+# `MATCH (p:Product {name: 'Zoom'})` returns zero rows and raises nothing — the
+# property is `display_name` — so "nothing found" is reported over data that exists.
+# Measured here (Lenovo17, i5-12500H, CPU only, 2026-11-30): `lfm2.5:8b` produced four
+# differently-wrong queries in four turns (a non-existent label, a non-existent property,
+# unparseable syntax, then giving up); `qwen3:1.7b` printed the call as JSON rather than
+# making one. 8B is the floor *for these models on this box*.
+#
+# **A new dev should re-measure on their own hardware and edit this tuple by their own
+# results** — a 4B may be fine on a box with a GPU, and a model added here that cannot do
+# it will not fail loudly, it will answer confidently from zero rows. That is the whole
+# reason the list exists; nothing else depends on it, and it never blocks a call.
+#
+# What it actually gates: whether `run_cypher` appears in the `-auto-` tool list at all
+# (`app/routers/chat.py`). It does **not** gate the pin, because the pin no longer exists:
+# the UI offers `run_query` (templates) only. `run_cypher` stays available to devs through
+# MCP and through `-auto-` for a capable or unknown model.
 CYPHER_MODELS = ("lfm2.5:8b", "qwen3:8b")
 
-# `-auto-` never needs this list: with no pin the model picks from the whole toolset and
-# the schema-correcting prompt applies. The floor is about *pinning* Cypher.
-
-# **Which models may name the one node to open.** The chat returns a `shown` node only
-# when the model asked for it with a `SHOW:<key>` line, and only when it was told to. Both
-# halves matter: a small model that invents a key is caught by verification, but a small
-# model that emits `SHOW:` by chance should not be obeyed at all, so it is never told.
+# **Every model is allowed to name the node to open.** There is no list here any more:
+# measured 2026-11-30, `qwen3.5:4b` copied `messenger:9000004` out of a tool result
+# correctly and simply was never told it could — the restriction was cost with no gain.
+# The safety does not come from the list, it comes from verification: `_shown_node` only
+# opens a key that appears in this turn's own tool results, so a hallucinated key can
+# never reach the Viewer whatever model emitted it.
 #
-# The marker is a reply convention, not a tool: the model already has the keys in the tool
-# result, so there is nothing to fetch and nothing to add to the four-tool dropdown.
-SHOW_NODE_MODELS = ("qwen3:8b",)
+# The marker is a reply convention, not a tool: the model already holds the keys, so a
+# `show_node` tool would fetch nothing and add a fifth entry to a four-item dropdown.
 
-
-def can_show_node(model: str | None) -> bool:
-    """May this model be told about the `SHOW:<key>` marker? Unknown models are trusted.
-
-    Same asymmetry as `cypher_capable`: a dev running a stronger local model should get
-    the feature without editing a list, and the verification in `_shown_node` is what
-    makes that safe.
-    """
-    return model is None or model not in MODELS or model in SHOW_NODE_MODELS
 
 def cypher_capable(model: str | None) -> bool:
-    """May this model be handed the Cypher pin? Unknown models are trusted.
+    """May this model be offered the raw-Cypher tool under `-auto-`?
 
-    Trusting an unknown name is deliberate: a dev who has pulled a local
-    `text-to-cypher-Gemma` should not be blocked by a list they were never in. The
-    list exists to *warn*, not to gate, and the server never refuses the call — this
-    only drives the UI's greyed option and its tooltip.
+    ⚠️ **A local caution, not a design limit — see the note on `CYPHER_MODELS`.** The
+    server never refuses a call on this; it decides only whether `run_cypher` is put in
+    front of the model at all, so a weak model cannot invent labels it will never be
+    corrected on.
+
+    **An unknown model is trusted.** A dev who has pulled their own text-to-cypher model
+    should get the tool without editing a list they were never in; re-measure and add it
+    to `CYPHER_MODELS` if it later proves it needs the reminder.
     """
     return model is None or model not in MODELS or model in CYPHER_MODELS
 

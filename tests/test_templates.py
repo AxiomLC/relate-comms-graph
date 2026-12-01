@@ -17,6 +17,7 @@ import pytest
 
 from relate_comms import query
 from relate_comms import templates as tpl
+from relate_comms import tools
 
 
 # ------------------------------------------------------------------ structure
@@ -32,6 +33,34 @@ def test_every_template_has_the_fields_the_runner_needs():
 def test_template_ids_are_unique():
     ids = [t["id"] for t in tpl.TEMPLATES]
     assert len(ids) == len(set(ids))
+
+
+def test_the_map_is_twenty():
+    """**22 → 20 on 2026-11-30 (SCRATCH §1a).** `person_albums` returned 0 rows on every
+    live sample and `people_i_never_spoke_to` was included on completeness grounds. Asserted
+    so a re-add is a decision made in a test, not a drift.
+    """
+    assert len(tpl.TEMPLATES) == 20
+    assert "person_albums" not in tpl.TEMPLATE_BY_ID
+    assert "people_i_never_spoke_to" not in tpl.TEMPLATE_BY_ID
+
+
+def test_every_about_is_a_short_tag():
+    """`about` goes into the tool schema on every turn, so it is written for matching:
+    a noun phrase, no article, no verb, ≤ 40 chars. Prose here is the single largest cost
+    in the `-auto-` budget.
+    """
+    for entry in tpl.TEMPLATES:
+        about = entry["about"]
+        assert len(about) <= 40, f"{entry['id']}: {len(about)} chars: {about!r}"
+        assert about[0].islower(), f"{entry['id']}: starts with an article: {about!r}"
+
+
+def test_no_two_templates_share_a_tag():
+    """Two entries that read alike are one entry with two names — the model cannot choose
+    between them, it guesses."""
+    tags = [t["about"] for t in tpl.TEMPLATES]
+    assert len(tags) == len(set(tags))
 
 
 def test_every_declared_slot_appears_in_the_cypher():
@@ -211,6 +240,48 @@ def test_a_bad_date_is_refused_with_the_expected_format():
         query.run_query("messages_in_range", {"from": "last tuesday", "to": "2027-01-01"})
     message = str(caught.value)
     assert "YYYY-MM-DD" in message
+
+
+def test_a_thread_title_is_refused_and_the_key_offered(store):
+    """**Measured 2026-12-01 14:55.** The model passed a thread *title* into a thread slot.
+    The template matched nothing, so it returned 0 rows — and the model then explained the
+    silence with an invented claim (":MENTIONS does not exist"). A 0-row result cannot be
+    told apart from a mistake, so a wrong key never reaches one; the refusal names the key.
+    """
+    key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k, t.title AS t LIMIT 1")["rows"][0]
+
+    with pytest.raises(Exception) as caught:
+        query.run_query("thread_detail", {"thread": key["t"]})
+    message = str(caught.value)
+    assert "is a thread title, not a key" in message
+    assert key["k"] in message
+
+
+def test_a_wrong_thread_key_is_refused_with_an_example_key(store):
+    """The generic miss, when the string is not a title either."""
+    with pytest.raises(Exception) as caught:
+        query.run_query("thread_detail", {"thread": "a ledger that has never been drawn"})
+    message = str(caught.value)
+    assert "no thread with key" in message
+    # The shape is named, so a model that has never seen a key can still build one.
+    assert "telegram:" in message or "email:" in message
+
+
+def test_a_real_thread_key_is_accepted(store):
+    """The check must not refuse the happy path — it runs before every thread template."""
+    key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k LIMIT 1")["rows"][0]["k"]
+    result = query.run_query("thread_detail", {"thread": key})
+    assert result["template"] == "thread_detail"
+
+
+def test_min_platforms_below_two_is_refused():
+    """**Measured 2026-12-01.** `min_platforms: 0` returned ten arbitrary entities — every
+    node spans `>= 0` platforms — and the model read them as the answer to a question about
+    spanning platforms."""
+    for bad in (0, -3):
+        with pytest.raises(Exception) as caught:
+            query.run_query("cross_platform_entities", {"min_platforms": bad})
+        assert "2 or more" in str(caught.value)
 
 
 def test_the_result_carries_the_template_that_produced_it():

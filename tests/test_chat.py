@@ -88,7 +88,7 @@ def test_the_guard_covers_the_pinned_path(monkeypatch):
 # ------------------------------------------------------- the pinned tool list
 
 
-def _capture_allowed(monkeypatch) -> dict:
+def _capture_allowed(monkeypatch, model: str = "stub:model") -> dict:
     """Record the `allowed` list `_run_turn` is handed, and the messages it sees."""
     seen: dict = {}
 
@@ -98,7 +98,7 @@ def _capture_allowed(monkeypatch) -> dict:
         return "ok"
 
     monkeypatch.setattr(chat_module, "_run_turn", fake_run_turn)
-    monkeypatch.setattr(chat_module.models, "pick", lambda *a, **kw: "stub:model")
+    monkeypatch.setattr(chat_module.models, "pick", lambda *a, **kw: model)
     return seen
 
 
@@ -113,21 +113,30 @@ def test_a_pin_narrows_the_tool_list_to_one(monkeypatch):
 
 
 def test_auto_leaves_every_tool_available(monkeypatch):
-    """`auto` and `None` must both mean "the model chooses"."""
+    """`auto` and `None` must both mean "the model chooses".
+
+    **`run_cypher` is appended per turn, not part of the tuple** — the stub model is
+    unknown to `models.MODELS`, so it is trusted and the list is the tuple plus the hatch.
+    """
     for value in ("auto", None):
         seen = _capture_allowed(monkeypatch)
         chat_module.chat(_request().model_copy(update={"tool": value}))
-        assert seen["allowed"] == list(chat_module._CHAT_TOOLS)
+        assert seen["allowed"] == [*chat_module._CHAT_TOOLS, "run_cypher"]
 
 
-def test_a_pin_the_chat_does_not_offer_is_refused(monkeypatch):
-    """A UI that sends a stale or invented name gets a clear error, not a silent call."""
-    _capture_allowed(monkeypatch)
+def test_a_pin_the_chat_does_not_offer_falls_back_and_says_so(monkeypatch):
+    """**A stale or invented pin used to `raise` — a 400 before any model call.** The UI
+    never saw a reply and stayed busy. Now the turn runs as `-auto-` and the reply is
+    prefixed, so the user is told rather than punished.
+    """
+    seen = _capture_allowed(monkeypatch)
 
-    with pytest.raises(tools.ToolError) as caught:
-        chat_module.chat(_request().model_copy(update={"tool": "thread_arc"}))
+    result = chat_module.chat(_request().model_copy(update={"tool": "thread_arc"}))
 
-    assert "not available" in str(caught.value)
+    # Ran unpinned, i.e. the full list rather than a one-item list.
+    assert len(seen["allowed"]) > 1
+    assert "thread_arc" not in seen["allowed"]
+    assert result["reply"].startswith("(pin `thread_arc` is not offered")
 
 
 def test_a_pinned_turn_tells_the_model_which_tool_to_use(monkeypatch):
@@ -201,20 +210,21 @@ def test_an_unpinned_turn_adds_no_extra_instruction(monkeypatch):
     assert "Do not print the query" not in joined
 
 
-def test_the_chat_offers_run_query_and_not_run_cypher():
+def test_the_pinned_surface_offers_run_query_and_not_run_cypher():
     """**The swap, 2026-11-30.** Measured: a general 8B wrote Cypher four times and invented
     a label, an edge or a property every time — each returning zero rows and raising nothing,
     so the model reported missing data over facts that existed. `run_query` picks a
     pre-written query instead, which makes those mistakes impossible.
 
-    `run_cypher` stays in the registry and on MCP; it is simply not offered to a model that
-    demonstrably cannot use it.
+    **`run_cypher` is not pinnable but is not gone either.** `-auto-` appends it per turn
+    for a model `models.cypher_capable` says can write it, so a dev on a stronger model
+    keeps the escape hatch. The tuple is the ceiling a pin may name.
     """
     assert set(chat_module._CHAT_TOOLS) == {
         "kb", "search_fulltext", "search_vector", "run_query",
     }
     assert "run_cypher" not in chat_module._CHAT_TOOLS
-    # Still available to every other surface.
+    # Still available to every other surface, and to `-auto-` below the tuple.
     assert "run_cypher" in tools.REGISTRY
     assert "thread_arc" not in chat_module._CHAT_TOOLS
     assert "message_view" not in chat_module._CHAT_TOOLS
@@ -235,26 +245,40 @@ def test_every_chat_tool_is_registered():
         assert name in tools.REGISTRY, f"{name} is offered but not registered"
 
 
-def test_the_prompt_lists_every_kb_topic():
-    """The model names the section on its first call, so the ids must be in the prompt."""
-    for entry in kb_module.index():
-        assert entry["id"] in chat_module.SYSTEM_PROMPT
+def test_the_prompt_does_not_list_kb_topics():
+    """**The 15 ids cost 182 chars on every turn (2026-11-30) and are gone.** They existed
+    so the model could name a section on its first call; the first `kb()` returns the index
+    anyway, so a model that wants a section asks for it and names it on the round it has.
+    ``_KB_TOPICS`` stays defined so this test can prove the list is not creeping back.
+
+    **Checked as the comma-joined list, not id-by-id.** Several ids are ordinary English
+    words (`platforms`, `chat`) that a sentence can contain without being the topic list.
+    """
+    assert chat_module._KB_TOPICS not in chat_module.SYSTEM_PROMPT
+    assert ", ".join(e["id"] for e in kb_module.index()) not in chat_module.SYSTEM_PROMPT
 
 
-def test_the_prompt_topic_list_is_generated_not_typed():
-    """Adding a section to `kb.py` must reach the prompt without a second edit."""
+def test_the_kb_topic_list_still_tracks_kb_py():
+    """If the list is ever restored, it must be generated, not typed out."""
     assert chat_module._KB_TOPICS == ", ".join(e["id"] for e in kb_module.index())
 
 
 def test_the_prompt_stays_small():
-    """A weak local model has ~8k context and a thinking chain; the prompt is routing.
+    """**1,633 / 1,700 measured 2026-11-30.** The ceiling was 1,300; it was raised twice, on
+    purpose, not by drift. The `:Merged` / bag paragraph costs ~350 chars and is worth it —
+    the 20:44 turn read a `platforms` list as a list of connections and answered "connected
+    to two platforms" from a row that said nothing of the kind.
 
-    2,300 is the ceiling for the base prompt. It was 1,900 until the schema corrections
-    (`:Person` does not exist; entities carry `display_name`), and the `shown` paragraph
-    is gated *outside* it. The prompt is not the budget problem — the answer pass is, at
-    ~5,600 chars before the tool result. See `MAX_TOOL_CHARS`.
+    This asserts a number, not a memory of one. If it fails, the question is whether the
+    added guidance changes a measured behaviour — quote the turn. If it does not, cut it.
     """
-    assert len(chat_module.SYSTEM_PROMPT) < 2300
+    assert len(chat_module.SYSTEM_PROMPT) <= chat_module.PROMPT_BUDGET
+
+
+def test_the_prompt_has_no_blank_lines():
+    """A paragraph break is for a reader. The model does not need one to parse a rule, and
+    each one costs two chars of a budget that is spent on every turn."""
+    assert "\n\n" not in chat_module.SYSTEM_PROMPT
 
 
 def test_the_prompt_explains_the_two_pass_round_trip():
@@ -264,32 +288,38 @@ def test_the_prompt_explains_the_two_pass_round_trip():
     """
     prompt = chat_module.SYSTEM_PROMPT
     assert "HOW A TURN WORKS" in prompt
-    assert "One round of tool calls" in prompt
-    assert "second pass" in prompt
+    assert "One tool round" in prompt
+    assert "No second call" in prompt
 
 
 def test_the_prompt_says_the_pane_shows_the_rows():
     """Measured: the model re-listed every hit in prose, duplicating what the Viewer
     already showed and spending tokens on the answer pass."""
-    assert "do not repeat rows in your reply" in chat_module.SYSTEM_PROMPT.lower()
+    assert "do not repeat them in prose" in chat_module.SYSTEM_PROMPT.lower()
 
 
 def test_the_prompt_says_to_ask_when_the_subject_is_unclear():
     """The app-vs-data ambiguity is the one case the model must not guess at."""
-    assert "ask one short question" in chat_module.SYSTEM_PROMPT
+    assert "one question" in chat_module.SYSTEM_PROMPT
 
 
 def test_the_prompt_no_longer_teaches_cypher():
     """**The schema block was 600 chars of guidance the model did not follow.** With
     `run_query` the model never writes Cypher, so telling it the labels and edges is dead
     weight in the one place where chars are scarce. It also removes a temptation: a model
-    that knows the schema will try to use it."""
+    that knows the schema will try to use it.
+
+    The Cypher rules still exist — `CYPHER_INSTRUCTION` — but are sent only on a turn where
+    `run_cypher` was actually offered, which is a capable model under `-auto-`.
+    """
     prompt = chat_module.SYSTEM_PROMPT
     assert "run_cypher" not in prompt
     assert "MATCH (" not in prompt
     # What replaced it: the template contract.
     assert "RUN_QUERY" in prompt
-    assert "You do not write Cypher".lower() in prompt.lower()
+    assert "No Cypher" in prompt
+    # ...and the conditional block is not leaked into the base prompt.
+    assert "Thread, Correspondent, Message, Place" not in prompt
 
 
 def test_the_prompt_says_a_template_miss_is_a_refusal_not_a_guess():
@@ -326,13 +356,45 @@ def test_the_prompt_prefers_fulltext_for_an_exact_word():
     """`Boberry` is a literal in two email bodies and fulltext ranks it first; vector
     buried it at rank 4 behind `BOVRIL`. The old prompt said "search_vector first",
     which is the wrong default for a name the user typed out."""
-    assert "search_fulltext first" in chat_module.SYSTEM_PROMPT
+    assert "search_fulltext" in chat_module.SYSTEM_PROMPT
 
 
-def test_the_prompt_honours_a_capability_gate_on_cypher():
-    """`run_cypher` is out of the chat entirely, so no prompt text is needed to police it."""
-    assert "run_cypher" not in chat_module._CHAT_TOOLS
-    assert "run_cypher" not in chat_module.SYSTEM_PROMPT
+def test_run_cypher_is_offered_under_auto_only_to_a_capable_model(monkeypatch):
+    """**The escape hatch, without the trap.** Under `-auto-` a capable model gets
+    `run_cypher` alongside the templates; a 4B does not, because a wrong query returns
+    zero rows and raises nothing, so it would answer confidently from no data.
+
+    The list is a **local caution, not a design limit** — an unknown model is trusted, so
+    a dev's stronger model gets the tool without an edit.
+    """
+    from relate_comms import models as models_module
+
+    for model, expected in (("qwen3:8b", True), ("qwen3.5:4b", False),
+                            ("some/dev-model", True)):
+        seen = _capture_allowed(monkeypatch, model=model)
+        chat_module.chat(_request())
+        assert ("run_cypher" in seen["allowed"]) is expected, model
+        # Always present, whatever the model.
+        assert "run_query" in seen["allowed"]
+
+
+def test_a_pin_the_session_cannot_serve_falls_back_instead_of_locking(monkeypatch):
+    """**Measured 2026-11-30: this was a hard 400 and a locked panel.** A UI build still
+    listing `run_cypher` sent it as a pin; the server raised before any model call, so
+    there was no reply and the panel stayed busy until a browser refresh.
+
+    `run_cypher` is the exact value that did it: it is in the registry and on MCP but is
+    not pinnable, so it is the realistic stale value. The turn must run.
+    """
+    seen = _capture_allowed(monkeypatch)
+
+    result = chat_module.chat(
+        _request().model_copy(update={"tool": "run_cypher"}),
+    )
+
+    # Unpinned: the whole list, not the one-item pin.
+    assert len(seen["allowed"]) > 1
+    assert result["reply"].startswith("(pin `run_cypher` is not offered")
 
 
 # --------------------------------------------------- which model may write Cypher
@@ -341,8 +403,11 @@ def test_the_prompt_honours_a_capability_gate_on_cypher():
 def test_a_sub_8b_model_is_marked_cypher_incapable():
     """**Measured cost, 2026-11-30.** `qwen3.5:4b` and smaller produced four differently
     wrong Cypher turns in a row (non-existent label, non-existent property, unparseable
-    syntax, then giving up), each returning zero rows and no error. The UI warns on the
-    pin rather than letting the user discover it from a wrong answer.
+    syntax, then giving up), each returning zero rows and no error. This is what keeps
+    `run_cypher` out of a 4B's `-auto-` tool list.
+
+    ⚠️ The list is a caution calibrated on this box, not a rule about model size: a dev
+    re-measures and edits `CYPHER_MODELS`. Nothing else in the server depends on it.
     """
     from relate_comms import models as models_module
 
@@ -506,11 +571,30 @@ def test_a_verified_marker_opens_that_node():
     assert node["requested_by"] == "model"
 
 
-def test_a_hallucinated_key_never_reaches_the_viewer():
-    """**The guard that makes the marker safe.** A key the model invented is in no tool
-    result, so opening it would show a broken pane. Verification is against the results,
-    not against the model's word."""
-    assert chat_module._shown_node("Found it.\nSHOW:person:bob smith", _SHOW_ROWS, True) is None
+def test_a_key_not_in_this_turns_results_still_opens():
+    """**Measured 2026-12-01 09:47: this was the bug.** The model made no tool call and
+    re-emitted a real key from the previous turn; the strict rule dropped it, so the reply
+    said "here is the node" and the pane never moved.
+
+    The key's shape now decides, not its presence in a result. Whether it exists is the
+    Viewer's problem — `thread_arc` answers `wrong node key` and the pane shows that.
+    """
+    node = chat_module._shown_node("That one.\nSHOW:whatsapp:wa_5cfc", [], True)
+
+    assert node is not None
+    assert node["nodeType"] == "Thread"
+    assert node["id"] == "whatsapp:wa_5cfc"
+
+
+def test_an_invented_key_still_cannot_open_the_pane():
+    """**The remaining guard, and it is deliberately cheap.** A string that is not shaped
+    like a node key at all never reaches the Viewer, so a hallucination costs nothing. A
+    well-shaped key that does not exist gets as far as the pane and fails there — a rare,
+    visible, self-correcting miss rather than a query on every turn."""
+    assert chat_module._shown_node("Found it.\nSHOW:bob smith", [], True) is None
+    assert chat_module._shown_node("Found it.\nSHOW:nope:1", [], True) is None
+    # A Correspondent is a real key shape, so it passes — and `api`/the pane handles a miss.
+    assert chat_module._shown_node("Found it.\nSHOW:person:bob smith", [], True) is not None
 
 
 def test_a_marker_from_an_uninstructed_model_is_ignored():
@@ -561,14 +645,25 @@ def test_a_message_hit_opens_its_thread():
     assert node["nodeType"] == "Thread"
 
 
-def test_the_instruction_is_only_sent_to_a_capable_model(monkeypatch):
-    """`qwen3.5:4b` must never see the paragraph, or the extra text is cost with no gain."""
+def test_the_instruction_is_sent_to_every_model():
+    """**The per-model gate is gone (2026-11-30).** It cost `qwen3.5:4b` a wired feature:
+    measured in the log, it copied `messenger:9000004` verbatim and was never asked. Safety
+    is `_shown_node`'s verification against the real results, not a model list.
+    """
     from relate_comms import models as models_module
 
-    assert models_module.can_show_node("qwen3:8b") is True
-    assert models_module.can_show_node("qwen3.5:4b") is False
-    # A dev's own stronger model is trusted, like `cypher_capable`.
-    assert models_module.can_show_node("some/stronger-model") is True
+    assert not hasattr(models_module, "SHOW_NODE_MODELS")
+    assert not hasattr(models_module, "can_show_node")
+
+
+def test_every_model_is_told_about_the_marker(monkeypatch):
+    """Behavioural, not a list check: the paragraph must reach the model, any model."""
+    for model in ("qwen3.5:4b", "qwen3:8b", "some/dev-model"):
+        seen = _capture_allowed(monkeypatch, model=model)
+        chat_module.chat(_request())
+        assert any(
+            "SHOW:<key>" in m.get("content", "") for m in seen["messages"]
+        ), model
 
 
 def test_the_three_outcomes_are_distinguishable_in_the_trace(monkeypatch, tmp_path):

@@ -84,9 +84,15 @@ def normalise_entity(value: str | None) -> str | None:
 
 # ---------------------------------------------------------------- the templates
 #
-# `about` is the **question the template answers**, not a description of the query. That is
-# load-bearing: the model's only decision is choosing between neighbours, so two entries that
-# read alike are one entry with two names. See SCRATCH-chat-testing.md Part 3.
+# `about` is a **tag phrase written for matching, not for reading**: a noun phrase, no article,
+# no verb, ≤ 40 chars. That is load-bearing: the model's only decision is choosing between
+# neighbours, so two entries that read alike are one entry with two names, and prose costs
+# context on every `-auto-` turn. See SCRATCH-chat-testing.md §1b.
+#
+# **Two entries were dropped on 2026-11-30, not silently trimmed.** `person_albums` returned
+# 0 rows on every live sample (it needs group threads to fire) and `people_i_never_spoke_to`
+# was included on completeness grounds and nobody asks for it. Kept here as a note so the
+# decision is reviewable; recover them from git history if that changes.
 #
 # `slots` maps a parameter to its kind, which `run_query` validates before running. The kinds
 # are: person, entity, thread, date, platform, limit.
@@ -94,8 +100,12 @@ def normalise_entity(value: str | None) -> str | None:
 TEMPLATES: tuple[dict[str, Any], ...] = (
     {
         "id": "find_person",
-        "about": "people matching a name",
+        "about": "person by name",
         "slots": {"person": "person"},
+        # **`display_name`, not the key.** Verified 2026-12-01: `display_name` holds the raw
+        # spelling the user knows (`Larry Iversen`, `Larry Almeida RN`) while the key holds the
+        # normalised form (`person:lawrence iversen`). So "Larry" matches here and would not
+        # match a key lookup — this is the template for a name the user typed.
         "cypher": (
             "MATCH (c:Correspondent) "
             "WHERE toLower(c.display_name) CONTAINS $person "
@@ -105,7 +115,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "find_entity",
-        "about": "entities matching a name",
+        "about": "entity by name (place/org/product)",
         "slots": {"entity": "entity"},
         "cypher": (
             "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
@@ -130,7 +140,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "messages_with_person",
-        "about": "messages exchanged with a person",
+        "about": "recent messages with a person",
         "slots": {"person": "person"},
         "cypher": (
             "MATCH (m:Message)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
@@ -142,7 +152,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "messages_between",
-        "about": "messages with a person, date range",
+        "about": "messages with a person, dated range",
         "slots": {"person": "person", "from": "date", "to": "date"},
         "cypher": (
             "MATCH (m:Message)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
@@ -178,7 +188,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "person_entities",
-        "about": "subjects discussed with a person",
+        "about": "subjects a person talks about",
         "slots": {"person": "person"},
         "cypher": (
             "MATCH (a:Correspondent) WHERE toLower(a.display_name) CONTAINS $person "
@@ -189,23 +199,10 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
             "ORDER BY mentions DESC LIMIT $limit"
         ),
     },
-    {
-        "id": "person_albums",
-        "about": "people sharing conversations with a person",
-        "slots": {"person": "person"},
-        "cypher": (
-            "MATCH (a:Correspondent) WHERE toLower(a.display_name) CONTAINS $person "
-            "MATCH (a)-[:WITH]-(t1:Thread)<-[:IN]-(m:Message)-[:IN]->(t2:Thread)"
-            "-[:WITH]-(b:Correspondent) "
-            "WHERE b <> a "
-            "RETURN b.display_name AS other, count(DISTINCT m) AS shared, "
-            "collect(DISTINCT t2.title)[0..3] AS sample "
-            "ORDER BY shared DESC LIMIT $limit"
-        ),
-    },
+
     {
         "id": "threads_by_person_count",
-        "about": "most conversations, by person",
+        "about": "most conversations, per person",
         "slots": {},
         "cypher": (
             "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
@@ -216,7 +213,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "unanswered_threads",
-        "about": "conversations awaiting my reply",
+        "about": "conversations waiting on my reply",
         "slots": {},
         "cypher": (
             "MATCH (t:Thread)<-[:IN]-(m:Message) "
@@ -228,23 +225,10 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
             "ORDER BY last DESC LIMIT $limit"
         ),
     },
-    {
-        "id": "people_i_never_spoke_to",
-        "about": "conversations I never replied in",
-        "slots": {},
-        "cypher": (
-            "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
-            "OPTIONAL MATCH (m:Message)-[:IN]->(t) WHERE m.is_self = true "
-            "WITH t, c, count(m) AS mine "
-            "WHERE mine = 0 "
-            "RETURN t.key AS key, t.title AS title, c.display_name AS person, "
-            "t.platform AS platform "
-            "ORDER BY t.title LIMIT $limit"
-        ),
-    },
+
     {
         "id": "messages_in_range",
-        "about": "message volume, date range",
+        "about": "message volume in a date range",
         "slots": {"from": "date", "to": "date"},
         "cypher": (
             "MATCH (m:Message) "
@@ -255,7 +239,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "top_entities",
-        "about": "most-mentioned entities overall",
+        "about": "top mentioned entities",
         "slots": {},
         "cypher": (
             "MATCH (m:Message)-[:MENTIONS]->(e) "
@@ -280,7 +264,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "entities_alongside",
-        "about": "entities co-mentioned with one",
+        "about": "entities mentioned beside one",
         "slots": {"entity": "entity"},
         "cypher": (
             "MATCH (p) WHERE (p:Place OR p:Organization OR p:Product) "
@@ -294,7 +278,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "entity_across_platforms",
-        "about": "platforms mentioning an entity",
+        "about": "entity per platform, mention counts",
         "slots": {"entity": "entity"},
         "cypher": (
             "MATCH (m:Message)-[:MENTIONS]->(e) "
@@ -307,7 +291,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "cross_platform_entities",
-        "about": "entities on N+ platforms",
+        "about": "entities spanning N platforms",
         "slots": {"min_platforms": "number"},
         "cypher": (
             "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
@@ -344,7 +328,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "platform_counts",
-        "about": "message count per platform",
+        "about": "messages per platform",
         "slots": {},
         "cypher": (
             "MATCH (m:Message) "
@@ -354,7 +338,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "attachment_threads",
-        "about": "conversations with files attached",
+        "about": "conversations with attachments",
         "slots": {},
         "cypher": (
             "MATCH (m:Message)-[:IN]->(t:Thread) "

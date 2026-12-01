@@ -20,6 +20,13 @@ import { api } from "../lib/api.js";
 const SESSION_KEY = "relate.chat.session";
 const TRANSCRIPT_KEY = "relate.chat.transcript";
 
+// **The two tools whose result is `{rows}`, whichever one ran.** `run_query` returns the
+// same shape `run_cypher` does (`query.py` spreads the `run_cypher` result and adds the
+// template), so the Viewer can render both. It used to be a `run_cypher`-only name check,
+// which meant every `run_query` turn — the whole structural pin — landed nothing in the
+// pane and fell through to no `onResults` call at all.
+const ROW_TOOLS = new Set(["run_query", "run_cypher"]);
+
 // **The pins, and the rule behind them.** A pin narrows the tool list to one; the model
 // still writes the arguments. So a pin is only useful for a tool whose arguments the
 // model can derive from a sentence — a search term, a Cypher query, a KB topic.
@@ -28,9 +35,16 @@ const TRANSCRIPT_KEY = "relate.chat.transcript";
 // call, and the chat allows one round. `search_messages` is absent because
 // `search_fulltext` supersedes it and two search pins side by side is a coin flip.
 //
+// **`run_cypher` was replaced by `run_query` on 2026-11-30 and this list did not follow.**
+// The server swapped the tool, the dropdown kept the old value, and selecting it was a hard
+// 400 before any model call — which locked the panel. The value here must be a name in
+// `app/routers/chat.py::_CHAT_TOOLS`; anything else is a pin the server refuses outright.
+//
+// **`run_cypher` is deliberately not pinnable.** It is still offered to a capable model
+// under `-auto-` (`models.cypher_capable`), but a pin would freeze a weak model onto the
+// one tool it cannot use. `run_query` is the same structural power without that risk.
+//
 // `label` is what the user reads; `value` is the real tool name the server receives.
-// `needsCypher` marks the one pin whose arguments are a program rather than a search
-// term — see `CYPHER_WARNING`.
 //
 // **Each pin says what its results *are*.** A manager in the graph is a `:Correspondent`
 // keyed `person:<name>`; the search tools return `:Thread` rows. Displaying "what was
@@ -44,26 +58,25 @@ const TOOL_PINS = [
   },
   {
     value: "search_vector",
-    label: "Semantic",
+    label: "Vector",
     hint: "Meaning — needs embeddings",
     target: "thread",
   },
   {
-    value: "run_cypher",
-    label: "Cypher",
-    hint: "Structural query — the model writes the Cypher",
-    needsCypher: true,
+    value: "run_query",
+    label: "Cypher template",
+    hint: "Structural question — the model picks a template, never writes Cypher",
     target: "row",
   },
   { value: "kb", label: "KB", hint: "Store stats and how this app works" },
 ];
 
-// **Why the Cypher pin warns.** A wrong label or property in Cypher returns zero rows and
-// raises nothing, so a model that cannot write Cypher fails in a way that looks like an
-// empty store. Measured on this box 2026-11-30: `MATCH (p:Product {name: 'Zoom'})` — the
-// property is `display_name` — reported "nothing found" over data that exists.
-const CYPHER_WARNING =
-  "Requires an 8B+ model with Cypher capability (e.g. qwen3:8b)";
+// **Why the Cypher warning is gone.** A wrong label or property in written Cypher returns
+// zero rows and raises nothing, so a model that cannot write Cypher fails in a way that
+// looks like an empty store. Measured on this box 2026-11-30: `MATCH (p:Product {name:
+// 'Zoom'})` — the property is `display_name` — reported "nothing found" over data that
+// exists. `run_query` cannot fail that way: the label is in the template, so there is
+// nothing left for the user to be warned about and the option is not a gamble.
 
 // `-auto-` is the escape hatch, and it sits last on purpose: the default reading order
 // is "pin something", and handing the choice back to the model is the exception.
@@ -258,17 +271,25 @@ export default function ChatPanel({
             onResults?.({ ...only, requestedBy: "heuristic" });
           } else {
             const toolMode =
-              fired.name === "run_cypher"
-                ? "cypher"
-                : fired.result?.mode === "vector"
-                  ? "vector"
-                  : "bm25";
+              fired.name === "run_query"
+                ? "template"
+                : fired.name === "run_cypher"
+                  ? "cypher"
+                  : fired.result?.mode === "vector"
+                    ? "vector"
+                    : "bm25";
             onResults?.({
               kind: "results",
               mode: toolMode,
-              // The tool's own query — what was actually asked of the graph.
-              query: fired.result?.query ?? fired.args?.query ?? text,
+              // The tool's own query — what was actually asked of the graph. A template
+              // turn has no query text, so the template id is the honest title.
+              query:
+                fired.result?.query ??
+                fired.args?.query ??
+                fired.result?.template ??
+                text,
               cypher: fired.name === "run_cypher" ? fired.result?.query : undefined,
+              template: fired.result?.template,
               rows,
               count: fired.result?.count ?? rows.length,
               truncated: !!fired.result?.truncated,
@@ -304,28 +325,15 @@ export default function ChatPanel({
   // Pins first, `-auto-` last. The option list is built here rather than in JSX so the
   // order is one fact, not two places to keep in step.
   const toolChoices = [...TOOL_PINS, AUTO_TOOL];
-  const pinnedHint =
-    TOOL_PINS.find((pin) => pin.value === tool)?.hint ||
-    "Let the model choose the tool";
 
-  // **The Cypher warning is advice, not a gate.** The server accepts the pin from any
-  // model — an unknown local name is trusted — so this only turns the option orange and
-  // explains why. Greyed out would be a lie: the call does work, it just usually returns
-  // zero rows on a small model.
-  //
-  // `cypherOk` checks the *effective* model: the dropdown's choice, else the server's
-  // default. An unknown name (a model the user pulled themselves) is treated as capable,
-  // which is the same rule the server applies.
-  const effectiveModel = model || health?.model || null;
-  const cypherWarn =
-    !!effectiveModel &&
-    Array.isArray(health?.cypher_models) &&
-    health.cypher_models.length > 0 &&
-    !health.cypher_models.includes(effectiveModel);
+  // **The Cypher pin is gone, so there is nothing left to warn about.** `run_query` cannot
+  // produce the failure the warning described: the model chooses a pre-written template
+  // rather than writing a label, so a `:Product` `name` miss is impossible. Leaving the
+  // warning wired to a value no longer in `TOOL_PINS` would be dead code that reads as a
+  // live rule, so it is removed rather than kept "in case".
 
   const pinTitle = (choice) => {
     if (choice.value === "auto") return "Let the model choose the tool";
-    if (choice.needsCypher && cypherWarn) return CYPHER_WARNING;
     return `${choice.hint} — the model still writes the arguments`;
   };
 
@@ -349,14 +357,8 @@ export default function ChatPanel({
             ))}
           </select>
           <select
-            className={`chat-control${tool === "auto" ? " auto" : ""}${
-              tool === "run_cypher" && cypherWarn ? " warn" : ""
-            }`}
-            title={
-              tool === "auto"
-                ? "Let the model choose the tool"
-                : `${pinnedHint} — the model still writes the arguments`
-            }
+            className={`chat-control${tool === "auto" ? " auto" : ""}`}
+            title={pinTitle(TOOL_PINS.find((p) => p.value === tool) || AUTO_TOOL)}
             value={tool}
             disabled={disabled || busy}
             onChange={(event) => setTool(event.target.value)}
@@ -365,28 +367,13 @@ export default function ChatPanel({
               <option
                 key={choice.value}
                 value={choice.value}
-                className={
-                  choice.value === "auto"
-                    ? "auto"
-                    : choice.needsCypher && cypherWarn
-                      ? "warn"
-                      : undefined
-                }
-                title={
-                  choice.needsCypher && cypherWarn ? CYPHER_WARNING : undefined
-                }
+                className={choice.value === "auto" ? "auto" : undefined}
               >
                 {choice.label}
-                {choice.needsCypher && cypherWarn ? " ⚠" : ""}
               </option>
             ))}
           </select>
         </div>
-        {tool === "run_cypher" && cypherWarn && (
-          <div className="chat-warn" title={CYPHER_WARNING}>
-            ⚠ {CYPHER_WARNING}
-          </div>
-        )}
         <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
           <button className="ghost icon" onClick={clear} title="Clear the transcript">
             <Trash2 size={13} />
@@ -504,7 +491,7 @@ function lastRowCall(toolCalls) {
     const result = call?.result;
     if (!result || typeof result !== "object") continue;
     if (Array.isArray(result.hits)) return call;
-    if (call.name === "run_cypher" && Array.isArray(result.rows)) return call;
+    if (ROW_TOOLS.has(call.name) && Array.isArray(result.rows)) return call;
   }
   return null;
 }
@@ -521,7 +508,7 @@ function rowsOf(call) {
   const result = call?.result;
   if (!result || typeof result !== "object") return [];
   if (Array.isArray(result.hits)) return result.hits.filter(Boolean);
-  if (call.name === "run_cypher" && Array.isArray(result.rows)) {
+  if (ROW_TOOLS.has(call.name) && Array.isArray(result.rows)) {
     return result.rows.filter(
       (row) => row && (row.key || row.id || row.thread_key),
     );

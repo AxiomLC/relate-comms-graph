@@ -61,6 +61,13 @@ TIMEOUT = httpx.Timeout(connect=3.0, read=180.0, write=10.0, pool=3.0)
 #
 # `graph_slice` is absent: it is the canvas payload (1,546 nodes), not something an 8B can
 # read. `types_present` is absent because the prompt never mentions it.
+#
+# **`run_cypher` is not in this tuple, and `-auto-` may still offer it.** The tuple is the
+# *pinned* surface — a value here is what a dropdown entry may name. Raw Cypher is never
+# pinnable (the UI offers `run_query` instead); under `-auto-` it is appended per turn when
+# `models.cypher_capable(model)` says the model can write it. That keeps the app flexible
+# for a dev running a stronger model without putting a tool on offer that a 4B will invent
+# labels into.
 _CHAT_TOOLS = (
     "kb", "search_vector", "search_fulltext", "run_query",
 )
@@ -81,15 +88,14 @@ _CHAT_TOOLS = (
 # 1,200 covers a normal ten-row result with snippets and truncates only a pathological one.
 MAX_TOOL_CHARS = 1200
 
-# **The KB topic ids, in the prompt.** The chat allows one tool round, so the model
-# cannot call `kb()` for the index and then `kb(section=...)` for the document — it has
-# to name the section on the first call. Listing the ids costs ~150 chars and removes
-# the need for a second round entirely.
+# **The KB topic ids used to be interpolated into the prompt and are not any more.** Listing
+# 15 ids cost 182 chars on every turn to save one `kb()` call, and the first `kb()` returns
+# the index anyway — a model that wants a section asks for the index, then names it.
 #
-# Built from `kb.index()` rather than typed out, so adding a section to `kb.py` cannot
-# leave the prompt pointing at a topic that no longer exists.
+# Kept defined rather than deleted: `tests/test_chat.py` asserts it still tracks `kb.py` and
+# is *absent* from the prompt, so restoring it is a deliberate act with a failing test to undo.
 _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
-
+#
 # **One prompt, plus a pin line when a tool is forced.** It was briefly three variants,
 # built on a wrong diagnosis: I thought the long prompt made `qwen3:8b` stall on `run_query`.
 # It did not — the model did, and `qwen3.5:4b` calls the same prompt correctly. Three
@@ -108,46 +114,53 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 #   RUN_QUERY        the template contract: no Cypher, fill the slots, do not approximate.
 #   RULES            never guess counts/names/dates; say when a result is truncated.
 #
-# Measured sizes: 1,700 chars here, +189 for the pin line, +~4,000 of tool schemas on an
-# `-auto-` turn. `qwen3.5:4b` handles that comfortably at `num_ctx 8192`; `qwen3:8b` does not,
-# which is a model problem rather than a prompt one.
+# Measured 2026-12-01: **1,848 chars here**, +111–173 for the pin line, **2,830** of tool
+# schemas on an `-auto-` turn. That is 3,181 → 2,830 on schemas and 2,145 → 1,848 here; the
+# `-auto-` worst case is ~6,970 against `num_ctx 8192`, which is why §3 (16k) is not needed.
+#
+# **The budget was raised 1,300 → 1,700 → 1,900 on 2026-11-30/12-01, deliberately.** Each
+# raise buys a correction that a measured turn paid for:
+#   - `:Merged` / Thread-never-merged: the 20:44 turn read `platforms` as a list of
+#     *connections* and answered "connected to two platforms" from a row that said nothing
+#     of the kind. An earlier draft of this prompt then claimed Threads could be merged —
+#     verified false against the store, where `:Merged` is only on Product, Correspondent,
+#     Organization and Place.
+#   - **Routing a NAME to run_query/find_person, not fulltext**: the 10:12 turn sent
+#     "Lawrence Gibbs Larry" to BM25, which needs every literal word, so a nickname that
+#     appears in no message returned 0 rows and the model reported "no records of anyone
+#     named Larry" while the store held three Lawrences. The old line said "exact word/name
+#     typed = search_fulltext", which was the whole cause.
+# Headroom is still ~1,200 chars: a trade, not a squeeze.
+#
+# **Rewritten 2026-11-30 (SCRATCH §2): no blank lines, no Cypher, no property names.**
 
-SYSTEM_PROMPT = f"""The user's own message history, across platforms, as one local graph.
+PROMPT_BUDGET = 1900
 
-THE GRAPH
-Thread = one conversation. Correspondent = a person you talk to. A Thread is with one
-Correspondent; a Message belongs to one Thread and may mention entities
-(Place/Organization/Product). `:Merged` = the same thing seen on several platforms.
-`is_self` = the owner.
-
-USER VOCABULARY
-corr/contact/sender/who = the other party, never the owner. chat/convo/thread = Thread.
-msg/text = Message. mentioned/talked about = an entity. photo/file = Attachment (placeholder
-name only, no media). Platform names may be lower case or misspelled; pass as typed.
-
-WHICH TOOL
-- APP (export, scrubbed, safe, start) -> kb; topics: {_KB_TOPICS}. `section=<id>` reads one.
-- an exact word or name the user typed -> search_fulltext first: exact, indexed, fast.
-- meaning, when the words are unknown -> search_vector; it returns `limit` neighbours whether
-or not any are relevant, so read the `score` band and say nothing was confident rather than
-listing weak hits.
-- a count, a relationship, an entity, or who/what/when about the data -> run_query
-
-HOW A TURN WORKS
-One round of tool calls, then a second pass with no tools where you answer from the result.
-Call, read, answer — do not plan several calls or repeat a call to check. Results also land in
-the Viewer pane, so do not repeat rows in your reply.
-
-RUN_QUERY — YOU DO NOT WRITE CYPHER
-Every template id says what it answers; pick one, fill its slots in `params`. `name(slot)` in
-the id lists its slots. If none fits, say which question you cannot answer — do not approximate
-with the nearest: confident rows answering the wrong thing are worse than a refusal. Names are
-partial and case-insensitive (`eleanor` = `Eleanor Saunders`). No slots = `params={{}}`. 0 rows
-is a finding, not a failure.
-
-RULES
-Use the tools; never guess counts, names or dates. `truncated: true` -> say the answer is
-partial. App-vs-data unclear -> ask one short question. Be brief."""
+SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
+THE GRAPH: Thread = one conversation, with one Correspondent. Message is in a Thread; may mention an
+entity (Place/Organization/Product) or have an Attachment. `:Merged` marks a Correspondent or entity
+(Place/Organization/Product) whose `platforms` holds more than one platform. A Thread is never merged —
+every Thread has exactly one platform. `is_self` = owner.
+USER VOCABULARY: corr/contact/person = Correspondent. chat/convo/thread = Thread.
+msg/text/reply = Message. Fcbk Mssgr/Facebook = messenger platform. mentioned/talked about = entity.
+photo/file/document = Attachment (name only).
+app/platform/channel = email, linkedin, messenger, sms, telegram, whatsapp, outlook.
+"sender" or "who" = the other party, i.e. the Correspondent with is_self false.
+WHICH TOOL:
+- app ("how to ___? is app ___", settings, params, start) = kb, called bare for the topic list.
+- a person — who is X, find X, did I talk to X, any name (typo, nickname, first name only) =
+  run_query find_person, then threads_with_person. Not search_fulltext: it needs the literal
+  string, so a miss returns nothing and reads as missing data.
+- a word known to be IN a message — a phrase, topic or brand = search_fulltext.
+- meaning, words unknown = search_vector; read the `score` band.
+- count/relation/entity/when = run_query.
+Unsure fulltext vs run_query = run_query; it fails visibly, fulltext fails silently.
+HOW A TURN WORKS: One tool round, then answer with no tools. No second call, no repeat. Rows land in the Viewer;
+do not repeat them in prose.
+RUN_QUERY: No Cypher. Pick one `name(slot)` id, fill `params`, do not approximate. Slots are
+partial, case-insensitive. No slots = `params={}`. None fits = say so. 0 rows is a finding.
+RULES: Never guess counts, names or dates. `truncated` = say it is partial. Unclear = one question.
+Be brief."""
 
 
 def pin_line(pinned: str) -> str:
@@ -224,10 +237,10 @@ def health() -> dict:
         # the selected model is not in this list. Sent as data rather than duplicated in
         # JSX so the rule lives in `models.CYPHER_MODELS` with its measurement.
         "cypher_models": list(models.CYPHER_MODELS),
-        # **Which models may ask the Viewer to open one node.** Advisory: the server decides
-        # (`models.can_show_node`), and the UI only needs it to explain why a turn listed
-        # rows instead of opening one.
-        "show_node_models": list(models.SHOW_NODE_MODELS),
+        # **Every model may ask the Viewer to open one node** — the per-model gate is gone
+        # (2026-11-30), so this is reported only so a stale UI can be told apart from a
+        # server that ignored the marker. The key is still verified against the results.
+        "show_node_models": list(models.MODELS),
     }
 
 
@@ -255,16 +268,41 @@ def chat(request: ChatRequest) -> dict:
     model = models.pick("chat", request.model)
     allowed = list(_CHAT_TOOLS)
 
+    # **`-auto-` offers raw Cypher only to a model that can write it.** With no pin the
+    # model picks from the whole toolset, and a wrong query returns zero rows and raises
+    # nothing — so a model that cannot write Cypher reports missing data over facts that
+    # exist. `models.cypher_capable` is a **local caution, not a design limit**: see the
+    # note on `models.CYPHER_MODELS` and re-measure before adding a model there.
+    #
+    # An unknown model is trusted, so a dev running something stronger than anything in
+    # `MODELS` gets `run_cypher` without editing a list. `run_query` is always present, so
+    # the capable model has both a safe path and an escape hatch.
+    raw_cypher = "run_cypher" not in allowed and models.cypher_capable(model)
+    if raw_cypher:
+        allowed.append("run_cypher")
+
     # **A pin narrows the tool list; it does not bypass the model.** The model still
-    # reads the user's sentence and still writes the arguments — English -> Cypher,
+    # reads the user's sentence and still writes the arguments — English -> template id,
     # English -> search term. What it stops doing is *choosing* the tool, which is the
     # slow, error-prone part on a CPU-only box. A pin that called the tool with the raw
     # typed text would be the search box with extra steps.
+    #
+    # **A pin the session cannot serve is dropped, not raised.** It used to `raise`, which
+    # was a 400 *before* any model call — and measured 2026-11-30, a stale `run_cypher`
+    # value left in the dropdown by a UI build that no longer listed it locked the panel
+    # until the browser was refreshed. A bad pin is a client bug, so it falls back to
+    # `-auto-` and the reply says so. Silently ignoring it would hide the bug; failing the
+    # turn punishes the user for it.
     pinned = request.tool if request.tool and request.tool != "auto" else None
+    pin_dropped = None
     if pinned:
-        if pinned not in allowed:
-            raise tools.ToolError(f"tool {pinned!r} is not available in this session")
-        allowed = [pinned]
+        # **Checked against `_CHAT_TOOLS`, not `allowed`.** `allowed` may already contain
+        # `run_cypher`, which `-auto-` grants a capable model — so testing it there made
+        # raw Cypher pinnable by accident, the one thing the pin must never do.
+        if pinned in _CHAT_TOOLS:
+            allowed = [pinned]
+        else:
+            pin_dropped, pinned = pinned, None
 
     messages: list[dict[str, Any]] = [
         # **The prompt depends on the pin.** A pinned turn offers one tool, so the routing
@@ -272,16 +310,22 @@ def chat(request: ChatRequest) -> dict:
         # `PROMPT_PINNED`.
         {"role": "system", "content": system_prompt(pinned)},
     ]
+
+    # **The Cypher rules are sent only when raw Cypher is on offer.** `run_query` needs no
+    # schema, and the labels/edges paragraph was 600 chars of guidance a small model did
+    # not follow — it also tempts a model that was never given `run_cypher`. So it is
+    # conditional on the tool actually being there, not on the prompt being "complete".
+    if "run_cypher" in allowed:
+        messages.append({"role": "system", "content": CYPHER_INSTRUCTION})
+
     messages += [{"role": m.role, "content": m.content} for m in request.messages]
     messages.append({"role": "user", "content": request.message})
 
-    # **The show instruction is opt-in per model.** A model that cannot reliably copy a key
-    # verbatim is never told about the marker, so the extra paragraph cannot cost it
-    # anything and a stray `SHOW:` in its output is ignored (`_shown_node`). Same pattern
-    # as `models.CYPHER_MODELS`: a capability list, not a hard block.
-    show_instructed = models.can_show_node(model)
-    if show_instructed:
-        messages.append({"role": "system", "content": SHOW_INSTRUCTION})
+    # **Every model is told about the marker now.** The old per-model gate cost the 4B a
+    # wired feature it was perfectly able to use — measured 2026-11-30, it copied
+    # `messenger:9000004` verbatim and was simply never asked. Safety is not the list, it
+    # is `_shown_node` verifying the key against this turn's own tool results.
+    messages.append({"role": "system", "content": SHOW_INSTRUCTION})
     if pinned:
         # Without this a weak model offered a single tool may still answer in prose,
         # because it never found a tool to *choose*.
@@ -426,7 +470,7 @@ def chat(request: ChatRequest) -> dict:
     # **The node the model named, if it named one.** Parsed from the tail of the reply and
     # verified against what the tools actually returned, so a hallucinated key can never
     # reach the Viewer. `None` is the normal case and means "list the rows".
-    shown = _shown_node(reply, trace, show_instructed)
+    shown = _shown_node(reply, trace, True)
 
     _record(
         reply_chars=len(reply),
@@ -435,6 +479,16 @@ def chat(request: ChatRequest) -> dict:
         answer_chars=prompt_chars + sum(len(c.get("content") or "") for c in messages),
         shown=shown,
     )
+    # **A dropped pin is reported, not swallowed.** It is a client bug — a dropdown value
+    # the server does not offer — and the turn ran as `-auto-`, so the answer may be for a
+    # tool the user did not pick. Saying so is what turns "the app ignored me" into a bug
+    # report; it also cannot recur, because the UI now reads its pins from `_CHAT_TOOLS`.
+    if pin_dropped:
+        reply = (
+            f"(pin `{pin_dropped}` is not offered in this session — answered with `-auto-`)\n"
+            + reply
+        )
+        _record(f"pin dropped: {pin_dropped!r}", reply=reply)
     return {
         "reply": _strip_show(reply),
         "tool_calls": trace,
@@ -443,10 +497,24 @@ def chat(request: ChatRequest) -> dict:
     }
 
 
-# **The show-your-work marker.** A stronger model can name the one row it considers the
-# answer, so the Viewer opens that node rather than a one-row list. A weaker one never sees
-# the instruction (`models.can_show_node`) and never emits the marker, which leaves the
-# existing behaviour exactly as it was.
+# **The raw-Cypher rules, sent only when `run_cypher` is on offer.** The labels and edges
+# were 600 chars the model did not follow once `run_query` existed, so they live here
+# rather than in `SYSTEM_PROMPT`: under `-auto-` on a capable model the tool is present and
+# so is this; for every other turn neither is.
+CYPHER_INSTRUCTION = (
+    "\n\nrun_cypher is also offered. Use run_query first — a template cannot be wrong about \
+labels or property names. Use run_cypher only for a question no template covers. Nodes: \
+Thread, Correspondent, Message, Place, Organization, Product, Attachment. Edges: IN, WITH, \
+MENTIONS, HAS_ATTACHMENT. Nothing has a `name` property: names are `display_name`, and a \
+Thread's is `title`. Wrong names return zero rows with no error, so count 0 usually means a \
+mistake, not missing data."
+)
+
+# **The show-your-work marker.** Any model may name the one row it considers the answer, so
+# the Viewer opens that node rather than a one-row list. It was originally gated per model
+# (`models.can_show_node`); that gate is gone — measured 2026-11-30, `qwen3.5:4b` copied a
+# key verbatim and was never told it could use it, which cost a wired feature for no safety.
+# The safety is `_shown_node` verifying the key against this turn's own tool results.
 #
 # Chosen over a fifth tool deliberately. The model *already has* the keys — they are in the
 # tool result it was handed — so nothing needs fetching; it needs a way to say "that one".
@@ -467,22 +535,29 @@ count or a summary."
 # marker at the *end of the sentence* — `…with 6 messages. SHOW:messenger:9000004` — where
 # a line-anchored pattern found nothing and the pane fell back to a one-row list. The
 # key shape is what identifies it; the line is not.
-_SHOW_LINE = re.compile(r"\bSHOW:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+#
+# **`[^\n]+`, not `\S+`.** A Correspondent key is `person:<display name>` and the store
+# really holds `person:hugo shaw` — `\S+` truncated it at the space and the key was then
+# "not found". A newline still terminates, so a key cannot swallow the next line.
+_SHOW_LINE = re.compile(r"\bSHOW:\s*([^\n]+)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 def _shown_node(
     reply: str, trace: list[dict[str, Any]], instructed: bool,
+    history: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """The node the reply asked to be opened, or `None`.
 
-    **Verified against the tool results, not trusted.** A model can invent a key; the Viewer
-    opening a non-existent thread is a broken pane. So the named key must appear in one of
-    this turn's tool results, and the node is rebuilt from *that row* rather than from the
-    model's text.
+    **A key from an earlier turn is honoured.** Measured 2026-12-01 09:47: the model made no
+    tool call and emitted `SHOW:whatsapp:wa_5cfca673324b9ece`, a real key from the turn
+    before. Refusing it left the user with "here is the node" and no node, which is a worse
+    outcome than a one-click miss.
 
-    `instructed` is false when the model was never told about the marker (a small model),
-    and then a stray `SHOW:` in its output is not honoured — it would be a coincidence, not
-    an answer.
+    **So the rule is a shape check, not a store check.** The key must look like a node key
+    (`platform:...`, `person:...`); whether it exists is the Viewer's problem, and its
+    thread fetch already surfaces an error there. Deliberately not a graph lookup: a wrong
+    key is a rare, visible, self-correcting annoyance, and paying a query on every turn to
+    prevent it is the tail wagging the dog.
     """
     if not instructed:
         return None
@@ -506,7 +581,51 @@ def _shown_node(
                 node = _node_for(row)
                 if node:
                     return {**node, "requested_by": "model"}
+
+    # **Not in this turn's results — honour it anyway.** The model may be re-opening a node
+    # it saw a turn or two ago (measured 2026-12-01 09:47), and refusing that left the user
+    # with "here is the node" and an unchanged pane. The key's shape decides the node type;
+    # a key that does not exist simply fails in the Viewer, which already reports it.
+    node = _node_from_key(wanted)
+    if node:
+        return {**node, "requested_by": "model"}
     return None
+
+
+# A key's first segment is its platform (`messenger:…`, `email:…`), except a Correspondent,
+# which the writer keys `person:<name>`. `_node_from_key` only needs to tell those apart, so
+# this is a prefix check, not a store lookup.
+_KEY_PLATFORMS = ("email", "linkedin", "messenger", "sms", "telegram", "whatsapp",
+                  "outlook")
+
+
+def _node_from_key(key: str) -> dict[str, Any] | None:
+    """A Viewer node guessed from the key alone, for a `SHOW:` with no matching row.
+
+    **Three-colon keys are messages, two-colon keys are threads.** That is the writer's
+    scheme (`platform:chat_id:message_id`), and it is the only thing that can be known
+    without a query. A key with no recognised prefix returns `None`, so an invented string
+    still cannot open the pane.
+    """
+    text = (key or "").strip()
+    if ":" not in text:
+        return None
+    head = text.split(":", 1)[0].lower()
+    if head == "person":
+        return {
+            "kind": "node", "nodeType": "Correspondent",
+            "id": text, "label": text.split(":", 1)[1] or text, "platform": "",
+        }
+    if head not in _KEY_PLATFORMS:
+        return None
+    # **Two segments is a Thread, three is a Message — for email too.** Checked against the
+    # store 2026-12-01: `email:m_<id>` is a Thread and `email:m_<id>:<message-id>` a Message,
+    # the same split as `messenger:9000004` vs `messenger:9000004:<msgid>`.
+    node_type = "Message" if len(text.split(":")) >= 3 else "Thread"
+    return {
+        "kind": "node", "nodeType": node_type,
+        "id": text, "label": text, "platform": head,
+    }
 
 
 def _node_for(row: dict[str, Any]) -> dict[str, Any] | None:

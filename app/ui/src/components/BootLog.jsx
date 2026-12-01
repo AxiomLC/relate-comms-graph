@@ -74,8 +74,20 @@ export default function BootLog({ onDone, onViewLog }) {
   const failed = report && !report.ok;
   const warnings = report ? report.checks.filter((c) => !c.ok && c.severity === "warn") : [];
 
+  // **Clicking outside dismisses it, at any point.** The overlay is a build check, not a
+  // dialog: a user who wants to get on with their day must not wait for eleven lines to
+  // tick down, and the log stays reachable from the badge afterwards. Only a *critical*
+  // failure blocks, because that one says the data may be exposed.
+  const backdropDismissable = !failed;
+
   return (
-    <div className={`bootlog${leaving ? " leaving" : ""}${failed ? " failed" : ""}`}>
+    <div
+      className={`bootlog${leaving ? " leaving" : ""}${failed ? " failed" : ""}`}
+      onClick={(event) => {
+        // `currentTarget`, not `target`: a click on an inner line must not dismiss it.
+        if (event.target === event.currentTarget && backdropDismissable) setLeaving(true);
+      }}
+    >
       <div className="bootlog-inner">
         <div className="bootlog-head">
           <span className="bootlog-title">relate-comms</span>

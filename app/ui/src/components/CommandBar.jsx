@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   BookOpen,
+  Loader2,
   Orbit,
   Palette,
   SlidersHorizontal,
@@ -29,12 +30,15 @@ export default function CommandBar({
   totalPlatforms,
   embedStatus,
   mcpConnected,
+  searching = false,
 }) {
   const [query, setQuery] = useState("");
 
   const submit = () => {
     const text = query.trim();
-    if (text) onSearch(text, searchMode);
+    // `searching` guards the double-submit: a second Enter while the first request is in
+    // flight queues a duplicate the user did not ask for.
+    if (text && !searching) onSearch(text, searchMode);
   };
 
   // Vector search is only meaningful once the store has vectors. `missing > 0` is
@@ -85,11 +89,13 @@ export default function CommandBar({
         className="searchbox"
         type="search"
         placeholder={
-          searchMode === "cypher"
-            ? "MATCH (m:Message) RETURN m LIMIT 10"
-            : searchMode === "vector"
-              ? "Describe what you are looking for…"
-              : "Search messages…"
+          searching
+            ? "searching…"
+            : searchMode === "cypher"
+              ? "MATCH (m:Message) RETURN m LIMIT 10"
+              : searchMode === "vector"
+                ? "Describe what you are looking for…"
+                : "Search messages…"
         }
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -97,6 +103,14 @@ export default function CommandBar({
           if (event.key === "Enter") submit();
         }}
       />
+      {/* **A spinner in the control that was used.** The only progress indicator was a
+          chip over the canvas, far from the search box and invisible once the pane is
+          open — so a slow vector query (a 2k-store embed scan) read as "nothing happened". */}
+      {searching && (
+        <span className="search-spinner" title="Searching…" aria-label="Searching">
+          <Loader2 size={13} className="spin" />
+        </span>
+      )}
 
       {/* **The mode radios, always visible.** No button to reveal them: they are
           three words, and hiding three words behind a click bought nothing. */}

@@ -176,7 +176,13 @@ function ResultsView({ entry, onOpen, onHalo, onFocus, onOpenModal }) {
     // **Name the mode that failed.** "Search failed" is useless: BM25, vector and
     // cypher are three different promises, and only one of them can be empty.
     const label =
-      mode === "vector" ? "Vector search" : mode === "cypher" ? "Cypher" : "BM25 search";
+      mode === "vector"
+        ? "Vector search"
+        : mode === "cypher"
+          ? "Cypher"
+          : mode === "template"
+            ? "Cypher template"
+            : "BM25 search";
     const needsEmbeds = mode === "vector" && /vector store empty/i.test(error);
     return (
       <div className="pane-body">
@@ -199,7 +205,11 @@ function ResultsView({ entry, onOpen, onHalo, onFocus, onOpenModal }) {
     <>
       <div className="viewer-head">
         <h1 className="viewer-title">
-          {mode === "cypher" ? "Cypher result" : `“${query}”`}
+          {mode === "cypher"
+            ? "Cypher result"
+            : mode === "template"
+              ? `Cypher template — ${entry.template || query}`
+              : `“${query}”`}
         </h1>
         <div className="viewer-sub">
           <span>{formatCount(count)} row{count === 1 ? "" : "s"}</span>

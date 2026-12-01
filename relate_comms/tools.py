@@ -906,7 +906,10 @@ def thread_arc(
             {"k": key},
         )
         if not meta:
-            raise ToolError(f"no thread with key {key!r}")
+            raise ToolError(
+                f"wrong node key: no thread {key!r}. The chat may have named a node "
+                "that does not exist; pick a row from the results instead."
+            )
         if _PLATFORMS is not None and meta[0].get("platform") not in _PLATFORMS:
             raise ToolError(
                 f"thread {key!r} is from {meta[0].get('platform')!r}, "
@@ -1146,11 +1149,9 @@ def search_fulltext(
     limit: int = 20,
     platform: str | None = None,
 ) -> dict[str, Any]:
-    """Exact-word search over message bodies and correspondent names. Start here.
+    """Exact words: BM25 over bodies, substring over names. Try first for a typed word.
 
-    Word matching, no stemming: "graf" does not match "grafana". Names are
-    substring-matched and returned first as thread rows, because a name is not in
-    any message body.
+    Word match, no stemming ("graf" misses "grafana"); name hits come first as thread rows.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -1696,11 +1697,9 @@ def search_vector(
     limit: int = 20,
     platform: str | None = None,
 ) -> dict[str, Any]:
-    """Meaning-based search for when the exact words are unknown.
+    """Meaning: nearest-message vector search when the exact words are unknown.
 
-    Always returns `limit` nearest rows whether or not any are relevant — check the
-    `score` band before treating them as matches. Requires an embed pass; raises
-    if the index is empty.
+    Needs an embed pass. Always returns `limit` rows, relevant or not — read the `score` band.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -1931,11 +1930,9 @@ def evidence_counts() -> dict[str, Any]:
 
 
 def kb(section: str | None = None) -> dict[str, Any]:
-    """App usage documentation and live store counts.
+    """The app itself, and store counts: usage docs, exporting, privacy, how much is stored.
 
-    For questions about the app itself (exporting, privacy, setup) and for how much
-    is stored. No `section` returns the topic index plus stats; `section=<id>` returns
-    one topic in full.
+    Pass `section=<id>` to read one topic; no section returns the topic index plus stats.
     """
     # Imported here, not at module level: `kb.py` imports `tools` for `evidence_counts`
     # and `ToolError`, so a top-level import in both directions would be circular.

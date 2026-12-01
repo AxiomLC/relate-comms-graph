@@ -1,28 +1,85 @@
 # Scratch — testing the chat against the search bar
 
-Two logs kept here, deliberately separate:
+## Done and working (2026-12-01)
 
-- **Part 1 — the run log.** What the user typed in the UI, what the trace says happened, what
-  the store actually held. Evidence, not conclusions.
-- **Part 2 — the test scratch.** Running notes on what it would take to automate the
-  comparison: search bar vs chat, and chat-to-Viewer round-trip.
+Everything below is verified and tested. Kept as one table so the long sections are history,
+not instructions.
 
-Not pass/fail. The comparison is the result.
+| thing | state |
+|---|---|
+| `run_query` — 20 templates, `qwen3.5:4b` | works. 22 → 20; `about` tags ≤ 40 chars |
+| Prompt | 1,885 chars, budget 1,900. No Cypher; ontology + vocabulary + routing |
+| `-auto-` budget | ~7.0k against `num_ctx 8192`. **16k was never needed** |
+| Tool schemas | 3,181 → 2,830 |
+| `SHOW:<key>` in the Viewer | every model told; key shape checked, not store-looked-up |
+| A bad pin | falls back to `-auto-` with a note; no longer a 400 that locked the panel |
+| A wrong thread key | refused with the real key, instead of 0 rows |
+| A name question | routed to `run_query`/`find_person`, not fulltext |
+| `min_platforms` | refused below 2 |
+| UI | spinner in the search box; Organization glyph replaced; boot log dismisses on a
+  backdrop click; vector pin reads "Vector" |
+
+Full suite: **770 passed, 10 skipped**.
+
+**Corrections this work produced, all verified against the store:**
+
+- `:Merged` is on Correspondent, Place, Organization, Product — **never a Thread**.
+- `display_name` holds the **raw** name (`Larry Iversen`); the `key` is normalised
+  (`person:lawrence iversen`). So `find_person` searches `display_name`, not the key.
+- Email keys split like every other platform: `email:m_<id>` Thread, `email:m_<id>:<msg>`
+  Message.
+- Only `Message` has `emb`. Thread/Correspondent/entity vectors: **0**.
+
+**Known limits, accepted:**
+
+- `lfm2.5:8b` cannot finish a turn — it reasons for 60 s, calls the tool, then the reply is
+  cut off mid-thought. Keep it off chat testing.
+- A `SHOW:` key with trailing words (`SHOW:person:hugo shaw my friend`) opens as the whole
+  string and reports `wrong node key`. Visible, self-correcting; not handled.
+- A nickname sharing no substring with the stored name is unfindable by name.
+- Vector search returns 40 messages with no score floor and no node ranking. **Next job** —
+  see below.
 
 ---
 
-## Standing question
+## Next: vector search — hybrid nodes-first
 
-For the same words, does the **chat** return what the **search bar** returns? If the answer
-reads right but the hits differ, the model is talking, not reporting.
+`search_vector` returns `limit` messages, always, relevant or not. Measured: `garmin` →
+5 good hits then `have a good one` at 0.751; `almeida` → 1 Thread then 40 unrelated messages.
 
-Second axis: does a hit that the chat reports actually **reach the Viewer** — i.e. does the
-trace's `tool_calls[].result` carry a key that `/api/thread/{key}` or `/api/message/{key}`
-accepts?
+Agreed shape: **BM25 on the term → any full node carrying it ranks first → messages after.**
+
+Constraints from the consumers:
+
+- `hits[]` stays a flat list of rows; UI, chat and MCP all read it and nothing else.
+- Node rows carry `type` so `ResultRow` opens the right pane (a Correspondent row with no
+  `thread_key` currently opens as a *Message* — the one real break).
+- `count` stays message count; add `node_count`. A 4B must not read "40" when nodes are
+  included.
+- MCP needs no change — it gets a richer `hits` and ignores the new key.
+
+Prompt line to add: *search_vector returns matching nodes first (no score), then messages
+with scores.*
+
+**Not built yet.** Two facts to fix alongside it: `screen_body` kept `have a good one`
+(noun + verb), and there is no score threshold.
 
 ---
 
 # Part 1 — run log
+
+## Turns observed — 2026-12-01 (the routing and Viewer failures)
+
+| time | pin | call | result |
+|---|---|---|---|
+| 10:11 | `-auto-` | `search_fulltext "Larry Almeida"` | 1 thread, then `empty reply` — lfm2.5:8b cut off |
+| 10:12 | `-auto-` | `search_fulltext "Lawrence Gibbs Larry"` | **0 rows.** Three words; "Larry" is in no body |
+| 10:14 | vector | same query | 5 nearest, none relevant; model then invented a denial |
+| 14:51 | fulltext | `"Eric McLaughlin"` | **correct** — `shown` a thread |
+| 14:55 | `run_query` | `thread_entities` + a thread **title** | 0 rows → model invented ":MENTIONS does not exist" |
+
+Two fixes came out of this: names route to `run_query`, and a thread slot is checked
+against the store. Both in the Done table above.
 
 ## How to read a turn
 
@@ -155,7 +212,7 @@ actually told (Part 2, T4).
 ## The `shown` field — 2026-11-30, first working implementation
 
 The one case where the model *can* put a specific node in the Viewer. Not a tool: a reply
-convention, `SHOW:<key>`, gated on `models.SHOW_NODE_MODELS`.
+convention, `SHOW:<key>`. **The per-model gate was removed 2026-11-30 — every model is told.**
 
 **Two bugs, both found by running it and neither visible in the source.** This is the
 argument for a live turn over a code review:
@@ -171,10 +228,11 @@ argument for a live turn over a code review:
 **The pattern to remember:** prompt text and parser shape are one contract. Tightening one
 without checking the other produced a green suite and a wrong pane.
 
-**What is still unproven.** Only `qwen3:8b` has been seen emitting the marker. `lfm2.5:8b`
-has never been tested for it — it is in `CYPHER_MODELS` but not `SHOW_NODE_MODELS`, so it
-is never told. If it turns out to copy keys accurately it could be added; that needs a
-measured turn, not an assumption.
+**What was unproven, and is now resolved.** Only `qwen3:8b` had been seen emitting the
+marker; `lfm2.5:8b` was never told because the gate held only one model. **The gate is gone
+(2026-11-30): every model is told, and verification is the only guard.** Measured the same
+day, `qwen3.5:4b` copied `messenger:9000004` verbatim out of a tool result while never being
+asked — the list withheld a feature, not a risk.
 
 
 ## Part 2 — test scratch
@@ -582,12 +640,8 @@ fixed**. The 1,200 cap was lowered from 2,500 for this, but `-auto-` remains the
 
 ## What is not done
 
-- **`-auto-` still overflows** on a large tool result. Not tested with `qwen3.5:4b` — that is
-  the next test, and it may simply work because the model is smaller and faster.
-- **Templates are 22, not the planned 20.** `person_albums` and `people_i_never_spoke_to` were
-  to be dropped; they are still present.
-- **The `about` tags are in the enum**, which `qwen3.5:4b` handles but costs 2,298 chars of
-  `run_query` schema.
+- **The manual matrix** in Part 2 has barely been run. It is now the *only* open question
+  about the chat's routing: the budget problem is solved (see the top of this file).
 - **Slot fuzziness (options B+C) is unwritten** — `CONTAINS` + `lower()` covers case and partial
   names; nickname (`Jon` → `Jonathan`) and typos do not resolve.
 - **The manual matrix** in Part 2 has barely been run.
@@ -600,10 +654,38 @@ round-trip in the UI (only the trace was checked), and every vocabulary phrase i
 
 Select **`qwen3.5:4b`** in the UI for all testing. `qwen3:8b` will fail on `run_query`.
 
-# CURRENT PLAN — 2026-11-30 (supersedes everything above)
+# ARCHIVE — the 2026-11-30 plan (all steps done; kept for the reasoning, not as work)
 
-Three directives, in order. Each has a revert path, because two of them are measurable
-gambles.
+Outcome in one line: steps 1–3 were done, step 3 passed at `num_ctx 8192`, so step 4 (16k)
+was never needed. The budget was later raised further for measured prompt corrections —
+see the Done table at the top, which is the authoritative state.
+
+> ### ✅ STEPS 1 AND 2 ARE DONE (2026-11-30) — step 3 says no to step 4
+>
+> | | before | after |
+> |---|---|---|
+> | tool schemas, `-auto-` | 5,181 (plan) / 3,181 (measured) | **2,830** |
+> | system prompt | 2,145 | **1,297** (budget 1,300) |
+> | templates | 22 | **20** |
+> | `-auto-` worst case | ~9,300 | **~6,430** |
+>
+> ~6,430 against `num_ctx 8192` leaves ~1,700 of headroom, so **step 3 passes at 8,192 and
+> step 4 (16,384) is not needed** — the decision rule was written as "if "-auto-" works, no
+> `num_ctx` change at all". Nothing has been raised to 16k.
+>
+> What changed: `person_albums` and `people_i_never_spoke_to` dropped; every `about`
+> rewritten as "≤35-char noun phrase (max is `entity_across_platforms` at 35); the four
+> docstrings cut to routing facts; the prompt rewritten with no blank lines, no Cypher and
+> no property names. The KB topic ids (182 chars) were also removed from the prompt —
+> the first `kb()` returns the index anyway.
+>
+> Asserted, not remembered: `tests/test_chat.py` checks the prompt fits `PROMPT_BUDGET` and
+> has no blank line; `tests/test_templates.py` checks 20 templates, every `about` ≤ 40, and
+> that no two share a first segment. **Still unproven: the manual matrix** — the char counts
+> say it fits, not that `-auto-` picks the right template.
+
+The plan below is kept as written, because the revert rules and the measurement are what
+made the result attributable. Read it as history, not as pending work.
 
 ## The problem, in one paragraph
 
