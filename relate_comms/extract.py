@@ -277,11 +277,82 @@ ORG_DICTIONARY: tuple[str, ...] = (
     "New York Yankees", "Dallas Cowboys", "New England Patriots",
     "Green Bay Packers", "Mumbai Indians", "Chennai Super Kings",
     "Red Bull Racing", "McLaren Racing",
+    # --- Data, infra and AI companies the model reads as places (2026-12-02) ---
+    #
+    # **Measured on the live store, not guessed.** Seven `Place` nodes were companies:
+    # `place:cloudera`, `place:fivetran`, `place:informatica`, `place:procore`,
+    # `place:railway`, `place:stability ai`, `place:pioneer square labs`. Every one is a
+    # capitalised token opening a clause, which is the shape `en_core_web_sm` reads as
+    # `GPE`. `_arbitrate` now consults this list before letting `GPE` become a place, so
+    # an entry here is what actually fixes the node.
+    #
+    # `Cloudera`, `Fivetran`, `Informatica` and `Railway` were already in
+    # `sample_writer/world.py`'s `ORGS` — the generator knew them and the extractor did
+    # not, which is why the sample world produced them as Places.
+    "Cloudera", "Fivetran", "Informatica", "Procore", "Railway",
+    "Stability AI", "Pioneer Square Labs", "Teradata", "Denodo", "Starburst",
+    "SingleStore", "CockroachDB", "Timescale", "InfluxData", "PlanetScale",
+    "Crunchy Data", "DigitalOcean", "Hetzner", "Akamai", "Fastly", "Vercel",
+    "Netlify", "Render", "Fly.io", "Heroku", "Pinecone", "Weaviate", "Qdrant",
+    "Chroma", "LangChain", "LlamaIndex", "Modal Labs", "Together AI", "Groq",
+    "Cerebras", "SambaNova", "Graphcore", "Perplexity", "Midjourney", "Runway",
+    "ElevenLabs", "Boston Dynamics", "KUKA", "Fanuc", "Universal Robots", "iRobot",
+    "Agility Robotics", "Figure AI", "Unitree", "Clearpath Robotics", "TSMC", "ASML",
+    "Mellanox", "Juniper", "Arista", "Supermicro", "Western Digital", "Seagate",
+    "Micron", "Kingston", "NetApp", "Pure Storage", "Netgear", "Synology", "QNAP",
+    "Ubiquiti", "JetBrains", "Slack", "Asana", "Monday.com", "Airtable", "Freshworks",
+    "Splunk", "Sentry", "PagerDuty", "SendGrid", "Plaid", "Auth0", "1Password",
+    "Postman", "Insomnia", "Swedbank", "Prudential", "NIST", "GSA",
+    "National Archives", "Environment Agency", "Public Health England",
+    "NHS Digital", "Government Digital Service", "UK Research and Innovation",
+    "Rotary Club", "City of Austin", "Illawarra City Council", "Housing Association",
+    "Indian Institute of Science", "Trinity College Dublin", "Max Planck Institute",
+    "Alan Turing Institute", "Hacker News", "Lobsters", "Stack Overflow", "Kaggle",
+    "Anthropic Developer Discord", "Neo4j Community Forum", "Bay Area Robotics Meetup",
+    "North Dakota Dev Group", "Bismarck Chamber", "Northwind Supplies",
+    "Talent Partners", "Sox Tickets", "North Dakota DOT", "Department of Transport",
+    # **`ABC Corp` is here because it is the sample world's fixed cast member.** It is
+    # named in `TOPIC_WORDS["abc"]` and is a `Person` in `_populate`, so it appears in
+    # every generated world — and it is the one org name that is not a real company, so
+    # the model has no training-data prior for it. Measured 2026-12-02: it survives as
+    # `organization:abc` today, but only because the model happened to guess `ORG`.
+    "ABC Corp",
 )
 
 # Below this many characters a span is noise (`NY` survives, `N` does not). Applied
 # after trimming, never to the canonical form: `canon` owns that decision.
 MIN_SPAN_CHARS = 2
+
+# A `Place` must be at least this long. **Stricter than `MIN_SPAN_CHARS`, and only for
+# places.**
+#
+# **Measured 2026-12-02:** `place:ai` exists in the live store, and `AI` also exists as
+# `organization:ai` — the same two letters minted twice under two labels, because the
+# fold never sees them (different keys). A two-letter capitalised token opening a clause
+# is the single most reliable false positive the model produces, and no real place name
+# is two characters.
+#
+# Organisations keep `MIN_SPAN_CHARS`: `BP`, `ING`, `ABB`, `DHL`, `SAP`, `UBS` are all
+# real and all short. Only the place kind is tightened, because only the place kind was
+# measured to produce junk at this length.
+MIN_PLACE_CHARS = 3
+
+# Mail-folder and mail-UI vocabulary. **A closed list, and deliberately tiny.**
+#
+# `Sent`, `Inbox`, `Drafts` and friends are capitalised, clause-initial, and read as
+# locations by the model — `If you see this in Sent, the fix works` produced
+# `place:sent`. `_is_not_a_name` catches `Sent` on its verb tag, but not `Inbox` or
+# `Drafts`, which are ordinary nouns — measured 2026-12-02, `check your Inbox for the
+# invite` produced `organization:inbox`.
+#
+# **Applied to every kind, not just places.** The vocabulary is finite, universal across
+# mail clients, and never the name of a place, a company or a product in any corpus.
+# This is the one place a list is the right answer rather than a rule.
+_MAIL_UI = frozenset({
+    "sent", "inbox", "drafts", "draft", "outbox", "trash", "junk", "spam",
+    "archive", "archives", "deleted items", "sent items", "all mail",
+    "subject", "reply", "forward", "unread", "starred",
+})
 
 # A body above this many characters is not a chat message, and running chat-oriented
 # NER over it is a category error.
@@ -575,6 +646,24 @@ _DICTIONARY_LABELS: dict[str, str] = {
     **{name.casefold(): "ORG" for name in ORG_DICTIONARY},
     **{name.casefold(): "GPE" for name in PLACE_DICTIONARY},
 }
+
+# Names the org list claims and the place list does not. A `GPE` span matching one of
+# these is an organisation, whatever the model said.
+#
+# **Measured 2026-12-02 on the live store.** Seven `Place` nodes were companies the model
+# had labelled `GPE`: `Cloudera`, `Fivetran`, `Informatica`, `Procore`, `Railway`,
+# `Stability AI`, `Pioneer Square Labs`. Every one is a capitalised token opening a clause,
+# which is exactly the shape `en_core_web_sm` guesses `GPE` for. `_arbitrate` mapped `GPE`
+# to `place` unconditionally, and `products.decide()` only rescues names in the product
+# index — so a company that is not a product had no route out.
+#
+# **Why the exclusion matters.** A name in BOTH lists resolves to `GPE` by the ruler's own
+# precedence (`_DICTIONARY_LABELS` above), so flipping it here would contradict the
+# pipeline two lines up. Only the org-only names are claimed.
+_ORG_ONLY: frozenset[str] = frozenset(
+    name.casefold() for name in ORG_DICTIONARY
+    if name.casefold() not in {place.casefold() for place in PLACE_DICTIONARY}
+)
 
 # Labels the dictionary may overrule. A `DATE` or `CARDINAL` that spells a city is a
 # different reading of the same word, and the model is the better judge of that.
@@ -1225,6 +1314,15 @@ def _mentions_from_doc(doc, key: str, platform: str, body: str, *,
         text = ent.text.strip()
         if len(text) < MIN_SPAN_CHARS:
             continue
+        # **A place is held to a stricter floor than an organisation.** See
+        # `MIN_PLACE_CHARS`: `AI` was minted twice, once as a Place and once as an
+        # Organization, and no real place name is two characters.
+        if kind == "place" and len(text) < MIN_PLACE_CHARS:
+            continue
+        # **A mail folder is not a place.** See `_MAIL_UI` — `If you see this in Sent`
+        # produced `place:sent` on the live store.
+        if " ".join(text.split()).casefold() in _MAIL_UI:
+            continue
         # A span the model cut short is a fragment, not a name — `University of` would
         # otherwise become an Organization node of its own. Dropped, never extended.
         if kind == "organization" and text.split()[-1].rstrip(".,").casefold() in TRUNCATION_TAILS:
@@ -1385,6 +1483,14 @@ def _arbitrate(text: str, label: str, body: str = "") -> tuple[str, tuple[str, .
     if not possible and not rescue:
         return "", ()
     winning = possible[0] if possible else ""
+
+    # **A `GPE` the org list claims is an organisation.** The model reads a capitalised
+    # token opening a clause as a place; the dictionary is the auditable counterweight,
+    # the same argument `PLACE_DICTIONARY` rests on from the other side. Checked before
+    # the product ladder, because a company that is also a product (`Snowflake`) is
+    # already handled there and this must not shadow it.
+    if winning == "place" and " ".join(text.split()).casefold() in _ORG_ONLY:
+        return "organization", ("organization", *possible)
 
     if PRODUCT_ENABLED and possible and winning == "organization":
         # Only a full-span hit. The matched text is compared after the same whitespace

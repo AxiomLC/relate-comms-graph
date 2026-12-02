@@ -515,6 +515,68 @@ def test_spacy_product_label_is_accepted_even_though_sm_never_emits_it():
     assert kind == "product" or kind == ""
 
 
+# ------------------------------------------- the org list overrules a GPE (2026-12-02)
+
+def test_a_gpe_the_org_list_claims_is_an_organisation():
+    """Seven companies sat as Places because the model guessed `GPE` and nothing checked.
+
+    Measured on the live store 2026-12-02: `place:cloudera`, `place:fivetran`,
+    `place:informatica`, `place:procore`, `place:railway`, `place:stability ai`,
+    `place:pioneer square labs`. Every one is a capitalised token opening a clause, which
+    is the shape `en_core_web_sm` reads as a place. The org dictionary is the auditable
+    counterweight — the same argument `PLACE_DICTIONARY` rests on from the other side.
+    """
+    assert extract._arbitrate("Cloudera", "GPE") == (
+        "organization", ("organization", "place"))
+    assert extract._arbitrate("Fivetran", "GPE")[0] == "organization"
+    assert extract._arbitrate("Pioneer Square Labs", "GPE")[0] == "organization"
+    # The model's own label survives as a candidate, so the loser is still recorded.
+    assert "place" in extract._arbitrate("Cloudera", "GPE")[1]
+
+
+def test_a_real_place_is_untouched_by_the_org_list():
+    """The rule must not eat the places it exists beside."""
+    assert extract._arbitrate("Denver", "GPE") == ("place", ("place",))
+    assert extract._arbitrate("Cape Town", "GPE") == ("place", ("place",))
+    # A name in BOTH lists stays a place: the ruler's own precedence says so, and
+    # contradicting it here would make the pipeline disagree with itself.
+    assert extract._arbitrate("London", "GPE")[0] == "place"
+
+
+def test_a_place_shorter_than_three_characters_is_dropped(store):
+    """`AI` was minted twice — `place:ai` and `organization:ai` — because the fold never
+    sees them (different keys). No real place name is two characters."""
+    assert extract.MIN_PLACE_CHARS == 3
+    assert extract._arbitrate("AI", "GPE")[0] == "place"  # arbitration still says place
+    # ...but the span loop drops it, which is where the length rule lives.
+    mentions = extract.extract([("k", "email", "AI is changing everything")])
+    assert [m for m in mentions if m.kind == "place"] == []
+
+
+def test_a_mail_folder_is_not_a_place(store):
+    """`If you see this in Sent, the fix works` produced `place:sent` on the live store."""
+    for body in (
+        "If you see this in Sent, the fix works",
+        "check your Inbox for the invite",
+        "it is sitting in Drafts",
+    ):
+        mentions = extract.extract([("k", "email", body)])
+        assert [m for m in mentions if m.kind == "place"] == [], body
+
+
+def test_a_mail_folder_is_not_an_organisation_either(store):
+    """The same vocabulary, every kind. `check your Inbox for the invite` produced
+    `organization:inbox` — the junk moved label rather than disappearing."""
+    for body in ("check your Inbox for the invite", "it is sitting in Drafts"):
+        assert extract.extract([("k", "email", body)]) == [], body
+
+
+def test_a_short_organisation_is_still_kept(store):
+    """The three-character floor is for places only — `BP`, `ING`, `SAP` are real."""
+    assert extract.MIN_SPAN_CHARS == 2
+    assert extract._arbitrate("BP", "ORG")[0] == "organization"
+
+
 def test_product_leg_is_a_single_switch(monkeypatch):
     """The flag is the only thing that decides whether a Product can reach the store.
 
