@@ -80,14 +80,18 @@ Words and meaning fused → hop to the person → two time-window counts. Nothin
 
 ## Pick-up notes
 
-1. **Two silent-wrong-answer traps are live and pinned by tests.** `}}` outside an f-string is one
+1. **`SEARCH-MATRIX.md` §4 is the human list of the 20 templates, and it is hand-maintained.**
+   The source of truth is `TEMPLATES` in `relate_comms/templates.py`; a test pins the *count* but
+   **nothing checks the prose**. After adding or renaming a template, verify §4 by diffing the two:
+   `python -c "from relate_comms import templates as t; print([x['id'] for x in t.TEMPLATES])"`.
+2. **Two silent-wrong-answer traps are live and pinned by tests.** `}}` outside an f-string is one
    brace; `FOR (n:A|B|C)` in index DDL is accepted and indexes nothing.
-2. **A name slot binds lower-cased** — templates compare `toLower(display_name) CONTAINS`.
-3. **A nickname must match a whole word.** `meg` is a substring of `Megan Owen`; substring matching
+3. **A name slot binds lower-cased** — templates compare `toLower(display_name) CONTAINS`.
+4. **A nickname must match a whole word.** `meg` is a substring of `Megan Owen`; substring matching
    resolved `Margaret` to the wrong person.
-4. **`embed_profiles()` runs on the Utilities button** and covers five labels; re-running it only
+5. **`embed_profiles()` runs on the Utilities button** and covers five labels; re-running it only
    touches `emb_profile IS NULL`.
-5. **`python -m tools.hybrid_demo`** defaults to `car service` because it has zero leg overlap.
+6. **`python -m tools.hybrid_demo`** defaults to `car service` because it has zero leg overlap.
 
 Suggested prompt: *"Read `HANDOVER.md` and `SEARCH-MATRIX.md` §9. Combo 6 (`drifted_contacts`) is
 built. Continue with the UI chat re-test, then the raw-path `CYPHER_INSTRUCTION` brief from §10."*
