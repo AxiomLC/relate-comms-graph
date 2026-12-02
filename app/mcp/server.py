@@ -63,6 +63,12 @@ _READ_TOOLS = (
     "preview_ingest",
     "verify_ingest",
     "run_cypher",
+    # **Read-only, and the reason `hybrid_messages` existed at all** (`Scratch §3`): a model
+    # reaches hybrid by *choosing a template id*, not by writing the RRF statement. It was on
+    # the chat's surface and missing here, so an MCP client could write any Cypher it liked
+    # (`run_cypher`) but could not use the one pre-written, probed query the repo ships. The
+    # eval found it: `tools/mcp_eval.py --seed 7` reported `run_cypher_template is not bound`.
+    "run_cypher_template",
     "job_status",
     "job_list",
     "activity",
@@ -70,6 +76,7 @@ _READ_TOOLS = (
 
 _WRITE_TOOLS = (
     "embed_messages",
+    "embed_profiles",
     "ingest",
     "flush_embeddings",
     "truncate_store",

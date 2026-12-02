@@ -148,6 +148,32 @@ def test_a_tool_without_write_enabled_is_not_passed_one(profile):
     assert "write_enabled" not in inspect.signature(bound).parameters
 
 
+def test_the_template_tool_is_on_the_mcp_surface():
+    """**Found by `tools/mcp_eval.py`, not by a unit test.** `run_cypher_template` was on the
+    chat's surface and missing from `_READ_TOOLS`, so an MCP client could write any Cypher it
+    could imagine (`run_cypher`) but could not use the one pre-written, probed query the repo
+    ships — `hybrid_messages`. The eval reported `run_cypher_template is not bound`.
+    """
+    assert "run_cypher_template" in server._READ_TOOLS
+    bound = _tools(server.build("read"))
+    assert "run_cypher_template" in bound
+    enum = (bound["run_cypher_template"].parameters["properties"]["template"])["enum"]
+    assert any(str(label).startswith("hybrid_messages") for label in enum), (
+        "hybrid_messages is not offered to a model, so it can never be chosen"
+    )
+
+
+def test_a_read_key_cannot_write_through_run_cypher():
+    """**`run_cypher` is granted to a read key on purpose** — the guard refuses a write
+    before it reaches the engine. The guarantee is the guard, not the allowlist, so it is
+    exercised here with a statement that would empty the store.
+    """
+    assert "run_cypher" in server._READ_TOOLS
+    bound = _tools(server.build("read"))
+    with pytest.raises(tools.ToolError):
+        bound["run_cypher"].fn(query="MATCH (m:Message) DETACH DELETE m")
+
+
 def test_the_documented_tool_counts_match_the_registry():
     """**Docs drift; the registry does not.** README, SCHEMA and TECHREADME each state the
     number of tools and the size of both MCP key grants. Those numbers have been wrong three
@@ -161,9 +187,9 @@ def test_the_documented_tool_counts_match_the_registry():
     read = len(mcp_server._READ_TOOLS)
     write = len(mcp_server._WRITE_TOOLS)
 
-    assert read == 17, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
-    assert write == 6, f"write tools = {write}"
-    assert read + write == 23, "write_key grant; update the three docs"
-    assert len(tools.REGISTRY) == 21, (
-        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 21"
+    assert read == 18, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
+    assert write == 7, f"write tools = {write}"
+    assert read + write == 25, "write_key grant; update the three docs"
+    assert len(tools.REGISTRY) == 22, (
+        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 22"
     )

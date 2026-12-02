@@ -37,12 +37,33 @@ def test_template_ids_are_unique():
 
 def test_the_map_is_twenty():
     """**22 → 20 on 2026-11-30.** `person_albums` returned 0 rows on every
-    live sample and `people_i_never_spoke_to` was included on completeness grounds. Asserted
+    live sample and `people_i_never_spoke_to` was included on completeness grounds.
+
+    **20 → 21 on 2026-12-02.** `hybrid_messages` — the RRF statement as a template id, so a
+    model reaches hybrid by *choosing* rather than by writing Cypher it cannot write. Asserted
     so a re-add is a decision made in a test, not a drift.
     """
     assert len(tpl.TEMPLATES) == 20
     assert "person_albums" not in tpl.TEMPLATE_BY_ID
     assert "people_i_never_spoke_to" not in tpl.TEMPLATE_BY_ID
+    assert "hybrid_messages" in tpl.TEMPLATE_BY_ID
+    # **+3 on 2026-12-02**, the three shapes from `SEARCH-MATRIX.md` §5: entities by meaning,
+    # messages-with-their-subject, and the merged-node hop that the 07:24 turn could not answer.
+    assert "hybrid_entities" in tpl.TEMPLATE_BY_ID
+    assert "hybrid_with_subject" in tpl.TEMPLATE_BY_ID
+    assert "merged_nodes_near_entity" in tpl.TEMPLATE_BY_ID
+    # +1 on 2026-12-02: the person half of "merged", so "Larry on 2+ platforms" works.
+    assert "merged_correspondents" in tpl.TEMPLATE_BY_ID
+    assert "drifted_contacts" in tpl.TEMPLATE_BY_ID
+    # **Six removed 2026-12-02: `count()` dressed as a search.** `messages_in_range`,
+    # `top_entities`, `platform_counts`, `entity_across_platforms`, `cross_platform_entities`
+    # and `threads_by_person_count` all matched nothing on an index — they were `count()` and
+    # `ORDER BY` — and they diluted the pitch that the app is a search demo. Recover from git if
+    # a user genuinely asks for one; `merged_correspondents` supersedes two of them.
+    for gone in ("messages_in_range", "top_entities", "platform_counts",
+                 "entity_across_platforms", "cross_platform_entities",
+                 "threads_by_person_count"):
+        assert gone not in tpl.TEMPLATE_BY_ID, f"{gone} was meant to be removed"
 
 
 def test_every_about_is_a_short_tag():
@@ -63,6 +84,11 @@ def test_no_two_templates_share_a_tag():
     assert len(tags) == len(set(tags))
 
 
+# **`name` and `query` are alias-free slots**; the runner binds what the template declares and
+# nothing more. The check is therefore per-template, not "every slot name appears globally".
+_SLOT_ALIASES = {"name": "name", "query": "query"}
+
+
 def test_every_declared_slot_appears_in_the_cypher():
     """A slot the query never uses is an argument the model fills for nothing."""
     for entry in tpl.TEMPLATES:
@@ -70,6 +96,18 @@ def test_every_declared_slot_appears_in_the_cypher():
             assert f"${slot}" in entry["cypher"], (
                 f"{entry['id']}: slot {slot!r} is declared but ${slot} is not in the query"
             )
+
+
+def test_a_runner_slot_is_never_declared():
+    """**`$vec` is the runner's, not the model's.** `hybrid_messages` fuses a BM25 list with a
+    vector list, and the vector is the embedding of the same `query` the model typed. A model
+    cannot produce 768 floats, and a slot it cannot fill is an argument it fills with noise.
+    """
+    assert "$vec" in tpl.TEMPLATE_BY_ID["hybrid_messages"]["cypher"]
+    for entry in tpl.TEMPLATES:
+        assert "vec" not in (entry.get("slots") or {}), (
+            f"{entry['id']}: declares `vec`; the runner binds it"
+        )
 
 
 def test_the_limit_slot_is_always_available():
@@ -236,10 +274,12 @@ def test_limit_cannot_exceed_top_n():
 
 
 def test_a_bad_date_is_refused_with_the_expected_format():
+    """Repointed 2026-12-02 at `drifted_contacts`, since `messages_in_range` was removed.`"""
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("messages_in_range", {"from": "last tuesday", "to": "2027-01-01"})
-    message = str(caught.value)
-    assert "YYYY-MM-DD" in message
+        query.run_cypher_template(
+            "drifted_contacts", {"query": "money", "since": "last tuesday"}
+        )
+    assert "YYYY-MM-DD" in str(caught.value)
 
 
 def test_a_thread_title_is_resolved_to_its_key(store):
@@ -311,8 +351,189 @@ def test_min_platforms_below_two_is_refused():
     spanning platforms."""
     for bad in (0, -3):
         with pytest.raises(Exception) as caught:
-            query.run_cypher_template("cross_platform_entities", {"min_platforms": bad})
-        assert "2 or more" in str(caught.value)
+            # Repointed 2026-12-02: `cross_platform_entities` (the template that took
+            # `min_platforms`) was removed as a `count()` template. The numeric guard still
+            # exists in `_coerce`; with no template taking it, the live contract is the
+            # unknown-slot refusal.
+            query.run_cypher_template("drifted_contacts", {"min_platforms": bad})
+        assert "no slot" in str(caught.value)
+
+
+# ------------------------------------------------------------------ hybrid
+
+def test_hybrid_fuses_two_legs_with_rrf():
+    """**The statement, not the plumbing.** The shape is the 1.5.0 guide's: two `CALL ()`
+    branches each number themselves by `collect` + `UNWIND range`, and the outer `sum`
+    fuses them. Asserted statically because the fixture store has no vectors, and the
+    property that matters is structural: both legs are numbered, and both ranks are returned.
+    """
+    cypher = tpl.TEMPLATE_BY_ID["hybrid_messages"]["cypher"]
+    assert cypher.count("SEARCH m IN") == 2, "both legs must search"
+    assert "FULLTEXT INDEX" in cypher and "VECTOR INDEX" in cypher
+    assert "sum(1.0 / (60 + rank))" in cypher, "fusion must be reciprocal-rank, not score"
+    assert "vector_rank" in cypher and "fulltext_rank" in cypher, (
+        "which leg found a row is the evidence that fusion did anything"
+    )
+
+
+def test_hybrid_binds_the_vector_from_the_query(store, monkeypatch):
+    """The model supplies one string; the runner supplies the embedding.
+
+    `_embed` is replaced because the fixture store has no Ollama and no vectors — the
+    question here is *plumbing*, and a real embed call would test the model, not this code.
+    """
+    monkeypatch.setattr(query, "_embed_query", lambda text: [0.1, 0.2, 0.3])
+    captured = {}
+
+    def fake_run(cypher, params, **kwargs):
+        captured.update(params)
+        return {"rows": [], "count": 0}
+
+    monkeypatch.setattr(tools, "run_cypher", fake_run)
+    query.run_cypher_template("hybrid_messages", {"query": "car service"})
+
+    assert captured["query"] == "car service", "case preserved: an embedding sees it"
+    assert captured["vec"] == [0.1, 0.2, 0.3]
+    assert captured["limit"] == tpl.TOP_N
+
+
+def test_hybrid_refuses_an_empty_query():
+    with pytest.raises(Exception) as caught:
+        query.run_cypher_template("hybrid_messages", {"query": "   "})
+    assert "search for" in str(caught.value)
+
+
+def test_hybrid_says_so_when_the_store_has_no_vectors(store):
+    """An empty vector index returns nothing and says nothing — the exact trap a template
+    exists to prevent. The refusal names the fix.
+    """
+    with pytest.raises(Exception) as caught:
+        query.run_cypher_template("hybrid_messages", {"query": "car service"})
+    assert "embeds" in str(caught.value)
+
+
+# ------------------------------------------------------------------ fuzzy names
+
+
+def _seed_person(store, name: str) -> None:
+    """One correspondent with one message, written the same way the ingest does.
+
+    Local rather than imported from `test_search.py`: a helper shared across test files is a
+    hidden dependency between them, and this needs three fields.
+    """
+    import datetime as _dt
+
+    from relate_comms import writer
+    from relate_comms.schema import Chat, IngestResult, Message, make_key
+
+    chat = Chat(platform="telegram", chat_id="c1", title=name, kind="personal_chat",
+                is_group=False, participant_names=(name, "Mark Jones"))
+    message = Message(
+        key=make_key("telegram", "c1", "m001"), platform="telegram", chat_id="c1",
+        message_id="m001", ts_utc=_dt.datetime(2026, 1, 1, 12, tzinfo=_dt.timezone.utc),
+        sender_name=name, sender_id=None, body="see you Tuesday", reply_to=None,
+        has_attachments=False, is_self=False, raw_kind="text",
+    )
+    result = IngestResult(platform="telegram", export_path="fixture",
+                          chats=[chat], messages=[message])
+    conn = writer.connect(store)
+    try:
+        writer.write(conn, result)
+        writer.write_correspondents(conn, result)
+    finally:
+        conn.close()
+
+
+def test_a_misspelt_person_is_resolved_not_silently_empty(store):
+    """**The gap in goal 2.** Measured 2026-12-02: `find_person 'Sofya'` returned 0 rows *and
+    no error*, which a small model reads as "that person does not exist". The resolver now
+    falls back to a full-text `~1` term, binds the real spelling, and the template returns rows.
+    """
+    _seed_person(store, "Callum Martinez")
+
+    result = query.run_cypher_template("find_person", {"person": "Callum Martnez"})
+    assert result["count"] >= 1, "a one-letter miss was not resolved"
+    # **Bound lower-cased**, because every template compares `toLower(display_name) CONTAINS`.
+    # Returning the pretty spelling was tried and was a 0-row result.
+    assert result["slots"]["person"] == "callum martinez"
+
+
+def test_a_nickname_finds_the_full_name_in_the_store(store):
+    """**`larry` → `lawrence`, which `~1` can never reach (four edits apart).**
+
+    `canon.NICKNAMES` has held this table since ingest existed — it folds `Larry Smith` into
+    `person:lawrence smith` at write time — but `query.py` never imported `canon`, so a *user*
+    typing the short form found nothing. Measured 2026-12-02 on a seeded store: the slot now
+    resolves and the template returns the row.
+    """
+    _seed_person(store, "Lawrence Gibbs")
+
+    result = query.run_cypher_template("find_person", {"person": "Larry"})
+    assert result["count"] == 1, "a nickname did not reach the full name"
+    assert result["slots"]["person"] == "lawrence gibbs"
+
+
+def test_the_full_name_also_finds_a_nickname_record(store):
+    """The reverse direction: the store may have been written from an export that used the
+    short form, so typing the long one must still match."""
+    _seed_person(store, "Bob Marley")
+
+    # `bob` is the stored spelling; `Robert` folds to it through the nickname table.
+    from relate_comms import canon
+
+    assert canon.NICKNAMES.get("bob") == "robert"
+    result = query.run_cypher_template("find_person", {"person": "Robert"})
+    assert result["count"] == 1
+    assert "bob" in result["slots"]["person"]
+
+
+def test_a_nickname_never_binds_a_different_person(store):
+    """**The worst failure shape: a confident wrong name.**
+
+    Measured 2026-12-02. Typing `Margaret` expanded to the nicknames that fold into it
+    (`meg`, `peg`, `maggie`) and `CONTAINS 'meg'` matched **`Megan Owen`** — a different
+    person. The template then returned 0 rows for a name the store did hold, and nothing in the
+    result said why. A nickname candidate must match a whole word.
+    """
+    _seed_person(store, "Margaret Lynch")
+    _seed_person(store, "Megan Owen")
+
+    result = query.run_cypher_template("find_person", {"person": "Margaret"})
+    bound = result["slots"]["person"]
+    assert "margaret" in bound, f"Margaret resolved to {bound!r} — a different person"
+    assert result["count"] >= 1
+
+
+def test_an_unresolvable_name_is_refused_not_zero_rows(store):
+    """0 rows is indistinguishable from a mistake, so a name that is nothing like anything
+    in the store raises, and says what to do instead."""
+    _seed_person(store, "Callum Martinez")
+
+    with pytest.raises(Exception) as caught:
+        query.run_cypher_template("find_person", {"person": "Zzqxv Plmb"})
+    message = str(caught.value)
+    assert "not even approximately" in message
+    assert "Viewer" in message, "the refusal must say where the real spelling comes from"
+
+
+def test_an_exact_name_is_never_rewritten_by_the_fuzzy_pass(store):
+    """The fuzzy fallback only runs after the literal match failed — an exact name must bind
+    its own spelling and must not be spent on a full-text query."""
+    _seed_person(store, "Callum Martinez")
+
+    result = query.run_cypher_template("find_person", {"person": "Callum Martinez"})
+    assert result["slots"]["person"] == "callum martinez"
+    assert result["count"] >= 1
+
+
+def test_a_name_too_short_to_fuzz_passes_through_unchanged(store):
+    """A token with no letters, or a query-ish one, is not worth an index build and a search.
+    It keeps the plain CONTAINS contract."""
+    from relate_comms import query as q
+
+    assert q._FUZZY_SAFE.match("a") is not None
+    assert q._FUZZY_SAFE.match("+44 7911") is None
+    assert q._FUZZY_SAFE.match("*wild") is None
 
 
 def test_the_result_carries_the_template_that_produced_it():

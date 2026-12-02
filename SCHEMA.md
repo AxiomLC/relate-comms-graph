@@ -161,7 +161,7 @@ so a wrong property is indistinguishable from missing data.
 same functions and differ only in *policy*:
 
 ```
-relate_comms/tools.py   REGISTRY — 21 tools, one definition each
+relate_comms/tools.py   REGISTRY — 22 tools, one definition each
         |
         +-- app/routers/*.py     the UI's HTTP routes
         +-- app/routers/chat.py  _CHAT_TOOLS (6, read-only) + platform filter
@@ -171,12 +171,12 @@ relate_comms/tools.py   REGISTRY — 21 tools, one definition each
 **`Tool.schema` is derived from the signature**, in the shape Ollama and MCP both accept.
 A tool's **docstring is its description** — editing it changes what a model sees.
 
-### The 21 tools, by access
+### The 22 tools, by access
 
 | Access | Tools |
 |---|---|
-| **READ** | `graph_slice` `thread_arc` `search_messages` `search_fulltext` `search_vector` `embed_status` `screen_body` `message_view` `types_present` `evidence_counts` `kb` `run_cypher` `preview_ingest` `verify_ingest` |
-| **WRITE** | `embed_messages` `ingest` |
+| **READ** | `graph_slice` `thread_arc` `search_messages` `search_fulltext` `search_vector` `embed_status` `screen_body` `message_view` `types_present` `evidence_counts` `kb` `run_cypher` `run_cypher_template` `preview_ingest` `verify_ingest` |
+| **WRITE** | `embed_messages` `embed_profiles` `ingest` |
 | **DESTRUCTIVE** | `flush_embeddings` `truncate_store` `prune_spool` `delete_spool` |
 
 `require(access, write_enabled=…, confirmed=…)` is the gate. A surface passes its own

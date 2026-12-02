@@ -14,6 +14,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
+from relate_comms import canon
 from relate_comms import templates as tpl
 from relate_comms.templates import TemplateError
 
@@ -46,7 +47,21 @@ else:
 # Full-text `~1` does fuzzy matching but a template slot is not a full-text query, so it is not
 # available here. The prompt and the tool description both say so, because a model told "typos
 # are fine" fills the slot with a corrupted name and then reports 0 rows as missing data.
-_KINDS = {"person", "entity", "thread", "date", "platform", "number"}
+_KINDS = {"person", "entity", "thread", "date", "platform", "number", "text"}
+
+# **Bound by the runner, never by the model.** `hybrid_messages` fuses a BM25 list with a
+# vector list, and the vector is the embedding of the same slot text the model typed. A model
+# cannot produce 768 floats it has not been given, and must not try: two rules from
+# `templates.py` meet here — slots are parameters, and a name is free text until the store
+# says otherwise. So the model fills `query` (one string) and this expands it into `$vec`.
+_RUNNER_SLOTS = frozenset({"vec"})
+
+# Slots the runner derives and therefore does not report back in `slots`.
+_RUNNER_BOUND = frozenset({"vec", "window"})
+
+
+class _NeedsEmbedding(TemplateError):
+    """A template that cannot run because the store has no vectors — an actionable refusal."""
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -73,11 +88,12 @@ def run_cypher_template(
 ) -> dict[str, Any]:
     """Structural question: pick one template id, fill its slots. Never write Cypher.
 
-    Each id in `template` is `name(slot)` followed by what it answers. Fill the slots in
-    `params`; no slots means `params={}`. Ten rows max. If no id fits, say so — do not
-    approximate with the nearest. A name slot takes the exact spelling, case-insensitive, or a
-    literal piece of it — a misspelling returns 0 rows, so pass the name the data spells. 0
-    rows is a finding.
+    Each id in `template` is `name(slot)` followed by what it answers. **Pass each slot as its
+    own argument** (`query=…`, `person=…`, `date_from=…`), not inside an object; the slots a
+    template takes are in its label. No slots = pass only `template`. Ten rows max. If no id
+    fits, say so — do not approximate with the nearest. A name slot takes the spelling the Viewer
+    shows; a near miss is resolved to the real name, and a name that matches nothing is refused
+    with the nearest names offered instead. 0 rows is a finding.
     """
     found = tpl.TEMPLATE_BY_ID.get(template)
     if found is None:
@@ -121,6 +137,22 @@ def run_cypher_template(
     for slot, kind in declared.items():
         bound[slot] = _coerce(slot, kind, supplied[slot])
 
+    # **`$vec` from the model's own words.** Only for a template that names it, so nothing
+    # else pays an embed call. The empty-store case is reported as a refusal rather than
+    # allowed through: `SEARCH` on an empty vector index returns nothing and says nothing,
+    # which is the 0-rows-with-no-error trap a template exists to prevent.
+    if "$vec" in found["cypher"]:
+        bound["vec"] = _embed_query(bound.get("query", ""))
+
+    bound["limit"] = max(1, min(int(limit or tpl.TOP_N), tpl.TOP_N))
+
+    # **`$window`: a wider candidate set than the returned rows.** A question about *people*
+    # needs more near-matches than a question about ten messages, because the top ten are often
+    # one conversation. The runner owns the width for the same reason it owns `$vec`: a number a
+    # model could set is a number a model could set to 1. `$limit` still caps the answer.
+    if "$window" in found["cypher"]:
+        bound["window"] = min(bound["limit"] * 10, 200)
+
     bound["limit"] = max(1, min(int(limit or tpl.TOP_N), tpl.TOP_N))
 
     from relate_comms import tools as tools_module
@@ -151,7 +183,12 @@ def run_cypher_template(
     )
     # Same shape `run_cypher` returns, so `chat_viewer` and the Viewer need no change — plus
     # the id that produced it, which is what the trace and the UI label should show.
-    return {**result, "template": template, "slots": bound}
+    # **Runner-bound slots are not echoed back.** `$vec` is 768 floats and `$window` is derived
+    # from `$limit`: they are the runner's, not the model's, so a caller reading `slots` to see
+    # what it passed should not receive 12,000 characters of embedding. Measured 2026-12-02 — it
+    # dominated the trace and the tool result.
+    shown = {k: v for k, v in bound.items() if k not in _RUNNER_BOUND}
+    return {**result, "template": template, "slots": shown}
 
 
 # How close two thread titles have to be before one is taken as the other. Measured
@@ -261,7 +298,170 @@ def _require_name(slot: str, kind: str, value: str, tools_module: Any) -> str:
             f"slot {slot!r}: {value!r} is more than one node — {seen}. Ask about the one you "
             "mean by its kind, or use a longer form of the name."
         )
-    return value
+    if rows:
+        return value
+
+    # **A nickname is a known mapping, so it is tried before any fuzzy guess.** `larry` →
+    # `lawrence` is four edits apart, so `~1` can never reach it; `canon.NICKNAMES` already holds
+    # the table (used at *ingest* to fold `Larry Smith` into `person:lawrence smith`), and until
+    # 2026-12-02 a query never consulted it. The store writes `Lawrence`, a user types `Larry`,
+    # and the two never met at query time. `_by_nickname` returns the expanded name only when it
+    # matches something, so a nickname that resolves to nothing falls through to the fuzzy pass.
+    if kind == "person":
+        expanded = _by_nickname(slot, kind, value, tools_module)
+        if expanded:
+            return expanded
+
+    # **A misspelling is the one error a small model cannot diagnose.** Measured 2026-12-02:
+    # `find_person 'Sofya'` was 0 rows *and no error*, which a model reads as "this person does
+    # not exist" — the same class of silent wrong answer the templates were built to remove.
+    #
+    # The template itself stays a literal `CONTAINS` (a fragment must match, a typo must not be
+    # silently rewritten), so the *substitution* happens here: if the literal match found
+    # nothing, ask full-text for the nearest name and either use the one clear winner or say
+    # what was close. Relate's `~n` term is the only edit-distance facility it ships.
+    return _nearest_name(slot, kind, value, tools_module)
+
+
+# How far "near" is, in edits. 1 covers a dropped, doubled, swapped or wrong letter — the typos
+# a model and a thumb actually make. 2 was tried and mis-resolves short surnames (`Rose` →
+# `Rosa`, `Ross`), which is worse than a miss because the answer is confidently about someone else.
+_FUZZY_DISTANCE = 1
+
+
+def _by_nickname(slot: str, kind: str, value: str, tools_module: Any) -> str | None:
+    """The canonical spelling for a nickname, if the store holds someone under it.
+
+    Two directions, because either can be the one written down:
+
+    * **Typed a nickname** (`larry`) → try `lawrence`.
+    * **Typed the full name** (`lawrence`) → try the nicknames that fold into it (`larry`),
+      because the store may have been written from an export that used the short form.
+
+    Returns the *slot value to bind* (lower-cased, as every template compares
+    `toLower(display_name) CONTAINS`), or `None` when neither direction finds a node — so the
+    caller falls through to the fuzzy pass and a genuinely unknown name still gets refused.
+
+    **Why the whole slot value, not the first token.** `_resolve_nicknames` in `canon` is
+    first-token-only because it is canonicalising a person into a key. Here the value is a
+    search fragment: `larry smith` must try `lawrence smith` **and** fall back to `larry`, which
+    matches nothing if the store spells it out.
+    """
+    text = value.strip()
+    if not text:
+        return None
+
+    lowered = text.casefold()
+    first, _, rest = lowered.partition(" ")
+
+    candidates: list[str] = []
+    canonical_first = canon.NICKNAMES.get(first)
+    if canonical_first:
+        candidates.append(" ".join(p for p in (canonical_first, rest) if p))
+    # The reverse: every nickname that folds to this name.
+    for nickname, canonical_name in canon.NICKNAMES.items():
+        if canonical_name == first:
+            candidates.append(" ".join(p for p in (nickname, rest) if p))
+
+    for candidate in candidates:
+        if candidate == lowered:
+            continue
+        # **A whole word, not a substring.** Measured 2026-12-02: typing `Margaret` expanded to
+        # the nicknames that fold into it (`meg`, `peg`, `maggie`) and `CONTAINS 'meg'` matched
+        # **`Megan Owen`** — a different person, confidently bound, template then returned 0 rows.
+        # That is the worst failure shape this resolver exists to prevent, so the candidate must
+        # match a word boundary. `margaret lynch` still matches via the full-name path below.
+        found = tools_module.run_cypher(
+            "MATCH (c:Correspondent) "
+            "WHERE toLower(c.display_name) = $v "
+            "   OR toLower(c.display_name) STARTS WITH $vspace "
+            "   OR toLower(c.display_name) ENDS WITH $spacev "
+            "   OR toLower(c.display_name) CONTAINS $wordv "
+            "RETURN c.display_name AS name LIMIT 1",
+            {
+                "v": candidate,
+                "vspace": f"{candidate} ",
+                "spacev": f" {candidate}",
+                "wordv": f" {candidate} ",
+            },
+        ).get("rows") or []
+        if found:
+            # **Bind the name the store actually holds, lower-cased.** Binding the candidate
+            # would work for `lawrence`, but if the store has `Lawrence Gibbs` the candidate is
+            # only a fragment — the real residue is what `CONTAINS` finally matches.
+            return tpl.normalise_entity(str(found[0]["name"])) or candidate
+    return None
+
+# A name with no letter in it is not worth a fuzzy pass (`2025`, `+44`) and a term with a `~` or
+# `*` in it is already a query, not a name.
+_FUZZY_SAFE = re.compile(r"^[A-Za-z][\w\s.'-]*$")
+
+
+def _nearest_name(slot: str, kind: str, value: str, tools_module: Any) -> str:
+    """The name to bind for a near-miss, or a refusal listing what was close.
+
+    Three outcomes, and the middle one is the point:
+
+    1. **One clear winner** — bind its real spelling, so the template's `CONTAINS` finds it.
+    2. **Nothing close** — a refusal that says what the nearest names *were*, so the model can
+       use one on the turn it has instead of answering "not found".
+    3. **Not fuzzable** (`+44`, a two-letter token) — pass through unchanged; the template's
+       normal 0-row contract applies and no query is spent.
+    """
+    if not _FUZZY_SAFE.match(value.strip()):
+        return value
+
+    # **One index per label, because `FOR (n:Place|Organization|Product)` is not a pattern.**
+    # It was tried first and created a `name_ft_entity` index over nothing: a union of labels
+    # in DDL is accepted and silently wrong, the same 0-rows-no-error shape as everywhere else.
+    # So the entity kinds are searched one at a time and the results merged on score.
+    specs = (
+        [("Correspondent", "name_ft_corr")]
+        if kind == "person"
+        else [("Place", "name_ft_place"), ("Organization", "name_ft_org"), ("Product", "name_ft_product")]
+    )
+
+    rows: list[dict[str, Any]] = []
+    for label, index in specs:
+        tools_module.ensure_name_index(index, label)
+        rows += tools_module.run_cypher(
+            f"MATCH (e:{label}) "
+            f"SEARCH e IN (FULLTEXT INDEX {index} FOR $q LIMIT 5) SCORE AS score "
+            "RETURN e.display_name AS name, labels(e)[0] AS kind, score",
+            {"q": f"{value.strip()}~{_FUZZY_DISTANCE}"},
+        ).get("rows") or []
+
+    # Scores come from three separate indexes, so they are **not comparable across labels** —
+    # but within a label they rank correctly, which is what picking a winner needs. Sorting the
+    # merge by score, name makes the order deterministic and keeps the engine's own ranking.
+    rows.sort(key=lambda r: (-float(r.get("score") or 0), str(r.get("name") or "")))
+
+    names = [str(r["name"]) for r in rows if r.get("name")]
+    if len(names) == 1:
+        # **Returned lower-cased, because that is what the template compares against.**
+        # `_coerce` lowercases a name slot and every template matches
+        # `toLower(display_name) CONTAINS $value`, so handing back the pretty spelling
+        # (`Callum Martinez`) is a 0-row result: the slot is compared against a lowercased
+        # display name. The real spelling is only for a *message* — the binding stays in the
+        # same shape `_coerce` would have produced.
+        return tpl.normalise_entity(names[0]) or value
+    if len(names) > 1:
+        best, rest = rows[0], rows[1:]
+        # **A tie is not a winner.** Two candidates within a whisker of each other means the
+        # typo fits both, and picking one is guessing on the user's behalf.
+        if float(best.get("score") or 0) <= float(rest[0].get("score") or 0) * 1.05:
+            names = [str(r["name"]) for r in rows if r.get("name")][:4]
+            close = ", ".join(repr(n) for n in names)
+            raise TemplateError(
+                f"slot {slot!r}: no exact match for {value!r}, and several names are close — "
+                f"{close}. Ask about the one you mean by its full spelling."
+            )
+        return tpl.normalise_entity(str(best["name"])) or value
+
+    raise TemplateError(
+        f"slot {slot!r}: nothing matches {value!r}, not even approximately. Use the name as "
+        "the Viewer spells it, or ask for the list you want and read the names off it."
+    )
 
 
 def _looks_like_a_url_or_time(value: str) -> bool:
@@ -279,6 +479,23 @@ def _names_for_key(key: str, tools_module: Any) -> str | None:
     return str(rows[0]["name"]) if rows and rows[0].get("name") else None
 
 
+def _embed_query(text: str) -> list[float]:
+    """The query's vector, or a refusal naming the fix.
+
+    Imported inside the function for the same reason `tools` is: this module must not pull
+    the tool layer in at load time.
+    """
+    from relate_comms import tools as tools_module
+
+    status = tools_module.embed_status()
+    if not status.get("embedded"):
+        raise _NeedsEmbedding(
+            "hybrid search needs message vectors and this store has none — run embeds in "
+            "Utilities, then try again. `search_body` finds exact words without them."
+        )
+    return tools_module._embed([text or " "])[0]
+
+
 def _coerce(slot: str, kind: str, value: Any) -> Any:
     """Turn one supplied value into what the query expects, or raise a readable error."""
     if kind == "person":
@@ -292,6 +509,16 @@ def _coerce(slot: str, kind: str, value: Any) -> Any:
         if cleaned is None:
             raise TemplateError(f"slot {slot!r} needs a place, organisation or product name")
         return cleaned
+
+    # **Free text, trimmed — not lowercased.** A `text` slot feeds both a BM25 query, whose
+    # terms are case-folded by the index, and an embedding, which is case-sensitive in effect.
+    # `normalise_entity` lowercases because a name is compared to `display_name`; nothing here
+    # is compared, so flattening the sentence only loses signal.
+    if kind == "text":
+        text = str(value or "").strip()
+        if not text:
+            raise TemplateError(f"slot {slot!r} needs the words or question to search for")
+        return text
 
     if kind == "platform":
         cleaned = tpl.normalise_platform(value)

@@ -20395,14 +20395,15 @@
             break;
           }
           const result = await api.embed({ limit: 5e3, writeEnabled: true });
-          total += result.embedded || 0;
+          const nodes = result.nodes_embedded || 0;
+          total += (result.embedded || 0) + nodes;
           skipped += result.skipped || 0;
           setEmbedLog((prev) => [
             ...prev,
-            `batch: ${result.embedded} embedded \xB7 ${result.skipped} skipped \xB7 ${result.remaining} remaining`
+            `batch: ${result.embedded} messages \xB7 ${nodes} nodes embedded \xB7 ${result.skipped} screened \xB7 ${result.remaining + (result.nodes_remaining || 0)} left`
           ]);
           await refreshEmbed();
-          if (result.done || !result.embedded && !result.skipped) break;
+          if (result.done || !result.embedded && !nodes && !result.skipped) break;
         }
         setEmbedLog((prev) => [
           ...prev,

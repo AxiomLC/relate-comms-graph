@@ -18,7 +18,10 @@ classifiers = [
 # Library deps only. `relate` is the engine and is required; nothing here may
 # depend on a network service.
 dependencies = [
-    "relate",
+    # Pinned to the 1.5 line: the fused two-index SEARCH statement (hybrid_messages)
+    # and the vector-as-parameter form are proved on 1.5.0 (Scratch-RelateCypher §4).
+    # 2.x is untested against our store layout and flush_embeddings internals.
+    "relate-db>=1.5,<2",
 ]
 
 [project.optional-dependencies]
@@ -39,7 +42,8 @@ extract = [
 app = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
-    "mcp",
+    # mcp 2.x renames FastMCP -> MCPServer and app/mcp/server.py fails to import.
+    "mcp<2",
 ]
 dev = [
     "pytest>=8",

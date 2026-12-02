@@ -87,7 +87,15 @@ _CHAT_TOOLS = (
 #
 # The cap is not arbitrary: measured tool results in the live log run 93–2,352 chars, so
 # 1,200 covers a normal ten-row result with snippets and truncates only a pathological one.
-MAX_TOOL_CHARS = 1200
+#
+# **1,400 on 2026-12-02, paid for by the projection above.** That "covers a normal ten-row
+# result" claim was false once a hit carried its message context: a row is ~270 chars and nine
+# of them were 2,423. `_project_row` now sends ~1,100 for the top three rows, so 1,400 lets a
+# search ship **five complete rows with their `msg` key and `mention`** instead of three, while
+# staying well under the 2,000 of slack the arithmetic above leaves. A tool result that is
+# *projected* is smaller than the raw JSON the budget was set against, so this is not a raise
+# in what the turn carries — it is handing back the room the projection found.
+MAX_TOOL_CHARS = 1400
 
 # **The KB topic ids used to be interpolated into the prompt and are not any more.** Listing
 # 15 ids cost 182 chars on every turn to save one `kb()` call, and the first `kb()` returns
@@ -142,28 +150,28 @@ PROMPT_BUDGET = 1900
 
 SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
 THE GRAPH: Thread = one conversation, with one Correspondent. Message is in a Thread; may mention an
-entity (Place/Organization/Product) or have an Attachment. `:Merged` marks a Correspondent or entity
-(Place/Organization/Product) whose `platforms` holds more than one platform. A Thread is never merged —
-one platform each. `is_self` = owner.
+entity (Place/Organization/Product) or have an Attachment. **A search row is one Message** (`node`,
+`msg`, `thread`, `about`) — cite the message, not the thread.
+`:Merged` marks a Correspondent or entity (Place/Organization/Product) seen on >1 platform
+(`platforms`); a Thread is never merged. `is_self` = owner.
 USER VOCABULARY: corr/contact/person = Correspondent. chat/convo/thread = Thread.
 msg/text/reply = Message. Fcbk Mssgr/Facebook = messenger platform. mentioned/talked about = entity.
-photo/file/document = Attachment (name only).
+photo/file/document = Attachment. "sender"/"who" = the other party (is_self false).
 app/platform/channel = email, linkedin, messenger, sms, telegram, whatsapp, outlook.
-"sender" or "who" = the other party, i.e. the Correspondent with is_self false.
 WHICH TOOL:
-- app ("how to ___? is app ___", settings, params, start) = kb, called bare for the topic list.
-- a person — who is X, find X, did I talk to X, any name (nickname, first name only) =
+- app ("how to ___?", settings, start) = kb, called bare for the topic list.
+- a person — who is X, find X, did I talk to X, any name (nickname, first name) =
   run_cypher_template find_person, then threads_with_person — not search_fulltext, which needs the
   literal string, so a miss reads as missing data.
 - a word known to be IN a message — a phrase, topic or brand = search_fulltext.
 - meaning, words unknown = search_vector; read the `score` band.
+- wording plus meaning, or unsure = hybrid_messages (`query`) — fuses both.
 - count/relation/entity/when = run_cypher_template (the hop tool).
-Unsure fulltext or template = template; it fails visibly.
 HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the Viewer;
 do not repeat them in prose.
-RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, fill `params`, do not approximate. A slot
-takes the NAME the Viewer shows, never a key (`organization:abc` refused). A misspelling is 0 rows.
-No slots = `params={}`. None fits = say so.
+RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, pass each slot as its own argument, do
+not approximate. A slot takes the NAME, never a key. A near miss is resolved; a refusal means
+nothing matches. None fits = say so.
 RULES: Never guess counts, names or dates. `truncated` = say it is partial. Unclear = one question.
 Be brief."""
 
@@ -801,10 +809,46 @@ def _for_model(name: str, result: Any) -> str:
     Truncation is stated in the payload, never silent — the same rule the tools
     follow. A model told "this was cut" can say so; a model handed a silently
     shortened list will report it as complete.
+
+    **A search result is projected, not dumped.** Measured 2026-12-02: nine
+    `search_vector` hits serialised to 4,727 chars against a 1,200 budget, so the model was
+    handed *three* rows and a "truncated" note — it lost six hits to JSON punctuation. A
+    projected row carries what a model can act on (`thread`, `msg`, `from`, `about`, `text`)
+    and drops what only the Viewer needs (`key`, `chat_id`, `message_id`, `score` to 3 dp),
+    so ten hits fit and the truncation path is not reached for an ordinary query.
     """
     text = json.dumps(result, ensure_ascii=False, default=str)
     if len(text) <= MAX_TOOL_CHARS:
         return text
+
+    # **Project first, then decide.** The budget test above is on the raw JSON; a search result
+    # that only overflows because of embedding-scale keys and Viewer-only fields should be
+    # projected down and sent *whole*, not cut to three sample rows.
+    #
+    # `params` is dropped for the model: on a vector search it holds the 768-float embedding the
+    # tool was called with — ~12,000 chars of numbers that cost the budget and say nothing.
+    # Measured: without this the projection was still 1,669 against a 1,200 budget.
+    if isinstance(result, dict):
+        slim = {k: v for k, v in result.items() if k != "params"}
+        for key in ("hits", "rows"):
+            value = slim.get(key)
+            if isinstance(value, list) and value:
+                # **Trim rows before cutting fields.** Measured on `search_vector`: a projected
+                # row is ~270 chars (the `msg` key and the thread title dominate), so 9 rows are
+                # 2,423 against a 1,200 budget. Sending 4 complete rows beats sending 9 rows with
+                # their identity stripped — a model that cannot name a message cannot cite one.
+                for keep in (len(value), 6, 5, 4, 3):
+                    if keep > len(value):
+                        continue
+                    projected = {**slim, key: [_project_row(r) for r in value[:keep]]}
+                    if keep < len(value):
+                        projected["shown"] = keep
+                        projected["note"] = (
+                            f"showing the top {keep} of {len(value)} hits; the rest rank lower."
+                        )
+                    projected_text = json.dumps(projected, ensure_ascii=False, default=str)
+                    if len(projected_text) <= MAX_TOOL_CHARS:
+                        return projected_text
 
     summary: dict[str, Any] = {"tool": name, "truncated_for_model": True}
     if isinstance(result, dict):
@@ -816,12 +860,57 @@ def _for_model(name: str, result: Any) -> str:
             value = result.get(key)
             if isinstance(value, list):
                 summary[f"{key}_returned"] = len(value)
-                summary[f"{key}_sample"] = value[:3]
-    summary["note"] = (
-        f"result was {len(text)} chars; only a summary is shown. "
-        "Ask a narrower question if you need more."
-    )
+                summary[f"{key}_sample"] = [_project_row(r) for r in value[:5]]
+        kept = len(summary.get("hits_sample") or summary.get("rows_sample") or [])
+        summary["note"] = (
+            f"result was {len(text)} chars; {kept} of them are shown in short form. "
+            "Ask a narrower question if you need more."
+        )
     return json.dumps(summary, ensure_ascii=False, default=str)
+
+
+def _project_row(row: Any) -> Any:
+    """One row, reduced to what a model can use. **A message row says it is a message.**
+
+    This is the whole finding of 2026-12-02: the Viewer collapses a conversation to one row on
+    purpose (`MSG_CAP`), and the model was handed that same row — `thread_key` first, a snippet,
+    a score — so it read the hit as *the conversation* and could not say which message matched.
+    The projection keeps the message identity (`node`, `msg`) and its context (`thread`,
+    `from`, `at`, `about` for `:MENTIONS`), so a model can cite one message and say what it was
+    about.
+
+    Non-message rows (a Thread, a Correspondent, an entity) are reduced to their name and key,
+    because that is all a follow-up call needs.
+    """
+    if not isinstance(row, dict):
+        return row
+
+    if row.get("node") == "Message" or row.get("match") == "body":
+        out = {
+            "node": "Message",
+            "thread": row.get("in_thread") or row.get("thread_title"),
+            # The Viewer opens `thread_key`; a model quoting a message needs the message key,
+            # which is the only way a later `message_view` call can name it.
+            "msg": row.get("key"),
+            "from": row.get("sender_name") or ("me" if row.get("is_self") else "them"),
+        }
+        if row.get("ts_utc"):
+            out["at"] = str(row["ts_utc"])[:16]
+        if row.get("mentions"):
+            out["about"] = row["mentions"]
+        if row.get("replied_to"):
+            out["re"] = row["replied_to"]
+        body = row.get("snippet") or row.get("body") or ""
+        out["text"] = body[:160]
+        if row.get("score") is not None:
+            out["score"] = round(float(row["score"]), 3)
+        return out
+
+    return {
+        k: v for k, v in row.items()
+        if k in ("type", "kind", "label", "title", "name", "key", "thread_key",
+                 "platform", "snippet", "score", "match", "mentions", "count")
+    }
 
 
 def _post(payload: dict[str, Any]) -> dict[str, Any]:

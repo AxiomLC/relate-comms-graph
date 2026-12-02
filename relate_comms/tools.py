@@ -379,6 +379,15 @@ def _schema_from_signature(fn: Callable[..., Any]) -> dict[str, Any]:
             prop = {**prop, "default": param.default}
         properties[name] = prop
 
+    # **A wrapper may describe a parameter the signature cannot.** `run_cypher_template` takes
+    # `params: dict[str, Any]`, which produces `"params": {}` — no keys, no types, no hint. A
+    # model handed that picks the right template and sends `{}`. The wrapper carries
+    # `__schema_override__` naming the slots, and it is merged over the derived properties.
+    overrides = getattr(fn, "__schema_override__", None) or {}
+    for key, prop in overrides.items():
+        if key in properties:
+            properties[key] = {**properties[key], **prop}
+
     return {
         "name": fn.__name__,
         "description": (fn.__doc__ or "").strip(),
@@ -1198,6 +1207,53 @@ def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
     ]
 
 
+def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """`{message_key: {chat_id, message_id, replied_to, mentions}}` for a batch of hits.
+
+    **Why this is one extra query and not more columns on the search.** The two search modes
+    already agree on row shape, and adding a `MATCH … :MENTIONS` inside a `SEARCH` would turn
+    the fusion statement into a join it does not need. One `UNWIND` over the keys keeps the
+    searches exactly as they were measured and adds the context afterwards.
+
+    **The UI does not need this and the model does.** A person clicks a thread and reads the
+    conversation; the Viewer's `_identity()` opens `thread_key` deliberately (`MSG_CAP`), so
+    `in_thread` changes nothing for them. A model has no click: it was handed a row that *looks*
+    like a thread (`thread_key` first, a snippet, a score) and nothing said "this is one Message".
+    Without `message_id`, `replied_to` and `mentions` it can only answer "you discussed X with
+    Mark" — never *which* message or *what else* was in it. Message is the load-bearing node in
+    this graph; this is how the model finds out.
+
+    Best-effort: a key the graph cannot resolve silently gets `{}`, so a stale hit never turns a
+    search into a failure.
+    """
+    if not keys:
+        return {}
+    rows = _fetch(
+        conn,
+        "UNWIND $keys AS k MATCH (m:Message {key: k}) "
+        "OPTIONAL MATCH (m)-[:IN]->(t:Thread) "
+        "OPTIONAL MATCH (m)-[:MENTIONS]->(e) "
+        "RETURN k AS key, m.chat_id AS chat_id, m.message_id AS message_id, "
+        "       m.reply_to AS replied_to, t.title AS thread_title, "
+        "       collect(DISTINCT e.display_name) AS mentions",
+        {"keys": list(keys)},
+    )
+    return {
+        row["key"]: {
+            # `in_thread` is what makes a row identifiable as a *message in* a conversation, and
+            # it is the same string as `thread_key` — named twice on purpose, because a model
+            # reading `thread_key` inferred the row WAS the thread.
+            "in_thread": row.get("thread_title"),
+            "chat_id": row.get("chat_id"),
+            "message_id": row.get("message_id"),
+            "replied_to": row.get("replied_to"),
+            "mentions": [m for m in (row.get("mentions") or []) if m],
+        }
+        for row in rows
+        if row.get("key")
+    }
+
+
 def search_fulltext(
     query: str,
     *,
@@ -1244,6 +1300,7 @@ def search_fulltext(
             "ORDER BY score DESC",
             params,
         )
+        context = _message_context(conn, [row["key"] for row in rows])
 
     body_hits = [
         {
@@ -1256,6 +1313,9 @@ def search_fulltext(
             "snippet": _snippet(row["body"] or "", needle),
             "score": row.get("score"),
             "match": "body",
+            # **Explicit: this row is one Message.** See `_message_context`.
+            "node": "Message",
+            **context.get(row["key"], {}),
         }
         for row in rows
     ]
@@ -1445,6 +1505,51 @@ def _embed_chunk(host: str, model: str, chunk: list[str]) -> list[list[float]]:
     return response.json()["embeddings"]
 
 
+def ensure_name_index(name: str, label: str) -> None:
+    """A full-text index on one label's `display_name`, created on first use.
+
+    **Why a full-text index and not `CONTAINS`.** A template slot is a literal substring match,
+    so a misspelling is 0 rows. Relate's `~n` fuzzy term is the only edit-distance facility it
+    ships, and it only works inside `SEARCH` — which needs an index on the property being
+    searched. This is that index, for the two labels a name slot can carry.
+
+    The name is passed by the caller but never by a model: `query._nearest_name` chooses between
+    two constants, and the label comes with it.
+    """
+    try:
+        conn = _connect(read_only=False)
+        try:
+            conn.cursor().execute(
+                f"CREATE FULLTEXT INDEX {name} IF NOT EXISTS "
+                f"FOR (n:{label}) ON EACH [n.display_name]"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - already exists, or a locked store
+        pass
+
+
+def _vector_index_ddl(name: str, label: str, prop: str) -> str:
+    """The `CREATE VECTOR INDEX` statement — one builder, because the `}}` at the end is a
+    trap that bit twice.
+
+    **A `}}` outside an f-string is a single `}`.** `ensure_vector_index` and
+    `ensure_profile_indexes` both ended a *plain* string with `}}`, so the emitted Cypher was
+    `…{indexConfig: {… 'cosine'}` — one brace short — and the engine answered
+    `parse error: expected RightBrace, got "" (EOF)`. Both wrapped that in a bare
+    `except: pass`, so the index was simply never created: `msg_emb` existed only because the
+    UI path made it another way, and the profile indexes never appeared at all while every
+    search against them returned nothing. **A swallow hides the fix, not the fault.**
+    """
+    return (
+        f"CREATE VECTOR INDEX {name} IF NOT EXISTS FOR (n:{label}) ON n.{prop} "
+        "OPTIONS {indexConfig: {`vector.dimensions`: "
+        f"{EMBED_DIMENSIONS}, `vector.similarity_function`: 'cosine'}}"
+        "}"
+    )
+
+
 def ensure_vector_index(conn: Any) -> None:
     """Create the vector index if absent. Same reason as `ensure_fulltext_index`.
 
@@ -1453,14 +1558,43 @@ def ensure_vector_index(conn: Any) -> None:
     checked together in `embed_status`.
     """
     try:
-        conn.cursor().execute(
-            "CREATE VECTOR INDEX msg_emb IF NOT EXISTS FOR (m:Message) ON m.emb "
-            "OPTIONS {indexConfig: {`vector.dimensions`: "
-            f"{EMBED_DIMENSIONS}, `vector.similarity_function`: 'cosine'}}"
-        )
+        conn.cursor().execute(_vector_index_ddl("msg_emb", "Message", "emb"))
         conn.commit()
     except Exception:  # noqa: BLE001 - already exists, or a read-only connection
         pass
+
+
+# An entity needs this many mentions before it is worth a vector.
+#
+# **Removed 2026-12-02: it was my invention.** The owner's model is that a node may be
+# single-mention, multi-mention or multi-platform, and all three are worth finding. A floor of 3
+# embedded 42 of 225 entities and would have made every node search miss four in five silently.
+ENTITY_PROFILE_MIN_MENTIONS = 0
+
+
+# **L2: one index per label, and a property of its own.** `emb_profile` sits beside `emb`, never
+# replacing it: the Message index keeps serving while this one is measured, and dropping the two
+# lines here plus an `emb_profile` null-out undoes the whole layer. Index names are constants for
+# the same reason `FULLTEXT_INDEX` is — a name a model can choose is a name a model gets wrong.
+PROFILE_INDEXES: tuple[tuple[str, str, str], ...] = (
+    ("corr_profile_emb", "Correspondent", "emb_profile"),
+    ("thread_profile_emb", "Thread", "emb_profile"),
+    # **L3 — entities.** One index per label because `FOR (n:Place|Organization|Product)` is
+    # accepted and silently builds the wrong thing (measured: it created an index over nothing).
+    ("place_profile_emb", "Place", "emb_profile"),
+    ("org_profile_emb", "Organization", "emb_profile"),
+    ("product_profile_emb", "Product", "emb_profile"),
+)
+
+
+def ensure_profile_indexes(conn: Any) -> None:
+    """Both profile vector indexes, created if absent. Same DDL shape, same swallow."""
+    for name, label, prop in PROFILE_INDEXES:
+        try:
+            conn.cursor().execute(_vector_index_ddl(name, label, prop))
+            conn.commit()
+        except Exception:  # noqa: BLE001 - already exists, or a read-only connection
+            pass
 
 
 def embed_status() -> dict[str, Any]:
@@ -1574,6 +1708,201 @@ def embed_messages(
     return {
         "embedded": len(payload),
         "skipped": len(skip),
+        "remaining": remaining,
+        "done": remaining == 0,
+    }
+
+
+def profile_text_correspondent(row: dict[str, Any]) -> str:
+    """The composed string a Correspondent is ranked by — not its name.
+
+    **A name is a handle; a profile is meaning.** "Keiran Armstrong" embeds close to every
+    other two-word human name, so a name vector buys nothing a `CONTAINS` does not already.
+    The platforms and the thread count are what make "who do I talk to about guitar repairs"
+    separable from "who is Keiran" — so they are in the string, in the order a person would
+    say them.
+
+    **Composed, not concatenated from bodies.** Bodies are L1 and already indexed; repeating
+    them here would double the disk for a worse version of the same signal. `Scratch §2`
+    rejected blind per-node embedding for the same reason.
+    """
+    platforms = row.get("platforms") or []
+    bits = [row.get("display_name") or ""]
+    if platforms:
+        bits.append(", ".join(platforms))
+    bits.append(f"{row.get('threads') or 0} threads")
+    if row.get("last"):
+        bits.append(f"last {str(row['last'])[:10]}")
+    return " · ".join(b for b in bits if b)
+
+
+def profile_text_thread(row: dict[str, Any]) -> str:
+    """A Thread's profile: its title, its people, its span, its size.
+
+    **The title alone is a trap.** `Eric McLaughlin; 09-01-2025->` embeds as a name and a date;
+    the question "what did I discuss with Eric last year" needs *Eric* and *last year* to be in
+    the string, which is why the people and the message count are spelled out rather than left
+    to the edges.
+    """
+    bits = [row.get("title") or ""]
+    people = [p for p in (row.get("people") or []) if p]
+    if people:
+        bits.append("with " + ", ".join(people))
+    if row.get("platform"):
+        bits.append(str(row["platform"]))
+    bits.append(f"{row.get('messages') or 0} messages")
+    return " · ".join(b for b in bits if b)
+
+
+def profile_text_entity(row: dict[str, Any]) -> str:
+    """An entity's embedded text: **what it is**, in words.
+
+    **Only words go in.** `mention_count`, `first_seen_utc` and `platforms` are *non-vector meta*
+    — they live on the node already and are compared as numbers and strings, not by meaning.
+    Putting "17" or "2026-03-04" into an embedding produces a vector that is a poor number and no
+    meaning. Platforms are the one exception, because `"sms, messenger"` reads as words a person
+    would say ("I text them") — but the count and the date never help a semantic query.
+
+    **The kind is in the string.** `AI` lives in this store twice, as a Place and an
+    Organization; embedding the bare name makes the two identical, so a query cannot separate
+    them.
+
+    No mention bodies: bodies are the message embeds already, they change on every ingest, and a
+    node profile that churned every ingest is the one thing the design avoids.
+    """
+    platforms = row.get("platforms") or []
+    bits = [row.get("display_name") or "", str(row.get("kind") or "entity")]
+    if platforms:
+        bits.append(", ".join(str(p) for p in platforms))
+    return " · ".join(b for b in bits if b)
+
+
+def embed_profiles(
+    *,
+    limit: int = 5000,
+    write_enabled: bool = False,
+) -> dict[str, Any]:
+    """Embed Correspondents and Threads — **L2** — into `emb_profile`.
+
+    **Why this is a second pass, not part of ingest.** The same reason `embed_messages` is:
+    a slow local embed call must never sit in a path a user is waiting on. It reads existing
+    nodes and writes one property; no re-ingest, nothing overwritten.
+
+    **Opt-in per node, by a worth-ranking rule.** `Scratch §2`: every node blindly would embed
+    the 96 single-mention places into noise. So only a Correspondent with `>= 1` thread and a
+    Thread with `>= 1` message is written — the ones a search could plausibly rank.
+
+    **Not screened by `screen_body`.** That rule wants a noun and a verb, and a profile is a
+    label phrase — it would drop every one of them. The composed strings already say what the
+    node is; there is no `got it, thanks.` here to suppress.
+
+    Idempotent: only nodes with `emb_profile IS NULL` are read, so a second call finishes a
+    first and a third does nothing.
+    """
+    require(Access.WRITE, write_enabled=write_enabled)
+    limit = _clamp(limit, 1, 200_000)
+
+    with _session(read_only=False) as conn:
+        ensure_profile_indexes(conn)
+
+        correspondents = _fetch(
+            conn,
+            # **The edge is `(Thread)-[:WITH]->(Correspondent)`** — `writer.py` MERGEs it that
+            # way. The reverse direction returns 0 rows and raises nothing, which is the
+            # documented key-shaped trap in an edge: it read as "no correspondent has a
+            # thread" and embedded nothing.
+            "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
+            "MATCH (t)<-[:IN]-(m:Message) "
+            "WHERE c.emb_profile IS NULL "
+            "RETURN c.key AS key, c.display_name AS display_name, c.platforms AS platforms, "
+            "       count(DISTINCT t) AS threads, max(m.ts_utc) AS last "
+            "GROUP BY c.key, c.display_name, c.platforms "
+            "LIMIT $n",
+            {"n": limit},
+        )
+        threads = _fetch(
+            conn,
+            "MATCH (t:Thread)<-[:IN]-(m:Message) "
+            "WHERE t.emb_profile IS NULL "
+            "OPTIONAL MATCH (t)-[:WITH]-(c:Correspondent) "
+            "RETURN t.key AS key, t.title AS title, t.platform AS platform, "
+            "       count(DISTINCT m) AS messages, collect(DISTINCT c.display_name) AS people "
+            "LIMIT $n",
+            {"n": limit},
+        )
+
+        # **Every entity, whatever its mention count.** The owner's rule (2026-12-02): a node can
+        # be single-mention, multi-mention or multi-platform, and a merged node is just the
+        # multi-platform case — all three are nodes worth finding. A `>= 3 mentions` floor was
+        # tried first and was **my invention, not a requirement**: it embedded 42 of 225 entities and
+        # would have made any node search silently miss four out of five. Dial back later if the
+        # disk or the noise says to; do not start there.
+        entities: dict[str, list[dict[str, Any]]] = {}
+        for label in ("Place", "Organization", "Product"):
+            entities[label] = _fetch(
+                conn,
+                f"MATCH (e:{label}) WHERE e.emb_profile IS NULL "
+                "RETURN e.key AS key, e.display_name AS display_name, "
+                f"       '{label}' AS kind, coalesce(e.mention_count, 0) AS mentions, "
+                "       e.platforms AS platforms, e.first_seen_utc AS first_seen "
+                "LIMIT $n",
+                {"n": limit},
+            )
+
+        written = {"Correspondent": 0, "Thread": 0, "Place": 0, "Organization": 0, "Product": 0}
+        bundles = [
+            ("Correspondent", correspondents, profile_text_correspondent),
+            ("Thread", threads, profile_text_thread),
+        ] + [
+            (label, rows, profile_text_entity) for label, rows in entities.items()
+        ]
+        for label, rows, compose in bundles:
+            if not rows:
+                continue
+            texts = [compose(row)[:2000] for row in rows]
+            vectors = _embed(texts)
+            payload = [
+                {"key": row["key"], "emb": vector}
+                for row, vector in zip(rows, vectors)
+            ]
+            # **One `UNWIND` per label, not one `execute` per node** — the measured lesson
+            # from `flush_embeddings`: a per-node write is ~35x slower on this engine.
+            conn.cursor().execute(
+                f"UNWIND $rows AS row MATCH (n:{label} {{key: row.key}}) "
+                "SET n.emb_profile = row.emb",
+                {"rows": payload},
+            )
+            written[label] = len(payload)
+        conn.commit()
+
+        remaining_correspondents = (
+            _scalar(
+                conn,
+                "MATCH (:Thread)-[:WITH]->(c:Correspondent) WHERE c.emb_profile IS NULL "
+                "RETURN count(DISTINCT c) AS n",
+            ) or 0
+        )
+        remaining_threads = _scalar(
+            conn,
+            "MATCH (t:Thread) WHERE t.emb_profile IS NULL "
+            "AND (t)<-[:IN]-(:Message) RETURN count(DISTINCT t) AS n",
+        ) or 0
+        remaining_entities = sum(
+            _scalar(
+                conn,
+                f"MATCH (e:{label}) WHERE e.emb_profile IS NULL RETURN count(e) AS n",
+            ) or 0
+            for label in ("Place", "Organization", "Product")
+        )
+        remaining = remaining_correspondents + remaining_threads + remaining_entities
+
+    return {
+        "embedded_correspondents": written["Correspondent"],
+        "embedded_threads": written["Thread"],
+        "embedded_entities": (
+            written["Place"] + written["Organization"] + written["Product"]
+        ),
+        "embedded": sum(written.values()),
         "remaining": remaining,
         "done": remaining == 0,
     }
@@ -1826,6 +2155,7 @@ def search_vector(
             "ORDER BY score DESC",
             params,
         )
+        context = _message_context(conn, [row["key"] for row in rows])
 
     body_hits = [
         {
@@ -1838,6 +2168,10 @@ def search_vector(
             "snippet": (row["body"] or "")[:200],
             "score": row.get("score"),
             "match": "body",
+            # Same shape as `search_fulltext`, because a mode switch must not rearrange
+            # what the model is told about a hit.
+            "node": "Message",
+            **context.get(row["key"], {}),
         }
         for row in rows
     ]
@@ -2519,6 +2853,11 @@ def _register_all() -> None:
         (search_vector, Access.READ),
         (embed_status, Access.READ),
         (embed_messages, Access.WRITE),
+        # **Registered 2026-12-02.** It existed and was reachable only from Python: no tool, no
+        # MCP binding, no UI button. The Utilities Embed button now calls it directly through
+        # the router, and this entry is what lets an MCP write key and any other surface do the
+        # same. Without it, "embed everything" was true only if you had run a script by hand.
+        (embed_profiles, Access.WRITE),
         (flush_embeddings, Access.DESTRUCTIVE),
         (screen_body, Access.READ),
         (message_view, Access.READ),
@@ -2553,6 +2892,25 @@ _register_all()
 from relate_comms.query import run_cypher_template as _raw_run_cypher_template  # noqa: E402
 
 
+# **Flat argument names.** Almost every slot can be advertised under its own name, but three
+# cannot:
+#
+#   `from` / `to`  — Python keywords, so they are not valid parameter names at all
+#   `name`         — would shadow nothing, but `date_from`/`date_to` read better than `from`
+#
+# The mapping is applied in both directions: the signature advertises the outer name, and `call`
+# turns it back into the slot the template declares. A template still declares `from`/`to`; only
+# the *model-facing* name differs.
+_FLAT_ALIASES = {"from": "date_from", "to": "date_to"}
+_FLAT_TO_SLOT = {v: k for k, v in _FLAT_ALIASES.items()}
+
+
+# **Every slot name across the template set.** Populated by `_run_cypher_template_registered`.
+# Flat arguments advertise these as siblings of `template`; `_non_slot` uses the same list to
+# avoid passing a slot twice.
+_SLOT_NAMES: list[str] = []
+
+
 def _run_cypher_template_registered():
     """`run_cypher_template`, wrapped so a template refusal is a `ToolError` to every surface.
 
@@ -2580,8 +2938,15 @@ def _run_cypher_template_registered():
         suffix = f"({', '.join(slots)})" if slots else "()"
         return f"{entry['id']}{suffix}: {entry['about']}"
 
+    # **Every slot name in the whole template set, module-wide.** Flat arguments need it in two
+    # places: the signature (to advertise them) and `_non_slot` (to stop a slot being passed
+    # twice). A set rather than a list because it is only ever a membership test.
+    global _SLOT_NAMES
+    _SLOT_NAMES = sorted({s for t in tpl_module.TEMPLATES for s in (t.get("slots") or {})})
+
     TemplateId = Literal[tuple(_label(t) for t in tpl_module.TEMPLATES)]  # type: ignore[valid-type]
     ID_TO_LABEL = {t["id"]: _label(t) for t in tpl_module.TEMPLATES}
+    _ALL_SLOTS = _SLOT_NAMES
 
     def call(template, params=None, **kwargs):
         # Accept the labelled form the schema advertises (`id(slots): about`), the bare
@@ -2590,8 +2955,23 @@ def _run_cypher_template_registered():
         for sep in (":", "("):
             if sep in name:
                 name = name.split(sep, 1)[0].strip()
+        # **Flat slots are repacked here.** The schema advertises every slot as a sibling of
+        # `template` (`query=…`, `person=…`) because a 4B cannot reliably emit a nested object;
+        # measured 2026-12-02 it sent `{"name=find_messages_vehicles": "", …}` instead of
+        # `{"template": …, "params": {…}}`. A caller that still uses `params` keeps working:
+        # an explicit `params` wins, and flat keys only fill in what it does not name.
+        flat = {k: v for k, v in kwargs.items() if k in _SLOT_NAMES and v is not None}
+        # `date_from`/`date_to` are the advertised names for the `from`/`to` slots.
+        for outer, slot in _FLAT_TO_SLOT.items():
+            if kwargs.get(outer) is not None:
+                flat[slot] = kwargs[outer]
+        if flat:
+            merged = dict(flat)
+            if isinstance(params, dict):
+                merged.update(params)
+            params = merged
         try:
-            return _raw_run_cypher_template(name, params, **kwargs)
+            return _raw_run_cypher_template(name, params, **_non_slot(kwargs))
         except TemplateError as exc:
             raise ToolError(str(exc)) from exc
 
@@ -2602,14 +2982,56 @@ def _run_cypher_template_registered():
     # `"TemplateId"` and the schema builder cannot resolve it — the `enum` of template ids
     # silently disappeared from the tool schema, leaving `template` as an unconstrained
     # string, which is exactly the ambiguity the enum exists to remove.
-    call.__signature__ = inspect.signature(_raw_run_cypher_template).replace(  # type: ignore[attr-defined]
+    #
+    # **Every slot is a sibling parameter.** The signature the model sees is
+    # `(template, params=None, *, query=None, name=None, person=None, …)`, so the schema
+    # advertises `query` next to `template` rather than inside a nested object. See `call`.
+    _base = inspect.signature(_raw_run_cypher_template)
+    call.__signature__ = _base.replace(  # type: ignore[attr-defined]
         parameters=[
-            p.replace(annotation=TemplateId) if p.name == "template" else p
-            for p in inspect.signature(_raw_run_cypher_template).parameters.values()
+            *(
+                p.replace(annotation=TemplateId) if p.name == "template" else p
+                for p in _base.parameters.values()
+            ),
+            *(
+                inspect.Parameter(
+                    _FLAT_ALIASES.get(slot, slot),
+                    inspect.Parameter.KEYWORD_ONLY,
+                    default=None,
+                    annotation=str | None,
+                )
+                for slot in _ALL_SLOTS
+            ),
         ],
         return_annotation=inspect.Signature.empty,
     )
+
+    # **`params` keeps a description for callers that still nest.** Flat slots are the
+    # advertised path (`query` beside `template`), but a model or a client that sends
+    # `{"params": {"query": …}}` must not break — `call` merges the two.
+    call.__schema_override__ = {  # type: ignore[attr-defined]
+        "params": {
+            "type": "object",
+            "description": (
+                "Optional object form of the slots. Prefer the flat arguments — "
+                "each slot is its own argument (`query`, `name`, `person`, …)."
+            ),
+            "additionalProperties": {"type": "string"},
+        }
+    }
     return call
+
+
+def _non_slot(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The kwargs that are not template slots, so they reach the runner unchanged.
+
+    `limit`, `write_enabled` and anything a surface adds travel here; a slot value is consumed
+    by `call` and must not be passed twice.
+    """
+    return {
+        k: v for k, v in kwargs.items()
+        if (k not in _SLOT_NAMES and k not in _FLAT_TO_SLOT) or v is None
+    }
 
 
 register(Tool(

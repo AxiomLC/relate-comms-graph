@@ -349,14 +349,20 @@ def test_the_prompt_does_not_claim_a_person_label():
     assert ":Person" not in prompt
 
 
-def test_the_prompt_says_names_are_exact_not_fuzzy():
+def test_the_prompt_says_names_are_resolved_not_fuzzy():
     """Three turns wrote `{name: 'Zoom'}` against a `:Product` storing `display_name`.
     Templates lift `CONTAINS` + `lower()` into the slot, so what the model needs to know is
     how to fill a slot, not how the store names properties.
 
     **"Partial and case-insensitive" was the wrong contract and is gone.** A slot is a
     literal `toLower(display_name) CONTAINS $value`: a real spelling or a fragment of one
-    matches, a misspelling returns 0 rows. No template can match a typo.
+    matches.
+
+    **Amended 2026-12-02: a typo IS now matched, just not by the template.** After a literal
+    miss, `query._nearest_name` retries the name as a full-text `~1` term. The template still
+    does not fuzz — the substitution happens in the resolver, which either binds the real
+    spelling or raises with what was close. The prompt saying "a misspelling is 0 rows" became
+    false, and a wrong line in the prompt is worse than none.
 
     **Rewritten 2026-12-02: the rule is now name-vs-key, not "exact, not fuzzy".** The line the
     model actually needs is that a slot takes what the Viewer shows. A key (`organization:abc`)
@@ -365,7 +371,11 @@ def test_the_prompt_says_names_are_exact_not_fuzzy():
     """
     prompt = chat_module.SYSTEM_PROMPT.lower()
     assert "never a key" in prompt
-    assert "misspelling is 0" in prompt
+    # **The old line "a misspelling is 0 rows" is gone, and must not come back.** It is no longer
+    # true — `_nearest_name` resolves a near miss — and a prompt that states a false contract is
+    # worse than one that says nothing, because the model then reports 0 rows as missing data.
+    assert "misspelling is 0" not in prompt
+    assert "near miss is resolved" in prompt
     assert "case-insensitive" not in prompt
 
 

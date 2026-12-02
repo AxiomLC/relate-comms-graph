@@ -168,19 +168,19 @@ Every capability is a plain function in `relate_comms/tools.py`. Three surfaces 
 functions and differ only in policy:
 
 ```
-relate_comms/tools.py   REGISTRY — 21 tools
+relate_comms/tools.py   REGISTRY — 22 tools
         |
         +-- app/routers/*.py     the UI's HTTP routes
         +-- app/routers/chat.py  the AI chat: 4 read-only tools + platform filter
         +-- app/mcp/server.py    MCP: all 20 + two keys + a path rule
 ```
 
-**21 tools**, by access:
+**22 tools**, by access:
 
 | Access | Tools |
 |---|---|
-| **READ** | `graph_slice` `thread_arc` `search_fulltext` `search_vector` `search_messages` `message_view` `types_present` `evidence_counts` `kb` `embed_status` `screen_body` `run_cypher` `preview_ingest` `verify_ingest` |
-| **WRITE** | `embed_messages` `ingest` |
+| **READ** | `graph_slice` `thread_arc` `search_fulltext` `search_vector` `search_messages` `message_view` `types_present` `evidence_counts` `kb` `embed_status` `screen_body` `run_cypher` `run_cypher_template` `preview_ingest` `verify_ingest` |
+| **WRITE** | `embed_messages` `embed_profiles` `ingest` |
 | **DESTRUCTIVE** | `flush_embeddings` `truncate_store` `prune_spool` `delete_spool` |
 
 **Search has three modes, and they are different promises:**
@@ -189,6 +189,15 @@ relate_comms/tools.py   REGISTRY — 21 tools
 - **`vector`** — semantic. Needs an opt-in embed pass; "money I owe someone" finds
   *"been flat out with the remittance"*.
 - **`cypher`** — whatever you type, refused if it would write.
+
+**Both at once:** the `hybrid_messages` template fuses a BM25 list and a vector list by
+reciprocal rank **inside one statement**, then hops to the thread and person. See it:
+
+```
+python -m tools.hybrid_demo                 # BM25 vs vector vs fused, with timings
+python -m tools.search_bench --seed 7       # what the Viewer shows for fuzzy input
+python -m tools.mcp_eval --seed 7           # what an MCP client's model receives
+```
 
 **Both search modes also match names.** A person's name is in no message body, so
 `_name_matches()` substring-matches `Correspondent.display_name` and returns thread rows.
@@ -202,8 +211,8 @@ service to keep running. **Two keys** live in `store/profile/mcp.json`:
 
 | Key | Grants |
 |---|---|
-| `read_key` | 17 tools — **full read, zero write** |
-| `write_key` | 23 tools — read + write, including Cypher that can delete the graph |
+| `read_key` | 18 tools — **full read, zero write** |
+| `write_key` | 25 tools — read + write, including Cypher that can delete the graph |
 
 **Use `read_key` unless the agent must ingest.** It reads everything — every message,
 sender and entity, plus `run_cypher` for queries — but cannot modify or delete a row.

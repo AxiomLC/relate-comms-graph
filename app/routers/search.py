@@ -116,13 +116,39 @@ def flush_embeds(request: EmbedRequest) -> dict:
 
 @router.post("/embed")
 def embed(request: EmbedRequest) -> dict:
-    """Embed one batch of messages that have no vector yet.
+    """Embed one batch of everything that has no vector yet: messages **and nodes**.
 
     The UI calls this repeatedly until `done` is true, so a long backfill shows
     progress and can be stopped between batches. Deliberately **not** part of
     ingest: measured at ~3-42 msg/s depending on body length, so a large store is
     hours of work that must not block an ingest.
+
+    **Node embeds were never wired here.** `tools.embed_profiles` existed from 2026-12-02 and
+    only ever ran from a script, so an owner who pressed Embed got message vectors and no node
+    vectors — the entity/Correspondent/Thread vectors were shipped only if someone had run the
+    pass by hand. Both are done in one call now, and `done` is true only when *both* are.
+
+    Order matters: messages first, because they are the bulk and the longest job; the UI's
+    progress bar should not sit at 0% through 2,000 node embeds. A failure in the node pass does
+    not lose the message work — each pass commits before the next starts.
     """
-    return tools.embed_messages(
+    messages = tools.embed_messages(
         limit=request.limit, write_enabled=request.write_enabled,
     )
+    profiles = tools.embed_profiles(
+        limit=request.limit, write_enabled=request.write_enabled,
+    )
+    return {
+        # Message keys keep their old names so a stale client still reads them.
+        "embedded": messages["embedded"],
+        "skipped": messages["skipped"],
+        "remaining": messages["remaining"],
+        # The node pass, named explicitly rather than folded in — a caller that sees
+        # "embedded: 0" deserves to know whether nodes were done too.
+        "nodes_embedded": profiles["embedded"],
+        "nodes_embedded_correspondents": profiles["embedded_correspondents"],
+        "nodes_embedded_threads": profiles["embedded_threads"],
+        "nodes_embedded_entities": profiles["embedded_entities"],
+        "nodes_remaining": profiles["remaining"],
+        "done": messages["done"] and profiles["done"],
+    }

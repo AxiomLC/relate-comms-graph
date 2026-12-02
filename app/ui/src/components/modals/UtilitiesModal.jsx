@@ -93,15 +93,19 @@ export default function UtilitiesModal({ onClose, onChanged }) {
           break;
         }
         const result = await api.embed({ limit: 5000, writeEnabled: true });
-        total += result.embedded || 0;
+        const nodes = result.nodes_embedded || 0;
+        total += (result.embedded || 0) + nodes;
         skipped += result.skipped || 0;
         setEmbedLog((prev) => [
           ...prev,
-          `batch: ${result.embedded} embedded · ${result.skipped} skipped ` +
-            `· ${result.remaining} remaining`,
+          `batch: ${result.embedded} messages · ${nodes} nodes embedded ` +
+            `· ${result.skipped} screened · ${result.remaining + (result.nodes_remaining || 0)} left`,
         ]);
         await refreshEmbed();
-        if (result.done || (!result.embedded && !result.skipped)) break;
+        // **Both passes have to be finished before the loop stops.** `embedded` is message-only,
+        // so testing it alone exited on the first batch once messages were done — the node pass
+        // was wired and never reached (found 2026-12-02).
+        if (result.done || (!result.embedded && !nodes && !result.skipped)) break;
       }
       setEmbedLog((prev) => [
         ...prev,

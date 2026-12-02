@@ -348,3 +348,148 @@ def test_embed_status_counts_skipped_separately(store):
     assert status["skipped"] == 0
     assert status["missing"] == 1
     assert status["ready"] is False
+
+
+# ------------------------------------------------------------------ L2 profiles
+
+def test_the_vector_index_ddl_closes_every_brace():
+    """**The bug a bare `except: pass` hid for the life of the feature.** `ensure_vector_index`
+    and `ensure_profile_indexes` both ended a *plain* string with `}}` — which outside an
+    f-string is one `}` — so the emitted Cypher was one brace short, the engine answered
+    `parse error: expected RightBrace`, and the swallow meant the index was never created.
+    `msg_emb` existed only because another path made it; the profile indexes never did, and
+    every search against them returned nothing while claiming success.
+
+    Asserted on the string, because the failure mode is silence and only a parse proves it.
+    """
+    ddl = tools._vector_index_ddl("idx", "Correspondent", "emb_profile")
+    assert ddl.count("{") == ddl.count("}"), f"unbalanced braces: {ddl}"
+    assert ddl.rstrip().endswith("}}"), ddl
+
+
+def test_ensure_vector_index_actually_creates_the_index(store):
+    """The end-to-end proof, not just the string: run the DDL and look for the index."""
+    with tools._session(read_only=False) as conn:
+        tools.ensure_vector_index(conn)
+    names = {i["name"] for i in tools.run_cypher("SHOW INDEXES")["rows"]}
+    assert "msg_emb" in names, "the DDL was swallowed again"
+
+
+def test_ensure_profile_indexes_creates_one_per_label(store):
+    with tools._session(read_only=False) as conn:
+        tools.ensure_profile_indexes(conn)
+    names = {i["name"] for i in tools.run_cypher("SHOW INDEXES")["rows"]}
+    for name, _label, _prop in tools.PROFILE_INDEXES:
+        assert name in names, f"{name} was not created"
+
+
+def test_a_correspondent_profile_names_what_the_node_is(store):
+    """A name embeds to nothing useful — every two-word human name is close to every other.
+    The profile says platforms, thread count and recency, which is what makes a person
+    separable from another person.
+    """
+    text = tools.profile_text_correspondent({
+        "display_name": "Keiran Armstrong", "platforms": ["messenger", "whatsapp"],
+        "threads": 34, "last": "2026-08-24T09:00:00Z",
+    })
+    assert text.startswith("Keiran Armstrong")
+    assert "messenger, whatsapp" in text
+    assert "34 threads" in text
+    assert "2026-08-24" in text
+    assert len(text) < 200, "a profile is a phrase, not a document"
+
+
+def test_a_thread_profile_carries_its_people(store):
+    """`Eric McLaughlin; 09-01-2025->` embeds as a name and a date; the question is usually
+    about the person, so the person is spelled out.
+    """
+    text = tools.profile_text_thread({
+        "title": "Eric McLaughlin; 09-01-2025->", "people": ["Eric McLaughlin"],
+        "platform": "telegram", "messages": 12,
+    })
+    assert "with Eric McLaughlin" in text
+    assert "12 messages" in text
+
+
+def test_embed_profiles_needs_write_access(store):
+    with pytest.raises(tools.ToolError):
+        tools.embed_profiles(write_enabled=False)
+
+
+def test_embed_profiles_only_embeds_nodes_with_a_conversation(store, monkeypatch):
+    """**Opt-in by a worth-ranking rule** (`Scratch §2`): a Correspondent with no thread and
+    a Thread with no message would embed as a bare name and rank as noise. They are skipped
+    by the query, not screened afterwards.
+    """
+    chat = _chat("telegram", "c1", "Alicia Moreno", ("Alicia Moreno", "Mark Jones"))
+    _write(store, IngestResult(
+        platform="telegram", export_path="fixture", chats=[chat],
+        messages=[_message(chat, 0, "Alicia Moreno", "the trial starts Tuesday")],
+    ))
+    monkeypatch.setattr(tools, "_embed", lambda texts: [[0.5] * 768 for _ in texts])
+
+    first = tools.embed_profiles(write_enabled=True)
+    assert first["embedded"] >= 1
+    assert first["done"] is True, first
+
+    # **Idempotent**: a second pass finds nothing new, so it embeds nothing.
+    second = tools.embed_profiles(write_enabled=True)
+    assert second["embedded"] == 0, "the pass re-embedded what it had already done"
+
+
+def test_an_entity_profile_names_its_kind(store):
+    """**The whole reason node embeds exist over a name match.** `AI` is both a Place and an
+    Organization in the real store; embedding the bare name makes the two vectors identical, so
+    a question cannot tell them apart. The kind is in the string.
+
+    **And the counts are not.** Measured 2026-12-02: `17 mentions` and a first-seen date were in
+    the composed string at first and were removed — they are non-vector meta that already lives
+    on the node, and a number inside an embedding is a poor number and no meaning. Platforms stay
+    because `"sms, messenger"` reads as words a person would say.
+    """
+    place = tools.profile_text_entity({
+        "display_name": "AI", "kind": "Place", "mentions": 54, "platforms": ["email"],
+    })
+    org = tools.profile_text_entity({
+        "display_name": "AI", "kind": "Organization", "mentions": 57, "platforms": ["email"],
+    })
+    assert place != org, "a Place and an Organization with the same name embed alike"
+    assert "Place" in place and "Organization" in org
+    assert "email" in place
+    assert "54" not in place and "mentions" not in place, (
+        "a count in the embedded text is non-vector meta; it belongs on the node"
+    )
+
+
+def test_every_node_is_embedded_whatever_its_mention_count(store, monkeypatch):
+    """**The ≥3-mention floor was my invention and is gone (2026-12-02).** The owner's model is
+    that a node may be single-mention, multi-mention or multi-platform, and all three are worth
+    finding; a floor embedded 42 of 225 entities and would have made node search silently miss
+    four in five.
+    """
+    monkeypatch.setattr(tools, "_embed", lambda texts: [[0.5] * 768 for _ in texts])
+    result = tools.embed_profiles(write_enabled=True)
+    assert result["done"] is True
+    # The fixture store's entities are single-mention; they must still be embedded.
+    assert tools.ENTITY_PROFILE_MIN_MENTIONS == 0
+
+
+def test_the_edge_direction_used_by_the_profile_query_is_the_real_one(store):
+    """**Measured while building L2.** The profile query first walked
+    `(Correspondent)-[:WITH]->(Thread)` and embedded zero of 168 people: `writer.py` MERGEs
+    `(t)-[:WITH]->(c)`, so the reverse direction matched nothing and raised nothing. A
+    0-row read is indistinguishable from "there are no people", which is why this is pinned.
+    """
+    chat = _chat("telegram", "c1", "Alicia Moreno", ("Alicia Moreno", "Mark Jones"))
+    _write(store, IngestResult(
+        platform="telegram", export_path="fixture", chats=[chat],
+        messages=[_message(chat, 0, "Alicia Moreno", "hello there")],
+    ))
+    forward = tools.run_cypher(
+        "MATCH (t:Thread)-[:WITH]->(c:Correspondent) RETURN count(*) AS n"
+    )["rows"][0]["n"]
+    backward = tools.run_cypher(
+        "MATCH (c:Correspondent)-[:WITH]->(t:Thread) RETURN count(*) AS n"
+    )["rows"][0]["n"]
+    assert forward >= 1
+    assert backward == 0, "the direction changed; fix embed_profiles, not this test"

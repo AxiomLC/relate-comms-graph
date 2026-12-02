@@ -123,7 +123,7 @@ compiled into the bundle.
 ## 3. Schema and the tool layer
 
 **Moved to [`SCHEMA.md`](SCHEMA.md)** — the store's data model (every node and edge type,
-the property rules, the locked thread-title format) and the 21-tool registry with its three
+the property rules, the locked thread-title format) and the 22-tool registry with its three
 bindings.
 
 That file is the one to read before writing a query or adding a tool. This one covers the
@@ -516,12 +516,12 @@ The owner copies one into their client config, which passes it as `RELATE_MCP_KE
 | Key presented | Result |
 |---|---|
 | none | **refuses to start** |
-| `read_key` | 17 tools — **full read, zero write** |
-| `write_key` | 23 tools — read + write |
+| `read_key` | 18 tools — **full read, zero write** |
+| `write_key` | 25 tools — read + write |
 
 **`read_key` is full read, not limited access.** It grants every read tool including
 `run_cypher`, so an agent can query every message body, sender, entity and timestamp in the
-graph. "17 tools" is not a restriction on *content* — it is a restriction on *writing*. The
+graph. "18 tools" is not a restriction on *content* — it is a restriction on *writing*. The
 write half it withholds is exactly `CREATE` / `MERGE` / `SET` / `REMOVE` / `DELETE` /
 `DETACH DELETE` / `DROP`, plus `ingest`, `embed_messages`, `flush_embeddings`,
 `truncate_store`, `prune_spool` and `delete_spool`.
@@ -588,7 +588,7 @@ current.
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, per-platform export steps, chat model, MCP keys, weekly refresh, porting off Relate |
 | [`TECHREADME.md`](TECHREADME.md) | this file — the pipeline, the modules, the invariants |
-| [`SCHEMA.md`](SCHEMA.md) | the store.s data model and the 21-tool registry |
+| [`SCHEMA.md`](SCHEMA.md) | the store.s data model and the 22-tool registry |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 | [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
 
