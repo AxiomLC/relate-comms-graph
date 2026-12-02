@@ -259,7 +259,7 @@ a speed bump.
 
 ### The chat surface
 
-`_CHAT_TOOLS` is **4** pinnable tools (`kb`, `search_vector`, `search_fulltext`, `run_query`)
+`_CHAT_TOOLS` is **4** pinnable tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher_template`)
 because a local model given overlapping options picks the wrong one. `run_cypher` is **not**
 pinnable: under `-auto-` it is appended per turn, only for a model `models.cypher_capable`
 says can write it. **The chat is read-only, permanently** — there is no write toggle to flip

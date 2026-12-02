@@ -2546,22 +2546,22 @@ def _register_all() -> None:
 
 _register_all()
 
-# **`run_query` is imported and registered after this module's body finishes.** It has to be:
+# **`run_cypher_template` is imported and registered after this module's body finishes.** It has to be:
 # `relate_comms.query` imports `run_cypher` from here, so touching it *during* `_register_all()`
 # finds a half-built module and raises ImportError. Importing at the end means `query` can
-# import this module normally, and `tools.run_query` still resolves for every caller.
-from relate_comms.query import run_query as _raw_run_query  # noqa: E402
+# import this module normally, and `tools.run_cypher_template` still resolves for every caller.
+from relate_comms.query import run_cypher_template as _raw_run_cypher_template  # noqa: E402
 
 
-def _run_query_registered():
-    """`run_query`, wrapped so a template refusal is a `ToolError` to every surface.
+def _run_cypher_template_registered():
+    """`run_cypher_template`, wrapped so a template refusal is a `ToolError` to every surface.
 
     `relate_comms.query` raises `TemplateError` because it must not import this module at
     load time. The chat's `_call_tool` and MCP's error handling both know only `ToolError`, so
     the translation happens here, once, at the boundary — not in every caller.
 
-    The raw function is bound under a **different name** (`_raw_run_query`) because the module
-    attribute is reassigned to this wrapper below; closing over `run_query` and then rebinding
+    The raw function is bound under a **different name** (`_raw_run_cypher_template`) because the module
+    attribute is reassigned to this wrapper below; closing over `run_cypher_template` and then rebinding
     it made the wrapper call itself until the stack blew.
     """
     from relate_comms import templates as tpl_module
@@ -2591,21 +2591,21 @@ def _run_query_registered():
             if sep in name:
                 name = name.split(sep, 1)[0].strip()
         try:
-            return _raw_run_query(name, params, **kwargs)
+            return _raw_run_cypher_template(name, params, **kwargs)
         except TemplateError as exc:
             raise ToolError(str(exc)) from exc
 
-    call.__name__ = "run_query"
-    call.__doc__ = (_raw_run_query.__doc__ or "").strip()
+    call.__name__ = "run_cypher_template"
+    call.__doc__ = (_raw_run_cypher_template.__doc__ or "").strip()
     # **The annotations are set as real objects, not left as strings.** `query.py` uses
     # `from __future__ import annotations`, so its `TemplateId` annotation is the string
     # `"TemplateId"` and the schema builder cannot resolve it — the `enum` of template ids
     # silently disappeared from the tool schema, leaving `template` as an unconstrained
     # string, which is exactly the ambiguity the enum exists to remove.
-    call.__signature__ = inspect.signature(_raw_run_query).replace(  # type: ignore[attr-defined]
+    call.__signature__ = inspect.signature(_raw_run_cypher_template).replace(  # type: ignore[attr-defined]
         parameters=[
             p.replace(annotation=TemplateId) if p.name == "template" else p
-            for p in inspect.signature(_raw_run_query).parameters.values()
+            for p in inspect.signature(_raw_run_cypher_template).parameters.values()
         ],
         return_annotation=inspect.Signature.empty,
     )
@@ -2613,14 +2613,14 @@ def _run_query_registered():
 
 
 register(Tool(
-    name="run_query",
-    fn=_run_query_registered(),
+    name="run_cypher_template",
+    fn=_run_cypher_template_registered(),
     access=Access.READ,
-    description=(_raw_run_query.__doc__ or "").strip(),
+    description=(_raw_run_cypher_template.__doc__ or "").strip(),
 ))
 
-# **The module attribute is the wrapped one.** `from relate_comms import tools; tools.run_query`
-# must behave identically to `tools.REGISTRY['run_query'].fn` — otherwise the same call raises
+# **The module attribute is the wrapped one.** `from relate_comms import tools; tools.run_cypher_template`
+# must behave identically to `tools.REGISTRY['run_cypher_template'].fn` — otherwise the same call raises
 # `TemplateError` from one path and `ToolError` from the other, and `chat._call_tool` (which
 # looks the tool up in the registry) would not catch it at all.
-run_query = REGISTRY["run_query"].fn
+run_cypher_template = REGISTRY["run_cypher_template"].fn

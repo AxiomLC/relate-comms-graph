@@ -73,7 +73,7 @@ def test_every_declared_slot_appears_in_the_cypher():
 
 
 def test_the_limit_slot_is_always_available():
-    """Every template may use `$limit` — `run_query` always binds it."""
+    """Every template may use `$limit` — `run_cypher_template` always binds it."""
     for entry in tpl.TEMPLATES:
         if "$limit" in entry["cypher"]:
             assert "limit" not in (entry.get("slots") or {}), (
@@ -205,7 +205,7 @@ def test_entity_slots_lower_case_and_trim_but_do_not_rewrite():
 
 def test_an_unknown_template_names_the_alternatives():
     with pytest.raises(Exception) as caught:
-        query.run_query("no_such_template")
+        query.run_cypher_template("no_such_template")
     message = str(caught.value)
     assert "no_such_template" in message
     assert "find_person" in message  # so the model can correct itself on the same turn
@@ -213,7 +213,7 @@ def test_an_unknown_template_names_the_alternatives():
 
 def test_a_missing_slot_names_the_slot_and_its_kind():
     with pytest.raises(Exception) as caught:
-        query.run_query("threads_with_person", {})
+        query.run_cypher_template("threads_with_person", {})
     message = str(caught.value)
     assert "person" in message
     assert "needs" in message
@@ -222,7 +222,7 @@ def test_a_missing_slot_names_the_slot_and_its_kind():
 def test_an_undeclared_slot_is_refused_not_ignored():
     """A silently ignored argument is how a wrong answer looks like a right one."""
     with pytest.raises(Exception) as caught:
-        query.run_query("threads_with_person", {"person": "x", "limit": 5, "bogus": 1})
+        query.run_cypher_template("threads_with_person", {"person": "x", "limit": 5, "bogus": 1})
     assert "bogus" in str(caught.value)
 
 
@@ -230,37 +230,68 @@ def test_limit_cannot_exceed_top_n():
     """The answer pass has ~8k total; a 200-row result truncates the system prompt."""
     import inspect
 
-    default = inspect.signature(query.run_query).parameters["limit"].default
+    default = inspect.signature(query.run_cypher_template).parameters["limit"].default
     assert default == tpl.TOP_N
     assert tpl.TOP_N <= 10
 
 
 def test_a_bad_date_is_refused_with_the_expected_format():
     with pytest.raises(Exception) as caught:
-        query.run_query("messages_in_range", {"from": "last tuesday", "to": "2027-01-01"})
+        query.run_cypher_template("messages_in_range", {"from": "last tuesday", "to": "2027-01-01"})
     message = str(caught.value)
     assert "YYYY-MM-DD" in message
 
 
-def test_a_thread_title_is_refused_and_the_key_offered(store):
-    """**Measured 2026-12-01 14:55.** The model passed a thread *title* into a thread slot.
-    The template matched nothing, so it returned 0 rows — and the model then explained the
-    silence with an invented claim (":MENTIONS does not exist"). A 0-row result cannot be
-    told apart from a mistake, so a wrong key never reaches one; the refusal names the key.
+def test_a_thread_title_is_resolved_to_its_key(store):
+    """**Measured 2026-12-01 14:55, corrected 2026-12-02.** The model passed a thread *title*
+    into a thread slot and the template matched nothing, so it returned 0 rows — and the model
+    then explained the silence with an invented claim (":MENTIONS does not exist"). A 0-row
+    result cannot be told apart from a mistake, so the title is turned into the key it names
+    rather than refused: an exact title is unambiguous, and refusing it bought a retry.
     """
     key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k, t.title AS t LIMIT 1")["rows"][0]
 
+    result = query.run_cypher_template("thread_detail", {"thread": key["t"]})
+    assert result["slots"]["thread"] == key["k"], "the title was not resolved to its key"
+
+
+def test_a_title_without_its_arrow_is_still_resolved(store):
+    """**Measured 2026-12-02 07:24.** The model dropped the `->` from `Eric McLaughlin;
+    09-01-2025->` — the marker that says the thread spans more than one day — and the exact
+    match refused a title that was otherwise verbatim. A prefix of a real title is a title.
+    """
+    rows = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k, t.title AS t")["rows"]
+    arrowed = [r for r in rows if r["t"].endswith("->")]
+    if not arrowed:
+        pytest.skip("the fixture store has no multi-day thread title")
+    key = arrowed[0]
+    stripped = key["t"].removesuffix("->")
+
+    result = query.run_cypher_template("thread_detail", {"thread": stripped})
+    assert result["slots"]["thread"] == key["k"]
+
+
+def test_an_ambiguous_title_is_refused_and_the_keys_offered(store):
+    """Two threads sharing a title is the one case a title cannot be resolved, so it is refused
+    with every key it could mean rather than guessed."""
+    rows = tools.run_cypher(
+        "MATCH (t:Thread) RETURN t.title AS t, collect(t.key) AS keys"
+    )["rows"]
+    shared = [r for r in rows if len(r["keys"]) > 1]
+    if not shared:
+        pytest.skip("the fixture store has no two threads sharing a title")
+
     with pytest.raises(Exception) as caught:
-        query.run_query("thread_detail", {"thread": key["t"]})
+        query.run_cypher_template("thread_detail", {"thread": shared[0]["t"]})
     message = str(caught.value)
     assert "is a thread title, not a key" in message
-    assert key["k"] in message
+    assert shared[0]["keys"][0] in message
 
 
 def test_a_wrong_thread_key_is_refused_with_an_example_key(store):
     """The generic miss, when the string is not a title either."""
     with pytest.raises(Exception) as caught:
-        query.run_query("thread_detail", {"thread": "a ledger that has never been drawn"})
+        query.run_cypher_template("thread_detail", {"thread": "a ledger that has never been drawn"})
     message = str(caught.value)
     assert "no thread with key" in message
     # The shape is named, so a model that has never seen a key can still build one.
@@ -270,7 +301,7 @@ def test_a_wrong_thread_key_is_refused_with_an_example_key(store):
 def test_a_real_thread_key_is_accepted(store):
     """The check must not refuse the happy path — it runs before every thread template."""
     key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k LIMIT 1")["rows"][0]["k"]
-    result = query.run_query("thread_detail", {"thread": key})
+    result = query.run_cypher_template("thread_detail", {"thread": key})
     assert result["template"] == "thread_detail"
 
 
@@ -280,7 +311,7 @@ def test_min_platforms_below_two_is_refused():
     spanning platforms."""
     for bad in (0, -3):
         with pytest.raises(Exception) as caught:
-            query.run_query("cross_platform_entities", {"min_platforms": bad})
+            query.run_cypher_template("cross_platform_entities", {"min_platforms": bad})
         assert "2 or more" in str(caught.value)
 
 

@@ -20,8 +20,15 @@ that. Run it by hand before a release, or after changing search:
     python -m tools.search_bench --per-kind 4 --seed 7
 
 **Deliberately not here: raw Cypher.** It answers questions no template covers and never
-feeds the Viewer's result list, so it measures a different thing. `run_query` *is* included,
-with a typo, because that path does feed the pane and it is the one that broke on 2026-12-01.
+feeds the Viewer's result list, so it measures a different thing. `run_cypher_template` *is* included,
+because that path does feed the pane — but with an **exact** name only.
+
+**A template slot is exact, and the bench must not pretend otherwise.** `find_entity` and
+`find_person` are a literal `toLower(display_name) CONTAINS $value`: they tolerate a fragment
+taken from the real spelling (`dubl` inside `Dublin`), never a corrupted one. Running a
+dropped letter through them returned 0 rows on every kind and was read twice as a search
+defect. It is not one — Relate 1.5.0 ships no string-distance function, so no template could
+match a typo. Fuzzy matching is the job of the BM25 and vector modes above.
 
 Output: a printed table, and one JSON line per trial appended to
 `store/profile/search_bench.jsonl` with the full hits so a failure can be read later.
@@ -112,7 +119,7 @@ def _trial(kind: str, mutation: str, query: str, mode: str) -> dict[str, Any]:
         elif mode == "vector":
             result = tools.search_vector(query, limit=10)
         else:
-            result = tools.run_query(mode, {"entity": query})
+            result = tools.run_cypher_template(mode, {"entity": query})
     except tools.ToolError as exc:
         error = str(exc)
     ms = (time.perf_counter() - started) * 1000
@@ -121,13 +128,14 @@ def _trial(kind: str, mutation: str, query: str, mode: str) -> dict[str, Any]:
     # rows become pane rows and which of those can be opened.
     #
     # The name handed over must be the **tool** name, not the mode: `viewer_rows` filters
-    # on `ROW_TOOLS` (`search_vector` / `search_fulltext` / `run_cypher`). Passing "bm25"
+    # on `ROW_TOOLS` (`search_vector` / `search_fulltext` / `run_cypher_template`). Passing "bm25"
     # matched nothing and reported `openable: 0` for every trial — a measurement of this
     # script rather than of the pane, which is the one failure mode a benchmark cannot
-    # afford.
+    # afford. Passing a template id (`find_entity`) did the same thing, which is why the
+    # template path read `openable: 0/1` while its row carried `key: place:sofia`.
     call_name = {
         "bm25": "search_fulltext", "vector": "search_vector",
-    }.get(mode, mode)
+    }.get(mode, "run_cypher_template")
     shown = viewer_rows([{"name": call_name, "result": result}]) if not error else {
         "row": False, "count": 0, "keys": [], "openable": 0,
     }
@@ -135,10 +143,23 @@ def _trial(kind: str, mutation: str, query: str, mode: str) -> dict[str, Any]:
     hits = result.get("hits") or []
     # Where the asked-for node landed, if it did. A node at position 7 is a different
     # result from position 1, and node-first ordering is exactly what this measures.
-    rank = next(
-        (i for i, h in enumerate(hits, 1) if h.get("match") == "node"),
-        None,
-    )
+    #
+    # **`run_cypher_template` returns `rows`, not `hits`.** Scanning `hits` for every mode made the
+    # template path report `rank=None` on a query that returned the right node — `Sofia`
+    # came back with `count: 1` and still scored 0/1. The template's own row shape is the
+    # name in `name`, which is what `find_entity`/`find_person` return.
+    if mode == "bm25" or mode == "vector":
+        rank = next(
+            (i for i, h in enumerate(hits, 1) if h.get("match") == "node"),
+            None,
+        )
+    else:
+        rows = result.get("rows") or []
+        rank = next(
+            (i for i, r in enumerate(rows, 1) if (r.get("name") or "").casefold()
+             == query.casefold()),
+            None,
+        )
 
     return {
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -184,15 +205,16 @@ def main(argv: list[str] | None = None) -> int:
                 for mode in modes:
                     trials.append(_trial(kind, mutation, query, mode))
 
-    # **The template path too, because it feeds the same pane.** A typo'd name through
-    # `run_query` is what returned 0 rows on 2026-12-01 and sent the model into a made-up
-    # explanation. One call per entity kind, using the typo form only.
+    # **The template path, with the exact name — the contract the slot actually has.**
+    # `run_cypher_template` feeds the Viewer, so it belongs here; but a template slot is a literal
+    # `CONTAINS` and a typo is 0 rows by design, not a failure. Measuring `drop_letter` here
+    # measured the benchmark, not the search: 0/3 on every seed, read as a defect twice.
+    # Fuzzy spelling is covered by the BM25 and vector modes.
     for kind in ("Product", "Organization", "Place"):
         names = _sample(kind, "display_name", 1, rng)
         if not names:
             continue
-        typo = fuzz.drop_letter(names[0], rng)
-        trials.append(_trial(kind, "typo", typo or names[0], "find_entity"))
+        trials.append(_trial(kind, "exact", names[0], "find_entity"))
 
     out = paths.profile_dir() / "search_bench.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -206,22 +228,40 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _print_summary(trials: list[dict[str, Any]], seed: int) -> None:
-    """One line per kind and mode — the number an agent reads instead of the JSONL."""
+    """One line per kind and mode — the number an agent reads instead of the JSONL.
+
+    **The two counts answer different questions, and used to sit adjacent as `found` /
+    `openable` as though they were comparable.** They are not: `openable` is "did the pane get
+    a clickable row", and a *message* row is clickable because it opens its Thread, while
+    `node_hits` only counts rows tagged `match == "node"`. So on Organization 6/8 vs 8/8 was
+    the two typo trials returning message rows instead of a node — correct behaviour, read as
+    a ranking defect. The columns are renamed and defined here so the next reader is not
+    invited to subtract them.
+    """
     print(f"seed {seed} · {len(trials)} trials\n")
-    print(f"{'kind':15} {'mode':7} {'found':>7} {'rank=1':>7} {'openable':>9}  median")
+    print(f"{'kind':15} {'mode':12} {'node_hits':>9} {'node#1':>7} {'pane_rows':>9}  median")
     for kind in KINDS:
         for mode in ("bm25", "vector", "find_entity"):
             group = [t for t in trials if t["kind"] == kind and t["mode"] == mode]
             if not group:
                 continue
-            found = sum(1 for t in group if t["node_rank"])
+            node_hits = sum(1 for t in group if t["node_rank"])
             first = sum(1 for t in group if t["node_rank"] == 1)
-            openable = sum(1 for t in group if t["viewer"]["openable"])
+            pane_rows = sum(1 for t in group if t["viewer"]["openable"])
             median = sorted(t["ms"] for t in group)[len(group) // 2]
             print(
-                f"{kind:15} {mode:7} {found:>3}/{len(group):<3} {first:>3}/{len(group):<3} "
-                f"{openable:>4}/{len(group):<4} {median:6.0f} ms"
+                f"{kind:15} {mode:12} {node_hits:>5}/{len(group):<3} {first:>3}/{len(group):<3} "
+                f"{pane_rows:>5}/{len(group):<3} {median:6.0f} ms"
             )
+
+    print(
+        "\nnode_hits  a row tagged `match: node` was in the result — the node itself matched.\n"
+        "node#1     that node row was first (node results are ordered above message results).\n"
+        "pane_rows  the Viewer got a clickable row. **Not comparable to node_hits.** A message\n"
+        "           row is openable because it opens its Thread, so pane_rows can exceed\n"
+        "           node_hits: a typo matches the intact words as messages and the pane still\n"
+        "           fills. Only node_hits says the entity itself was found."
+    )
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ MODELS = (
 #
 # What it actually gates: whether `run_cypher` appears in the `-auto-` tool list at all
 # (`app/routers/chat.py`). It does **not** gate the pin, because the pin no longer exists:
-# the UI offers `run_query` (templates) only. `run_cypher` stays available to devs through
+# the UI offers `run_cypher_template` (templates) only. `run_cypher` stays available to devs through
 # MCP and through `-auto-` for a capable or unknown model.
 CYPHER_MODELS = ("lfm2.5:8b", "qwen3:8b")
 

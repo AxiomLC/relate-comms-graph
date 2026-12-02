@@ -14655,7 +14655,7 @@
     }),
     templates: () => request("/api/templates"),
     // A pre-written query by id, with its slots. Separate from `search` because it is a
-    // different tool (`run_query`), and the server validates the slot names.
+    // different tool (`run_cypher_template`), and the server validates the slot names.
     runQuery: (template, params) => request("/api/search/query", {
       method: "POST",
       body: JSON.stringify({ template, params: params || {} })
@@ -15912,7 +15912,7 @@
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
-  var ROW_TOOLS = /* @__PURE__ */ new Set(["run_query", "run_cypher"]);
+  var ROW_TOOLS = /* @__PURE__ */ new Set(["run_cypher_template", "run_cypher"]);
   var TOOL_PINS = [
     {
       value: "search_fulltext",
@@ -15927,7 +15927,7 @@
       target: "thread"
     },
     {
-      value: "run_query",
+      value: "run_cypher_template",
       label: "Cypher template",
       hint: "Structural question \u2014 the model picks a template, never writes Cypher",
       target: "row"
@@ -16054,7 +16054,7 @@
             if (only && wantsNode(text)) {
               onResults?.({ ...only, requestedBy: "heuristic" });
             } else {
-              const toolMode = fired.name === "run_query" ? "template" : fired.name === "run_cypher" ? "cypher" : fired.result?.mode === "vector" ? "vector" : "bm25";
+              const toolMode = fired.name === "run_cypher_template" ? "template" : fired.name === "run_cypher" ? "cypher" : fired.result?.mode === "vector" ? "vector" : "bm25";
               onResults?.({
                 kind: "results",
                 mode: toolMode,
@@ -16273,6 +16273,15 @@
   // app/ui/src/components/CommandBar.jsx
   var import_react8 = __toESM(require_react(), 1);
   var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+  var SLOT_HINTS = {
+    person: "a name as the data spells it \u2014 'Larry' matches, 'Lary' returns nothing",
+    entity: "a place, organisation or product name",
+    thread: "a thread key \u2014 telegram:9004711236, not the title",
+    from: "start date, YYYY-MM-DD",
+    to: "end date, YYYY-MM-DD",
+    platform: "whatsapp, telegram, email, messenger, linkedin, sms, outlook",
+    min_platforms: "how many platforms an entity must span"
+  };
   function CommandBar({
     onSearch,
     searchMode,
@@ -16311,7 +16320,7 @@
       if (!chosen) return;
       const missing = (chosen.slots || []).filter((s) => !String(slots[s] || "").trim());
       if (missing.length) return;
-      onSearch({ template: chosen.id, params: slots }, "run_query");
+      onSearch({ template: chosen.id, params: slots }, "run_cypher_template");
       setPicking(false);
     };
     const submit = () => {
@@ -16333,7 +16342,7 @@
       {
         key: "cypher",
         label: "cypher",
-        hint: "Raw read-only Cypher against the graph"
+        hint: "Raw read-only Cypher \u2014 or pick the template button beside it"
       }
     ];
     return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("header", { className: "titlebar", children: [
@@ -16358,7 +16367,7 @@
         {
           className: "searchbox",
           type: "search",
-          placeholder: searching ? "searching\u2026" : searchMode === "cypher" ? chosen ? `${chosen.id} \u2014 fill the fields` : "Pick a template, or type Cypher" : searchMode === "vector" ? "Describe what you are looking for\u2026" : "Search messages\u2026",
+          placeholder: searching ? "searching\u2026" : searchMode === "cypher" ? chosen ? `${chosen.id} \u2014 fill the fields` : "Pick a template \u2014 or type Cypher" : searchMode === "vector" ? "Word a name as a name \u2014 a typo still matches here" : "A name, or words you know are in a message\u2026",
           value: query,
           onChange: (event) => setQuery(event.target.value),
           onKeyDown: (event) => {
@@ -16404,6 +16413,7 @@
           {
             className: "chat-control",
             placeholder: slot,
+            title: SLOT_HINTS[slot] || `the ${slot} to look at`,
             value: slots[slot] || "",
             onChange: (e) => setSlots((s) => ({ ...s, [slot]: e.target.value }))
           },
@@ -20686,7 +20696,7 @@
       async (query, mode) => {
         setSearchBusy(true);
         const started = performance.now();
-        const isTemplate = mode === "run_query";
+        const isTemplate = mode === "run_cypher_template";
         const label = isTemplate ? "template" : mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
         try {
           const result = isTemplate ? await api.runQuery(query.template, query.params) : await api.search({
@@ -20704,7 +20714,7 @@
               kind: "results",
               mode: "template",
               query: query.template,
-              template: result.template,
+              template: result.template || query.template,
               rows: result.rows || [],
               count: result.count || 0,
               truncated: !!result.truncated
@@ -20732,14 +20742,17 @@
         } catch (err) {
           activity.push({
             source: "search",
-            text: `${label} \u201C${query}\u201D failed: ${err.message}`,
+            text: `${label} \u201C${isTemplate ? query.template : query}\u201D failed: ${err.message}`,
             ms: performance.now() - started,
             status: "error"
           });
           viewer.push({
             kind: "results",
-            mode,
-            query,
+            // **A template refusal names its template.** A refused slot is the one error the
+            // pane was reporting under the wrong heading: it fell through to `mode` — the
+            // local word `"run_cypher_template"` — which `ResultsView` reads as no mode at all.
+            mode: isTemplate ? query.template : mode,
+            query: isTemplate ? query.template : query,
             rows: [],
             count: 0,
             error: err.message

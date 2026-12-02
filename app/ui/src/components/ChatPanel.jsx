@@ -20,12 +20,12 @@ import { api } from "../lib/api.js";
 const SESSION_KEY = "relate.chat.session";
 const TRANSCRIPT_KEY = "relate.chat.transcript";
 
-// **The two tools whose result is `{rows}`, whichever one ran.** `run_query` returns the
+// **The two tools whose result is `{rows}`, whichever one ran.** `run_cypher_template` returns the
 // same shape `run_cypher` does (`query.py` spreads the `run_cypher` result and adds the
 // template), so the Viewer can render both. It used to be a `run_cypher`-only name check,
-// which meant every `run_query` turn — the whole structural pin — landed nothing in the
+// which meant every `run_cypher_template` turn — the whole structural pin — landed nothing in the
 // pane and fell through to no `onResults` call at all.
-const ROW_TOOLS = new Set(["run_query", "run_cypher"]);
+const ROW_TOOLS = new Set(["run_cypher_template", "run_cypher"]);
 
 // **The pins, and the rule behind them.** A pin narrows the tool list to one; the model
 // still writes the arguments. So a pin is only useful for a tool whose arguments the
@@ -35,14 +35,14 @@ const ROW_TOOLS = new Set(["run_query", "run_cypher"]);
 // call, and the chat allows one round. `search_messages` is absent because
 // `search_fulltext` supersedes it and two search pins side by side is a coin flip.
 //
-// **`run_cypher` was replaced by `run_query` on 2026-11-30 and this list did not follow.**
+// **`run_cypher` was replaced by `run_cypher_template` on 2026-11-30 and this list did not follow.**
 // The server swapped the tool, the dropdown kept the old value, and selecting it was a hard
 // 400 before any model call — which locked the panel. The value here must be a name in
 // `app/routers/chat.py::_CHAT_TOOLS`; anything else is a pin the server refuses outright.
 //
 // **`run_cypher` is deliberately not pinnable.** It is still offered to a capable model
 // under `-auto-` (`models.cypher_capable`), but a pin would freeze a weak model onto the
-// one tool it cannot use. `run_query` is the same structural power without that risk.
+// one tool it cannot use. `run_cypher_template` is the same structural power without that risk.
 //
 // `label` is what the user reads; `value` is the real tool name the server receives.
 //
@@ -63,7 +63,7 @@ const TOOL_PINS = [
     target: "thread",
   },
   {
-    value: "run_query",
+    value: "run_cypher_template",
     label: "Cypher template",
     hint: "Structural question — the model picks a template, never writes Cypher",
     target: "row",
@@ -75,7 +75,7 @@ const TOOL_PINS = [
 // zero rows and raises nothing, so a model that cannot write Cypher fails in a way that
 // looks like an empty store. Measured on this box 2026-11-30: `MATCH (p:Product {name:
 // 'Zoom'})` — the property is `display_name` — reported "nothing found" over data that
-// exists. `run_query` cannot fail that way: the label is in the template, so there is
+// exists. `run_cypher_template` cannot fail that way: the label is in the template, so there is
 // nothing left for the user to be warned about and the option is not a gamble.
 
 // `-auto-` is the escape hatch, and it sits last on purpose: the default reading order
@@ -271,7 +271,7 @@ export default function ChatPanel({
             onResults?.({ ...only, requestedBy: "heuristic" });
           } else {
             const toolMode =
-              fired.name === "run_query"
+              fired.name === "run_cypher_template"
                 ? "template"
                 : fired.name === "run_cypher"
                   ? "cypher"
@@ -326,7 +326,7 @@ export default function ChatPanel({
   // order is one fact, not two places to keep in step.
   const toolChoices = [...TOOL_PINS, AUTO_TOOL];
 
-  // **The Cypher pin is gone, so there is nothing left to warn about.** `run_query` cannot
+  // **The Cypher pin is gone, so there is nothing left to warn about.** `run_cypher_template` cannot
   // produce the failure the warning described: the model chooses a pre-written template
   // rather than writing a label, so a `:Product` `name` miss is impossible. Leaving the
   // warning wired to a value no longer in `TOOL_PINS` would be dead code that reads as a

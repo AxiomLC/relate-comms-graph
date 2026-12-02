@@ -1,6 +1,6 @@
 """Run a template by id: bind slots, validate them, cap the rows.
 
-`run_query` is the tool the chat calls instead of writing Cypher. Everything a model got wrong
+`run_cypher_template` is the tool the chat calls instead of writing Cypher. Everything a model got wrong
 when writing Cypher itself is impossible here: the labels are in the query, the properties are
 in the query, and the only free variables are slot values.
 
@@ -18,7 +18,7 @@ from relate_comms import templates as tpl
 from relate_comms.templates import TemplateError
 
 # **`tools` is imported inside the functions, not at module level.** `tools` imports this
-# module at the end of its own body (to register `run_query`), so a top-level
+# module at the end of its own body (to register `run_cypher_template`), so a top-level
 # `from relate_comms import tools` here creates a cycle that fails depending on which module
 # the caller imported first. Deferring the import costs nothing: Python caches the module, so
 # it is a dict lookup per call.
@@ -39,12 +39,32 @@ else:
 # What a slot's value must look like, checked before the query runs. `number`, `date`,
 # `platform` and `thread` are cheap to check exactly; `person` and `entity` cannot be — a name
 # is free text until the graph says otherwise — so they are normalised and left to match.
+#
+# **"Left to match" means a literal `CONTAINS`, not a fuzzy match.** `find_person` and
+# `find_entity` compare `toLower(display_name) CONTAINS $value`, so a fragment of the real
+# spelling matches (`dubl` in `Dublin`) and a misspelling never does (`dubln` returns 0 rows).
+# Full-text `~1` does fuzzy matching but a template slot is not a full-text query, so it is not
+# available here. The prompt and the tool description both say so, because a model told "typos
+# are fine" fills the slot with a corrupted name and then reports 0 rows as missing data.
 _KINDS = {"person", "entity", "thread", "date", "platform", "number"}
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+# **A key is refused in a name slot, and the refusal names what is on screen instead.** The
+# Viewer shows `display_name` / `title` (`tools.py` does `RETURN e.display_name AS label`), so a
+# user copying from the canvas has the right string; a model that has just read a `run_cypher`
+# row has the *key* (`organization:abc`) in front of it and would paste that. Measured
+# 2026-12-02: `ABC Corp` has the key `organization:abc` — not a substring of it — so a key in a
+# `CONTAINS` slot is 0 rows by construction, and the model explains the silence with a schema
+# claim. One regex plus one lookup turns that into a message that says which name to use.
+_KEY_SHAPE = re.compile(r"^[a-z][a-z0-9_]*:", re.IGNORECASE)
 
-def run_query(
+# A display name that is also a prefix character from an email signature. `• Federal` is a real
+# node in this store and ranks near the top of `top_entities`; it is never what a person meant.
+_NOT_A_NAME = re.compile(r"^[^\w\s]+")
+
+
+def run_cypher_template(
     template: TemplateId,
     params: dict[str, Any] | None = None,
     *,
@@ -55,7 +75,9 @@ def run_query(
 
     Each id in `template` is `name(slot)` followed by what it answers. Fill the slots in
     `params`; no slots means `params={}`. Ten rows max. If no id fits, say so — do not
-    approximate with the nearest. Names are partial and case-insensitive. 0 rows is a finding.
+    approximate with the nearest. A name slot takes the exact spelling, case-insensitive, or a
+    literal piece of it — a misspelling returns 0 rows, so pass the name the data spells. 0
+    rows is a finding.
     """
     found = tpl.TEMPLATE_BY_ID.get(template)
     if found is None:
@@ -103,16 +125,26 @@ def run_query(
 
     from relate_comms import tools as tools_module
 
-    # **A thread key is checked against the store before the query runs.** Measured
-    # 2026-12-01 14:55: the model passed a thread *title* (`"Eric McLaughlin; 09-01-2025->"`)
-    # instead of the key (`telegram:9004711236`), the template matched nothing, and it then
-    # explained the zero rows with an invented schema claim — ":MENTIONS does not exist". A
-    # 0-row result is indistinguishable from a mistake, so a wrong key must not reach it.
+    # **Names are checked against the store before the query runs** — a key in a name slot is
+    # refused with the name to use instead, and a name that belongs to two nodes is reported as
+    # two. See `_require_name`. Runs after `_coerce` because it is a store lookup, and before
+    # the query because a 0-row result cannot be told apart from a wrong slot.
+    for slot, kind in declared.items():
+        if kind in ("person", "entity"):
+            bound[slot] = _require_name(slot, kind, bound[slot], tools_module)
+
+    # **Resolved, not just checked.** A title or a near-title is replaced with the real key
+    # here, and the check names a real key when it refuses. Measured 2026-12-01 14:55: the
+    # model passed a thread *title* (`"Eric McLaughlin; 09-01-2025->"`) instead of the key
+    # (`telegram:9004711236`), the template matched nothing, and it then explained the zero
+    # rows with an invented schema claim — ":MENTIONS does not exist". A 0-row result is
+    # indistinguishable from a mistake, so a wrong key must not reach one.
     #
-    # The check is one indexed lookup and it is worth it: the refusal names the real key, so
-    # the model can fix the slot on the round it has instead of fabricating a reason.
+    # The check is one indexed lookup and it is worth it: either the real key is substituted,
+    # the refusal names it, so the model can fix the slot on the round it has instead of
+    # fabricating a reason.
     if "thread" in bound:
-        _require_thread(bound["thread"], tools_module)
+        bound["thread"] = _require_thread(bound["thread"], tools_module)
 
     result = tools_module.run_cypher(
         found["cypher"], bound, limit=tpl.TOP_N, write_enabled=write_enabled,
@@ -122,13 +154,28 @@ def run_query(
     return {**result, "template": template, "slots": bound}
 
 
-def _require_thread(key: str, tools_module: Any) -> None:
-    """Raise unless `key` is a real Thread key, naming a real one when it is not.
+# How close two thread titles have to be before one is taken as the other. Measured
+# 2026-12-02: the model passed `Eric McLaughlin; 09-01-2025` for a thread whose real title
+# is `Eric McLaughlin; 09-01-2025->` — the half of the title that the date block carries was
+# dropped, and the thread is single-day so there is no second date to anchor on.
+_TITLE_PREFIX = 20
 
-    **A title is the common miss, so the error says so explicitly.** A thread's `title` is
-    what the UI displays (`Eric McLaughlin; 09-01-2025->`) and its `key` is what every
+
+def _require_thread(key: str, tools_module: Any) -> str:
+    """The thread key to bind, or raise naming a real one.
+
+    **A title is the common miss, so it is resolved rather than refused.** A thread's `title`
+    is what the UI displays (`Eric McLaughlin; 09-01-2025->`) and its `key` is what every
     template needs (`telegram:9004711236`); a model reading its own previous answer has the
-    title in front of it. Naming the difference is cheaper than letting it retry blind.
+    title in front of it. Refusing an exact title would order it to retry when the answer is
+    already unambiguous.
+
+    **`->` is half the title.** Measured 2026-12-02 07:24: the model passed
+    `Eric McLaughlin; 09-01-2025` — the real title `Eric McLaughlin; 09-01-2025->` minus its
+    last two characters — and an exact match refused it. That is a title, not a mistake, so
+    the rule is: the whole title matches, or a substantial prefix of one does (`->` may
+    change on a re-ingest). Two different keys matching the same string is ambiguous, and an
+    ambiguity is refused rather than guessed.
     """
     rows = tools_module.run_cypher(
         "MATCH (t:Thread) WHERE t.key = $k "
@@ -137,14 +184,28 @@ def _require_thread(key: str, tools_module: Any) -> None:
         {"k": key},
     ).get("rows") or []
     if rows:
-        return
+        return key
 
-    # Not a key. Was it a title? That turns "0 rows" into "you passed the title".
+    # Not a key. A title, or enough of one to be unambiguous, turns the miss into the key
+    # the model needed — it does not get a refusal it has to convert into a retry itself.
     by_title = tools_module.run_cypher(
         "MATCH (t:Thread) WHERE toLower(t.title) CONTAINS toLower($t) "
         "RETURN t.key AS key, t.title AS title LIMIT 3",
         {"t": key},
     ).get("rows") or []
+    exact = [r for r in by_title if str(r["title"]).lower() == str(key).lower()]
+    if len(exact) == 1:
+        return exact[0]["key"]
+
+    stem = str(key).lower()[: _TITLE_PREFIX]
+    near = [
+        r for r in by_title
+        if len(str(key)) >= _TITLE_PREFIX - 4
+        and str(r["title"]).lower().startswith(stem)
+    ]
+    if len(near) == 1:
+        return near[0]["key"]
+
     if by_title:
         found = "; ".join(f"{r['key']!r}" for r in by_title)
         raise TemplateError(
@@ -155,6 +216,67 @@ def _require_thread(key: str, tools_module: Any) -> None:
         f"no thread with key {key!r}. Thread keys look like 'telegram:9004711236' or "
         "'email:m_cef2ce5f85baec04' — a platform, a colon, and the chat id."
     )
+
+
+def _require_name(slot: str, kind: str, value: str, tools_module: Any) -> str:
+    """The name to bind, or a refusal that says what to pass — never a key.
+
+    Three things a name slot gets wrong, each measured, each with a different answer:
+
+    1. **A key** (`organization:abc`) — refused, naming the display name. `ABC Corp` is not a
+       substring of its key, so letting it through is a guaranteed 0 rows.
+    2. **An ambiguity** (`AI` is `place:ai` *and* `organization:ai`) — reported, with both
+       labels and mention counts, because a silent pick is a wrong pick half the time.
+    3. **A leading bullet** (`• Federal`) — refused. It is a signature artifact, not a name.
+
+    Everything else passes through unchanged: the query keeps its `CONTAINS`, so a fragment of
+    a real name still matches and the resolver does not become a second search engine.
+    """
+    if _KEY_SHAPE.match(value) and not _looks_like_a_url_or_time(value):
+        shown = _names_for_key(value, tools_module)
+        hint = f" Pass the name you see: {shown!r}." if shown else ""
+        raise TemplateError(
+            f"slot {slot!r} takes a name, not a key ({value!r}).{hint} A key is what the graph "
+            "stores; the name is what the Viewer shows, and the two do not have to look alike."
+        )
+
+    if _NOT_A_NAME.match(value) and not value[0].isalnum():
+        raise TemplateError(
+            f"slot {slot!r} got {value!r}, which starts with a symbol. That is a fragment of an "
+            "email signature, not a name — pass the entity as a person would write it."
+        )
+
+    label = "Correspondent" if kind == "person" else "Place|Organization|Product"
+    rows = tools_module.run_cypher(
+        f"MATCH (e) WHERE e:{label} AND toLower(e.display_name) = toLower($v) "
+        "RETURN e.key AS key, e.display_name AS name, labels(e)[0] AS kind, "
+        "coalesce(e.mention_count, 0) AS mentions LIMIT 5",
+        {"v": value},
+    ).get("rows") or []
+    if len(rows) > 1:
+        seen = "; ".join(
+            f"{r['name']!r} as a {r['kind']} ({r['mentions']} mentions)" for r in rows
+        )
+        raise TemplateError(
+            f"slot {slot!r}: {value!r} is more than one node — {seen}. Ask about the one you "
+            "mean by its kind, or use a longer form of the name."
+        )
+    return value
+
+
+def _looks_like_a_url_or_time(value: str) -> bool:
+    """`http:`, `https:` and `mailto:` are not node keys, and a name may contain a colon."""
+    return value.lower().startswith(("http:", "https:", "mailto:", "tel:"))
+
+
+def _names_for_key(key: str, tools_module: Any) -> str | None:
+    """The display name behind a key, so the refusal can quote it."""
+    rows = tools_module.run_cypher(
+        "MATCH (e) WHERE e.key = $k "
+        "RETURN coalesce(e.display_name, e.title) AS name LIMIT 1",
+        {"k": key},
+    ).get("rows") or []
+    return str(rows[0]["name"]) if rows and rows[0].get("name") else None
 
 
 def _coerce(slot: str, kind: str, value: Any) -> Any:
@@ -236,14 +358,14 @@ def list_templates() -> dict[str, Any]:
 def slot_catalogue() -> dict[str, list[str]]:
     """`{template_id: [slot names]}` — the routing table the tool schema is built from.
 
-    **Measured 2026-11-30, the day `run_query` shipped.** `qwen3:8b` picked
+    **Measured 2026-11-30, the day `run_cypher_template` shipped.** `qwen3:8b` picked
     `cross_platform_entities` and passed `{platform: 'linkedin'}`. The tool refused it
     correctly — "requires `min_platforms`, not `platform`" — and the model *reported the
     refusal* instead of answering. Correct behaviour, no answer.
 
     The cause is that the schema listed 22 ids and no slots, so the model had to guess
     argument names from the question's wording ("LinkedIn", "platforms"). This function
-    supplies the missing half; `tools._run_query_registered` folds it into the enum so the
+    supplies the missing half; `tools._run_cypher_template_registered` folds it into the enum so the
     model sees `cross_platform_entities(min_platforms)` and nothing to guess.
     """
     return {

@@ -49,7 +49,7 @@ class TemplateError(Exception):
     """A slot or template id the runner refused, with a message a model can act on.
 
     Defined here rather than reusing `tools.ToolError` because `relate_comms.query` must not
-    import `tools` at module level: `tools` registers `run_query` at the end of its own body,
+    import `tools` at module level: `tools` registers `run_cypher_template` at the end of its own body,
     which would be a cycle. `query` re-raises these as `ToolError` for the tool surface.
     """
 
@@ -94,18 +94,23 @@ def normalise_entity(value: str | None) -> str | None:
 # was included on completeness grounds and nobody asks for it. Kept here as a note so the
 # decision is reviewable; recover them from git history if that changes.
 #
-# `slots` maps a parameter to its kind, which `run_query` validates before running. The kinds
+# `slots` maps a parameter to its kind, which `run_cypher_template` validates before running. The kinds
 # are: person, entity, thread, date, platform, limit.
 
 TEMPLATES: tuple[dict[str, Any], ...] = (
     {
         "id": "find_person",
-        "about": "person by name",
+        "about": "person by name (exact or a literal part)",
         "slots": {"person": "person"},
         # **`display_name`, not the key.** Verified 2026-12-01: `display_name` holds the raw
         # spelling the user knows (`Larry Iversen`, `Larry Almeida RN`) while the key holds the
         # normalised form (`person:lawrence iversen`). So "Larry" matches here and would not
         # match a key lookup — this is the template for a name the user typed.
+        #
+        # **`CONTAINS`, so exact or a literal fragment — never a misspelling.** `Iversen`,
+        # `Iver` and `larry` all match; `Iversn` matches nothing. The slot is not fuzzy and
+        # cannot be: Relate 1.5.0 has no edit-distance function. That is the documented
+        # contract, not a gap to be worked around in a test.
         "cypher": (
             "MATCH (c:Correspondent) "
             "WHERE toLower(c.display_name) CONTAINS $person "
@@ -115,8 +120,10 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "find_entity",
-        "about": "entity by name (place/org/product)",
+        "about": "entity by name (exact or a literal part)",
         "slots": {"entity": "entity"},
+        # Same rule as `find_person`: `CONTAINS` on the lowercased `display_name`, so a real
+        # spelling or a literal piece of it matches and a typo returns 0 rows by design.
         "cypher": (
             "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
             "AND toLower(e.display_name) CONTAINS $entity "

@@ -12,6 +12,20 @@ import {
 
 import { api } from "../lib/api.js";
 
+// What a slot asks for, in the words a person needs. The chat model learnt these from a
+// refusal (`'Eric McLaughlin; 09-01-2025' is a thread title, not a key`); the user has no
+// refusal, only a form, so the form says it first.
+const SLOT_HINTS = {
+  person:
+    "a name as the data spells it — 'Larry' matches, 'Lary' returns nothing",
+  entity: "a place, organisation or product name",
+  thread: "a thread key — telegram:9004711236, not the title",
+  from: "start date, YYYY-MM-DD",
+  to: "end date, YYYY-MM-DD",
+  platform: "whatsapp, telegram, email, messenger, linkedin, sms, outlook",
+  min_platforms: "how many platforms an entity must span",
+};
+
 /**
  * The title bar. Every control is a button here — nothing lives in a settings page
  * (UI-Cytoscape.md §1).
@@ -66,9 +80,9 @@ export default function CommandBar({
     if (!chosen) return;
     const missing = (chosen.slots || []).filter((s) => !String(slots[s] || "").trim());
     if (missing.length) return;
-    // **The slots are the query.** A template runs through `run_query`, not through raw
+    // **The slots are the query.** A template runs through `run_cypher_template`, not through raw
     // Cypher, so the search that fires is the same one the chat would make.
-    onSearch({ template: chosen.id, params: slots }, "run_query");
+    onSearch({ template: chosen.id, params: slots }, "run_cypher_template");
     setPicking(false);
   };
 
@@ -96,7 +110,7 @@ export default function CommandBar({
     {
       key: "cypher",
       label: "cypher",
-      hint: "Raw read-only Cypher against the graph",
+      hint: "Raw read-only Cypher — or pick the template button beside it",
     },
   ];
 
@@ -130,10 +144,10 @@ export default function CommandBar({
             : searchMode === "cypher"
               ? chosen
                 ? `${chosen.id} — fill the fields`
-                : "Pick a template, or type Cypher"
+                : "Pick a template — or type Cypher"
               : searchMode === "vector"
-                ? "Describe what you are looking for…"
-                : "Search messages…"
+                ? "Word a name as a name — a typo still matches here"
+                : "A name, or words you know are in a message…"
         }
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -185,11 +199,15 @@ export default function CommandBar({
       )}
       {chosen && (
         <div className="template-slots">
+          {/* **A slot is a key, not prose.** `thread` needs `telegram:9004711236`, and this
+              line is the only place a person finds that out before running it — the chat
+              model learnt the same thing from a refusal, and the user has no refusal. */}
           {(chosen.slots || []).map((slot) => (
             <input
               key={slot}
               className="chat-control"
               placeholder={slot}
+              title={SLOT_HINTS[slot] || `the ${slot} to look at`}
               value={slots[slot] || ""}
               onChange={(e) => setSlots((s) => ({ ...s, [slot]: e.target.value }))}
             />

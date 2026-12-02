@@ -21,10 +21,18 @@ from __future__ import annotations
 
 from typing import Any
 
-# Mirrors `collectHits` in `ChatPanel.jsx`: `search_*` return `hits`, `run_cypher`
-# returns `rows` and only rows with an identity are shown. Anything else — a count, a
-# KB section, a thread arc — is already in the reply text and is not a pane row.
-ROW_TOOLS = ("search_vector", "search_fulltext", "run_cypher")
+# Mirrors `collectHits` in `ChatPanel.jsx`: `search_*` return `hits`, `run_cypher` and the
+# templates return `rows` and only rows with an identity are shown. Anything else — a
+# count, a KB section, a thread arc — is already in the reply text and is not a pane row.
+#
+# **`run_cypher_template` is here because a template result is a real result.** It was missing, and
+# the cost was invisible: `find_entity` returned `Sofia` with `key: place:sofia` and the
+# pane stayed empty, so a template turn looked like "the tool found nothing" when the tool
+# had found the node. The bench caught it because it reports through this function.
+ROW_TOOLS = ("search_vector", "search_fulltext", "run_cypher", "run_cypher_template")
+
+# The tools whose result list is `rows` rather than `hits`.
+_ROW_SHAPED = ("run_cypher", "run_cypher_template")
 
 
 def viewer_rows(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
@@ -42,7 +50,7 @@ def viewer_rows(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         if isinstance(result.get("hits"), list):
             rows.extend(h for h in result["hits"] if isinstance(h, dict))
-        elif name == "run_cypher" and isinstance(result.get("rows"), list):
+        elif name in _ROW_SHAPED and isinstance(result.get("rows"), list):
             rows.extend(
                 r for r in result["rows"]
                 if isinstance(r, dict) and (r.get("key") or r.get("id"))

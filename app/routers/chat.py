@@ -43,11 +43,11 @@ TIMEOUT = httpx.Timeout(connect=3.0, read=180.0, write=10.0, pool=3.0)
 # Fewer tools, better selection: a local 8B model given seven overlapping options picks
 # the wrong one; given five distinct ones it mostly does not.
 #
-# **`run_query` is the structural tool, not `run_cypher`.** Measured 2026-11-30: a general
+# **`run_cypher_template` is the structural tool, not `run_cypher`.** Measured 2026-11-30: a general
 # 8B model wrote Cypher four times and invented something each time — a `:Platform` label,
 # a `MERGED` edge, a `name` property on `:Product`, `[:*?]` as a relationship. Every one
 # returned zero rows and raised nothing, so the model reported "the data is absent" over
-# facts that existed. `run_query` picks a pre-written, pre-tested query instead, which makes
+# facts that existed. `run_cypher_template` picks a pre-written, pre-tested query instead, which makes
 # the label/property mistakes impossible rather than merely discouraged.
 #
 # **`run_cypher` is deliberately absent from the chat** and stays in the registry and on
@@ -64,12 +64,12 @@ TIMEOUT = httpx.Timeout(connect=3.0, read=180.0, write=10.0, pool=3.0)
 #
 # **`run_cypher` is not in this tuple, and `-auto-` may still offer it.** The tuple is the
 # *pinned* surface — a value here is what a dropdown entry may name. Raw Cypher is never
-# pinnable (the UI offers `run_query` instead); under `-auto-` it is appended per turn when
+# pinnable (the UI offers `run_cypher_template` instead); under `-auto-` it is appended per turn when
 # `models.cypher_capable(model)` says the model can write it. That keeps the app flexible
 # for a dev running a stronger model without putting a tool on offer that a 4B will invent
 # labels into.
 _CHAT_TOOLS = (
-    "kb", "search_vector", "search_fulltext", "run_query",
+    "kb", "search_vector", "search_fulltext", "run_cypher_template",
 )
 
 # Tool results are fed back to the model as text. A 1,546-node slice or 200 message
@@ -98,7 +98,7 @@ MAX_TOOL_CHARS = 1200
 _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 #
 # **One prompt, plus a pin line when a tool is forced.** It was briefly three variants,
-# built on a wrong diagnosis: I thought the long prompt made `qwen3:8b` stall on `run_query`.
+# built on a wrong diagnosis: I thought the long prompt made `qwen3:8b` stall on `run_cypher_template`.
 # It did not — the model did, and `qwen3.5:4b` calls the same prompt correctly. Three
 # near-identical strings are three places for the vocabulary to drift, so they are one.
 #
@@ -112,7 +112,7 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 #                    mildly redundant — it is kept because the model may still be running on
 #                    an unpinned turn and the alternative is a second prompt.
 #   HOW A TURN       one round, then answer. Without it a model plans two calls it never makes.
-#   RUN_QUERY        the template contract: no Cypher, fill the slots, do not approximate.
+#   RUN_CYPHER_TEMPLATE  the template contract: no Cypher, fill the slots, NAME not key.
 #   RULES            never guess counts/names/dates; say when a result is truncated.
 #
 # Measured 2026-12-01: **1,848 chars here**, +111–173 for the pin line, **2,830** of tool
@@ -126,12 +126,15 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 #     of the kind. An earlier draft of this prompt then claimed Threads could be merged —
 #     verified false against the store, where `:Merged` is only on Product, Correspondent,
 #     Organization and Place.
-#   - **Routing a NAME to run_query/find_person, not fulltext**: the 10:12 turn sent
+#   - **Routing a NAME to run_cypher_template/find_person, not fulltext**: the 10:12 turn sent
 #     "Lawrence Gibbs Larry" to BM25, which needs every literal word, so a nickname that
 #     appears in no message returned 0 rows and the model reported "no records of anyone
 #     named Larry" while the store held three Lawrences. The old line said "exact word/name
 #     typed = search_fulltext", which was the whole cause.
-# Headroom is still ~1,200 chars: a trade, not a squeeze.
+# **Re-measured 2026-12-02: 1,947 after the `run_query` -> `run_cypher_template` rename**, which
+# cost ~110 chars across four mentions. Paid for by dropping a clause, not by raising the ceiling
+# a third time: "fulltext fails silently" is now said once, in `CYPHER_INSTRUCTION`, where a model
+# that can act on it reads it. The name-vs-key rule replaced the vaguer "exact, not fuzzy".
 #
 # **Rewritten 2026-11-30: no blank lines, no Cypher, no property names.**
 
@@ -141,7 +144,7 @@ SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
 THE GRAPH: Thread = one conversation, with one Correspondent. Message is in a Thread; may mention an
 entity (Place/Organization/Product) or have an Attachment. `:Merged` marks a Correspondent or entity
 (Place/Organization/Product) whose `platforms` holds more than one platform. A Thread is never merged —
-every Thread has exactly one platform. `is_self` = owner.
+one platform each. `is_self` = owner.
 USER VOCABULARY: corr/contact/person = Correspondent. chat/convo/thread = Thread.
 msg/text/reply = Message. Fcbk Mssgr/Facebook = messenger platform. mentioned/talked about = entity.
 photo/file/document = Attachment (name only).
@@ -149,17 +152,18 @@ app/platform/channel = email, linkedin, messenger, sms, telegram, whatsapp, outl
 "sender" or "who" = the other party, i.e. the Correspondent with is_self false.
 WHICH TOOL:
 - app ("how to ___? is app ___", settings, params, start) = kb, called bare for the topic list.
-- a person — who is X, find X, did I talk to X, any name (typo, nickname, first name only) =
-  run_query find_person, then threads_with_person. Not search_fulltext: it needs the literal
-  string, so a miss returns nothing and reads as missing data.
+- a person — who is X, find X, did I talk to X, any name (nickname, first name only) =
+  run_cypher_template find_person, then threads_with_person — not search_fulltext, which needs the
+  literal string, so a miss reads as missing data.
 - a word known to be IN a message — a phrase, topic or brand = search_fulltext.
 - meaning, words unknown = search_vector; read the `score` band.
-- count/relation/entity/when = run_query.
-Unsure fulltext vs run_query = run_query; it fails visibly, fulltext fails silently.
-HOW A TURN WORKS: One tool round, then answer with no tools. No second call, no repeat. Rows land in the Viewer;
+- count/relation/entity/when = run_cypher_template (the hop tool).
+Unsure fulltext or template = template; it fails visibly.
+HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the Viewer;
 do not repeat them in prose.
-RUN_QUERY: No Cypher. Pick one `name(slot)` id, fill `params`, do not approximate. Slots are
-partial, case-insensitive. No slots = `params={}`. None fits = say so. 0 rows is a finding.
+RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, fill `params`, do not approximate. A slot
+takes the NAME the Viewer shows, never a key (`organization:abc` refused). A misspelling is 0 rows.
+No slots = `params={}`. None fits = say so.
 RULES: Never guess counts, names or dates. `truncated` = say it is partial. Unclear = one question.
 Be brief."""
 
@@ -167,14 +171,14 @@ Be brief."""
 def pin_line(pinned: str) -> str:
     """One system line for a pinned turn; empty when the model is choosing.
 
-    **Written per tool, because "do not print the query" was wrong for `run_query`.** That
+    **Written per tool, because "do not print the query" was wrong for `run_cypher_template`.** That
     instruction exists because `qwen3:1.7b` printed a Cypher statement instead of running it —
-    but a `run_query` turn *must* write a template id and slots, inside the call. Telling it
+    but a `run_cypher_template` turn *must* write a template id and slots, inside the call. Telling it
     not to write them is telling it not to answer.
     """
-    if pinned == "run_query":
+    if pinned == "run_cypher_template":
         return (
-            "One tool is offered: run_query. Call it now with the best template id and its "
+            "One tool is offered: run_cypher_template. Call it now with the best template id and its "
             "slots, then answer from the rows."
         )
     return (
@@ -276,7 +280,7 @@ def chat(request: ChatRequest) -> dict:
     # note on `models.CYPHER_MODELS` and re-measure before adding a model there.
     #
     # An unknown model is trusted, so a dev running something stronger than anything in
-    # `MODELS` gets `run_cypher` without editing a list. `run_query` is always present, so
+    # `MODELS` gets `run_cypher` without editing a list. `run_cypher_template` is always present, so
     # the capable model has both a safe path and an escape hatch.
     raw_cypher = "run_cypher" not in allowed and models.cypher_capable(model)
     if raw_cypher:
@@ -312,7 +316,7 @@ def chat(request: ChatRequest) -> dict:
         {"role": "system", "content": system_prompt(pinned)},
     ]
 
-    # **The Cypher rules are sent only when raw Cypher is on offer.** `run_query` needs no
+    # **The Cypher rules are sent only when raw Cypher is on offer.** `run_cypher_template` needs no
     # schema, and the labels/edges paragraph was 600 chars of guidance a small model did
     # not follow — it also tempts a model that was never given `run_cypher`. So it is
     # conditional on the tool actually being there, not on the prompt being "complete".
@@ -334,7 +338,7 @@ def chat(request: ChatRequest) -> dict:
         # **The wording is per tool.** Measured: `qwen3:1.7b` with `run_cypher` pinned made
         # zero tool calls and wrote the Cypher into the reply instead — the tool was offered
         # and the model answered as if it were a text completion. But "do not print the
-        # arguments" is wrong for `run_query`, which *must* write a template id and slots
+        # arguments" is wrong for `run_cypher_template`, which *must* write a template id and slots
         # inside the call. `pin_line` says the right thing for each.
         messages.append({"role": "system", "content": pin_line(pinned)})
 
@@ -499,11 +503,11 @@ def chat(request: ChatRequest) -> dict:
 
 
 # **The raw-Cypher rules, sent only when `run_cypher` is on offer.** The labels and edges
-# were 600 chars the model did not follow once `run_query` existed, so they live here
+# were 600 chars the model did not follow once `run_cypher_template` existed, so they live here
 # rather than in `SYSTEM_PROMPT`: under `-auto-` on a capable model the tool is present and
 # so is this; for every other turn neither is.
 CYPHER_INSTRUCTION = (
-    "\n\nrun_cypher is also offered. Use run_query first — a template cannot be wrong about \
+    "\n\nrun_cypher is also offered. Use run_cypher_template first — a template cannot be wrong about \
 labels or property names. Use run_cypher only for a question no template covers. Nodes: \
 Thread, Correspondent, Message, Place, Organization, Product, Attachment. Edges: IN, WITH, \
 MENTIONS, HAS_ATTACHMENT. Nothing has a `name` property: names are `display_name`, and a \

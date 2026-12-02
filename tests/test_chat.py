@@ -107,9 +107,9 @@ def test_a_pin_narrows_the_tool_list_to_one(monkeypatch):
     seen = _capture_allowed(monkeypatch)
 
     chat_module.chat(_request("messages about the invoice").model_copy(
-        update={"tool": "run_query"}))
+        update={"tool": "run_cypher_template"}))
 
-    assert seen["allowed"] == ["run_query"]
+    assert seen["allowed"] == ["run_cypher_template"]
 
 
 def test_auto_leaves_every_tool_available(monkeypatch):
@@ -169,7 +169,7 @@ def test_a_query_printed_instead_of_called_is_an_error(monkeypatch):
 
     with pytest.raises(tools.ToolError) as caught:
         chat_module.chat(_request("who did Bernard connect with").model_copy(
-            update={"tool": "run_query"}))
+            update={"tool": "run_cypher_template"}))
 
     assert "wrote a query instead of running it" in str(caught.value)
 
@@ -210,10 +210,10 @@ def test_an_unpinned_turn_adds_no_extra_instruction(monkeypatch):
     assert "Do not print the query" not in joined
 
 
-def test_the_pinned_surface_offers_run_query_and_not_run_cypher():
+def test_the_pinned_surface_offers_run_cypher_template_and_not_run_cypher():
     """**The swap, 2026-11-30.** Measured: a general 8B wrote Cypher four times and invented
     a label, an edge or a property every time — each returning zero rows and raising nothing,
-    so the model reported missing data over facts that existed. `run_query` picks a
+    so the model reported missing data over facts that existed. `run_cypher_template` picks a
     pre-written query instead, which makes those mistakes impossible.
 
     **`run_cypher` is not pinnable but is not gone either.** `-auto-` appends it per turn
@@ -221,7 +221,7 @@ def test_the_pinned_surface_offers_run_query_and_not_run_cypher():
     keeps the escape hatch. The tuple is the ceiling a pin may name.
     """
     assert set(chat_module._CHAT_TOOLS) == {
-        "kb", "search_fulltext", "search_vector", "run_query",
+        "kb", "search_fulltext", "search_vector", "run_cypher_template",
     }
     assert "run_cypher" not in chat_module._CHAT_TOOLS
     # Still available to every other surface, and to `-auto-` below the tuple.
@@ -264,7 +264,9 @@ def test_the_kb_topic_list_still_tracks_kb_py():
 
 
 def test_the_prompt_stays_small():
-    """**1,633 / 1,700 measured 2026-11-30.** The ceiling was 1,300; it was raised twice, on
+    """**1,894 / 1,900 measured 2026-12-02** after the `run_query` -> `run_cypher_template`
+    rename, which cost ~110 chars across four mentions and was paid for by cutting clauses, not
+    by raising the ceiling. It was 1,633 / 1,700 on 2026-11-30; the ceiling was 1,300, raised twice, on
     purpose, not by drift. The `:Merged` / bag paragraph costs ~350 chars and is worth it —
     the 20:44 turn read a `platforms` list as a list of connections and answered "connected
     to two platforms" from a row that said nothing of the kind.
@@ -289,7 +291,7 @@ def test_the_prompt_explains_the_two_pass_round_trip():
     prompt = chat_module.SYSTEM_PROMPT
     assert "HOW A TURN WORKS" in prompt
     assert "One tool round" in prompt
-    assert "No second call" in prompt
+    assert "No repeat" in prompt
 
 
 def test_the_prompt_says_the_pane_shows_the_rows():
@@ -305,7 +307,7 @@ def test_the_prompt_says_to_ask_when_the_subject_is_unclear():
 
 def test_the_prompt_no_longer_teaches_cypher():
     """**The schema block was 600 chars of guidance the model did not follow.** With
-    `run_query` the model never writes Cypher, so telling it the labels and edges is dead
+    `run_cypher_template` the model never writes Cypher, so telling it the labels and edges is dead
     weight in the one place where chars are scarce. It also removes a temptation: a model
     that knows the schema will try to use it.
 
@@ -313,11 +315,15 @@ def test_the_prompt_no_longer_teaches_cypher():
     `run_cypher` was actually offered, which is a capable model under `-auto-`.
     """
     prompt = chat_module.SYSTEM_PROMPT
-    assert "run_cypher" not in prompt
+    # `run_cypher` as a *tool*, not as the prefix of `run_cypher_template`, which is the
+    # template tool's name since 2026-12-02.
+    assert "run_cypher " not in prompt
+    assert "run_cypher," not in prompt
+    assert "run_cypher`" not in prompt
     assert "MATCH (" not in prompt
     # What replaced it: the template contract.
-    assert "RUN_QUERY" in prompt
-    assert "No Cypher" in prompt
+    assert "RUN_CYPHER_TEMPLATE" in prompt
+    assert "no Cypher" in prompt
     # ...and the conditional block is not leaked into the base prompt.
     assert "Thread, Correspondent, Message, Place" not in prompt
 
@@ -328,7 +334,7 @@ def test_the_prompt_says_a_template_miss_is_a_refusal_not_a_guess():
     is worse than saying nothing."""
     prompt = " ".join(chat_module.SYSTEM_PROMPT.lower().split())
     assert "do not approximate" in prompt
-    assert "0 rows is a finding" in prompt
+    assert "none fits = say so" in prompt
 
 
 # ------------------------------------------- the schema claims must be true of the store
@@ -336,20 +342,31 @@ def test_the_prompt_says_a_template_miss_is_a_refusal_not_a_guess():
 
 def test_the_prompt_does_not_claim_a_person_label():
     """`MATCH (b:Person {name: ...})-[:CONNECTED_TO*]` burned two turns: neither exists. With
-    `run_query` the model cannot reach those names at all, which is a stronger guarantee than
+    `run_cypher_template` the model cannot reach those names at all, which is a stronger guarantee than
     a prompt that tells it not to."""
     prompt = chat_module.SYSTEM_PROMPT
     assert "CONNECTED_TO" not in prompt
     assert ":Person" not in prompt
 
 
-def test_the_prompt_says_names_are_partial_and_case_insensitive():
+def test_the_prompt_says_names_are_exact_not_fuzzy():
     """Three turns wrote `{name: 'Zoom'}` against a `:Product` storing `display_name`.
     Templates lift `CONTAINS` + `lower()` into the slot, so what the model needs to know is
-    how to fill a slot, not how the store names properties."""
+    how to fill a slot, not how the store names properties.
+
+    **"Partial and case-insensitive" was the wrong contract and is gone.** A slot is a
+    literal `toLower(display_name) CONTAINS $value`: a real spelling or a fragment of one
+    matches, a misspelling returns 0 rows. No template can match a typo.
+
+    **Rewritten 2026-12-02: the rule is now name-vs-key, not "exact, not fuzzy".** The line the
+    model actually needs is that a slot takes what the Viewer shows. A key (`organization:abc`)
+    is refused by `query._require_name`, and `ABC Corp` is not a substring of its own key, so a
+    pasted key was a guaranteed 0 rows read as missing data.
+    """
     prompt = chat_module.SYSTEM_PROMPT.lower()
-    assert "partial" in prompt
-    assert "case-insensitive" in prompt
+    assert "never a key" in prompt
+    assert "misspelling is 0" in prompt
+    assert "case-insensitive" not in prompt
 
 
 def test_the_prompt_prefers_fulltext_for_an_exact_word():
@@ -375,7 +392,7 @@ def test_run_cypher_is_offered_under_auto_only_to_a_capable_model(monkeypatch):
         chat_module.chat(_request())
         assert ("run_cypher" in seen["allowed"]) is expected, model
         # Always present, whatever the model.
-        assert "run_query" in seen["allowed"]
+        assert "run_cypher_template" in seen["allowed"]
 
 
 def test_a_pin_the_session_cannot_serve_falls_back_instead_of_locking(monkeypatch):
@@ -541,11 +558,11 @@ def test_a_wrong_tool_under_a_pin_is_not_reported_as_an_empty_reply(monkeypatch)
 
     with pytest.raises(tools.ToolError) as caught:
         chat_module.chat(_request("who did Bernard connect with").model_copy(
-            update={"tool": "run_query"}))
+            update={"tool": "run_cypher_template"}))
 
     message = str(caught.value)
     assert "search_vector" in message
-    assert "run_query" in message
+    assert "run_cypher_template" in message
     # The old, wrong message must not be what the user reads.
     assert "cut off mid-reasoning" not in message
 

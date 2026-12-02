@@ -289,10 +289,10 @@ export default function App() {
     async (query, mode) => {
       setSearchBusy(true);
       const started = performance.now();
-      // **`run_query` is its own mode**, not a flavour of cypher. A template is a query
+      // **`run_cypher_template` is its own mode**, not a flavour of cypher. A template is a query
       // someone else already wrote; raw cypher is one the user typed. Same pane, different
       // promise, and the picker in `CommandBar` sends `{template, params}` here.
-      const isTemplate = mode === "run_query";
+      const isTemplate = mode === "run_cypher_template";
       const label = isTemplate
         ? "template"
         : mode === "vector" ? "vector" : mode === "cypher" ? "cypher" : "bm25";
@@ -315,7 +315,7 @@ export default function App() {
             kind: "results",
             mode: "template",
             query: query.template,
-            template: result.template,
+            template: result.template || query.template,
             rows: result.rows || [],
             count: result.count || 0,
             truncated: !!result.truncated,
@@ -343,14 +343,17 @@ export default function App() {
       } catch (err) {
         activity.push({
           source: "search",
-          text: `${label} “${query}” failed: ${err.message}`,
+          text: `${label} “${isTemplate ? query.template : query}” failed: ${err.message}`,
           ms: performance.now() - started,
           status: "error",
         });
         viewer.push({
           kind: "results",
-          mode,
-          query,
+          // **A template refusal names its template.** A refused slot is the one error the
+          // pane was reporting under the wrong heading: it fell through to `mode` — the
+          // local word `"run_cypher_template"` — which `ResultsView` reads as no mode at all.
+          mode: isTemplate ? query.template : mode,
+          query: isTemplate ? query.template : query,
           rows: [],
           count: 0,
           error: err.message,
