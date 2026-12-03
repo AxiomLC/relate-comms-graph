@@ -86,7 +86,16 @@ def run_cypher_template(
     limit: int = tpl.TOP_N,
     write_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Structural question: pick one template id, fill its slots. Never write Cypher.
+    """Start here for almost every question about the user's messages. Pick one template id,
+    fill its slots — never write Cypher.
+
+    A template answers **topic** questions ("anything about my car?"), **who** questions ("who do
+    I talk to about money?"), **what-changed** questions ("who did I stop talking to?") and
+    **what-is-related** questions ("which subjects come up together?") — the questions
+    `search_vector` and `search_fulltext` cannot answer, because they rank messages rather than
+    counting, grouping or joining. Reach for those two **only** when the user gave an exact word
+    to find. If the question is about a person, a topic, a change over time or a relationship
+    between two things, it belongs here.
 
     Each id in `template` is `name(slot)` followed by what it answers. **Pass each slot as its
     own argument** (`query=…`, `person=…`, `date_from=…`), not inside an object; the slots a
@@ -94,6 +103,14 @@ def run_cypher_template(
     fits, say so — do not approximate with the nearest. A name slot takes the spelling the Viewer
     shows; a near miss is resolved to the real name, and a name that matches nothing is refused
     with the nearest names offered instead. 0 rows is a finding.
+
+    **What a slot value should look like.** A `query`/`words` slot takes a few keywords, not the
+    user's question — `car servicing`, not "anything about getting my car fixed?". A `person`
+    slot is the other party by name; an `entity` slot is a company, brand, place or product.
+
+    **Choosing among the person templates.** `find_person` looks them up; `threads_with_person`
+    gives their conversations; `messages_with_person` their recent messages; `person_entities`
+    what they discuss; `messages_between` adds a date range.
     """
     found = tpl.TEMPLATE_BY_ID.get(template)
     if found is None:

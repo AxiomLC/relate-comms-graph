@@ -149,19 +149,19 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 PROMPT_BUDGET = 1900
 
 SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
-THE GRAPH: Thread = one conversation, with one Correspondent. Message is in a Thread; may mention an
-entity (Place/Organization/Product) or have an Attachment. **A search row is one Message** (`node`,
-`msg`, `thread`, `about`) — cite the message, not the thread.
+THE GRAPH: a search row is always one Message (`node`, `msg`, `thread`, `about`) — cite the
+message, not the thread. It may mention an entity or carry an Attachment.
 `:Merged` marks a Correspondent or entity (Place/Organization/Product) seen on >1 platform
 (`platforms`); a Thread is never merged. `is_self` = owner.
-USER VOCABULARY: corr/contact/person = Correspondent. chat/convo/thread = Thread.
-msg/text/reply = Message. Fcbk Mssgr/Facebook = messenger platform. mentioned/talked about = entity.
-photo/file/document = Attachment. "sender"/"who" = the other party (is_self false).
-app/platform/channel = email, linkedin, messenger, sms, telegram, whatsapp, outlook.
+USER VOCABULARY — these are DIRECT KEYS for run_cypher_template slots:
+"sender"/"who"/"contact"/"correspondent" -> the `person` slot. Chat/conversation -> Thread.
+"company"/"brand"/"place"/"group"/"thing"/"tool"/"possession" -> the `entity` slot.
+"msg"/"text"/"reply"/"email"/"what was said" -> Message, matched by a `query` slot.
+photo/file/document = Attachment. app/channel = a platform (email, sms, telegram...).
 WHICH TOOL:
 - app ("how to ___?", settings, start) = kb, called bare for the topic list.
 - a person — who is X, find X, did I talk to X, any name (nickname, first name) =
-  run_cypher_template find_person, then threads_with_person — not search_fulltext, which needs the
+  run_cypher_template find_person, then threads_with_person. Not search_fulltext: it needs the
   literal string, so a miss reads as missing data.
 - a word known to be IN a message — a phrase, topic or brand = search_fulltext.
 - meaning, words unknown = search_vector; read the `score` band.
@@ -514,13 +514,51 @@ def chat(request: ChatRequest) -> dict:
 # were 600 chars the model did not follow once `run_cypher_template` existed, so they live here
 # rather than in `SYSTEM_PROMPT`: under `-auto-` on a capable model the tool is present and
 # so is this; for every other turn neither is.
+#
+# **Rewritten 2026-12-02 to carry composition, not vocabulary.** The old text listed 7 labels
+# and 4 edges — which `run_cypher`'s own docstring already gives — and said nothing about
+# hybrid, so a model given the tool could not write the `CALL () { … UNION ALL … }` shape the
+# store exists to demonstrate. The audience here is a capable model (`cypher_capable`) or any
+# MCP client, so length is not the constraint; silence was.
 CYPHER_INSTRUCTION = (
-    "\n\nrun_cypher is also offered. Use run_cypher_template first — a template cannot be wrong about \
-labels or property names. Use run_cypher only for a question no template covers. Nodes: \
-Thread, Correspondent, Message, Place, Organization, Product, Attachment. Edges: IN, WITH, \
-MENTIONS, HAS_ATTACHMENT. Nothing has a `name` property: names are `display_name`, and a \
-Thread's is `title`. Wrong names return zero rows with no error, so count 0 usually means a \
-mistake, not missing data."
+    "\n\nrun_cypher is also offered. Use run_cypher_template first — a template cannot be wrong about "
+    "labels or property names. Use run_cypher only for a question no template covers.\n\n"
+    "Hybrid search is the point of this store. `Message` has both `msg_body` (full-text) and "
+    "`msg_emb` (vector); per-label node indexes exist too. The two SEARCH forms, verbatim — "
+    "LIMIT lives inside the parens and is the window, not the answer size:\n"
+    "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR 'text' LIMIT 50) SCORE AS s\n"
+    "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vector LIMIT 50) SCORE AS s\n"
+    "**Vector search takes a pre-embedded vector in a parameter, never text.** There is no "
+    "embed() function in Cypher; embed the query outside and pass it as `$vector`.\n"
+    "**The score must be RETURN-ed from each CALL () branch** (`RETURN m, s AS sc, 'bm25' AS leg`) "
+    "or the outer WITH sees an undefined variable.\n"
+    "Fuse ranked lists with `CALL () { … UNION ALL … }` — each branch may MATCH a different "
+    "label, which is how messages and Products end up in one ranked list. Fuse on rank, never "
+    "score: `sum(1.0/(60+rank))`. One SEARCH per MATCH. **`rank` does not exist — build it:** "
+    "SEARCH returns only a score, and there is no `row_number()`, so number each list with "
+    "`WITH collect(key) AS ks UNWIND range(0, size(ks)-1) AS i`. **Aggregate over ONE "
+    "`CALL () { A UNION ALL B }` block** — with two sibling blocks, a bare `count(*)` fails "
+    "with a misleading \"UNION requires same columns\". `WHERE` after SEARCH, "
+    "never inside. Return the leg that found each row.\n"
+    "**A vector SEARCH always fills its LIMIT and never returns the zero-row note.** It has no "
+    "relevance floor, so `count` from a vector leg is NOT evidence of a match — check the `s` "
+    "values and apply your own cutoff. Only a fulltext leg can return 0 rows with a note, and "
+    "**fusing it with a vector leg hides that note** — decide relevance from scores, never "
+    "from `count`.\n"
+    "**A `WHERE` after SEARCH runs on the window, not the whole store** — a 50-row window "
+    "filtered by date can lose most of the matching rows. Raise the window (e.g. LIMIT 200) "
+    "when you filter.\n"
+    "**`Attachment` has only `key` and `filename_scrubbed`** — you cannot find an invoice *as an "
+    "attachment*; search message `body` text. `Merged` is an additive label on merged entities "
+    "(`labels(e)` returns e.g. [Organization, Merged]); Correspondent keys are lower-cased "
+    "(`person:milton zimmermann`). Message properties are `key`, `body`, `ts_utc` (ISO-8601 "
+    "UTC text, compare directly with `>=`), `platform`, `is_self`, `sender_name`; there is no "
+    "`msg_key` and no `datetime()` function; `CONTAINS` is case-sensitive, so use "
+    "`toLower()` for names.\n"
+    "**People hang off threads, not messages.** There is no `Message-[:MENTIONS]->Correspondent`: "
+    "go `Thread-[:WITH]->Correspondent`, or `Message-[:IN]->Thread-[:WITH]->Correspondent`. "
+    "Entities are `display_name`, a Thread is `title`; wrong names return 0 rows with no error, "
+    "so count 0 usually means a mistake, not missing data."
 )
 
 # **The show-your-work marker.** Any model may name the one row it considers the answer, so

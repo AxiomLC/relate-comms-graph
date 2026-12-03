@@ -264,7 +264,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "hybrid_messages",
-        "about": "messages by meaning and words together",
+        "about": "topic -> messages, words + meaning",
         # **The RRF statement, as a template id.** The demo (`Scratch-RelateCypher` §3) is a
         # 4B choosing hybrid instead of writing it: a model that *writes* this fuses wrong and
         # gets 0 rows with no error. So the statement is pre-written and probed (2026-12-02,
@@ -310,7 +310,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "hybrid_entities",
-        "about": "subjects by meaning and words together",
+        "about": "topic -> companies/brands, not messages",
         # **Shape B of `SEARCH-MATRIX.md` §5 — the shape the node embeds were built for.** Before
         # this, an entity could only be found by its **name** (`_node_matches` → `CONTAINS`), so
         # "what cars do I talk about" returned nothing although `Mercedes C-Class` was in the
@@ -361,7 +361,7 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "hybrid_with_subject",
-        "about": "messages by meaning, with their subject",
+        "about": "topic -> messages + subject each names",
         # **Shape C of `SEARCH-MATRIX.md` — the one two databases cannot do.** The list is
         # messages (so the Viewer opens a thread and a person reads a sentence), but each row
         # carries the entity the message *mentions*, which is the graph's own data. A pure

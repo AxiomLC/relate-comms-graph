@@ -164,12 +164,33 @@ same functions and differ only in *policy*:
 relate_comms/tools.py   REGISTRY — 22 tools, one definition each
         |
         +-- app/routers/*.py     the UI's HTTP routes
-        +-- app/routers/chat.py  _CHAT_TOOLS (6, read-only) + platform filter
-        +-- app/mcp/server.py    all 19 + two keys + repo-root path rule
+        +-- app/routers/chat.py  _CHAT_TOOLS (4, read-only) + platform filter
+        +-- app/mcp/server.py    18 on the read key, 25 on the write key
 ```
 
 **`Tool.schema` is derived from the signature**, in the shape Ollama and MCP both accept.
 A tool's **docstring is its description** — editing it changes what a model sees.
+
+**So the docstring is the product, not the documentation.** Measured 2026-12-02: the four
+chat tool descriptions were the difference between `qwen3.5:4b` choosing the right **tool**
+5/9 times and **8/9**, on identical prompts at temperature 0. Nothing in the retrieval
+changed — only the sentences. A description that opens with "Structural question" loses to
+one that opens with "Start here for almost every question"; a search tool that does not say
+it *cannot count or join* will be chosen for counting questions it cannot answer.
+
+**But that win was at the tool boundary, and it did not carry into the template list.** Three
+later attempts to fix *which template* a 4b picks made the score worse (7/9 → 2/7 → 1/7), and
+more words moved it down. Description text is weak leverage on template choice; the id tokens
+are what a small model keys on. Open work is tracked in `SCRATCH-template-scheme.md`.
+
+`tools/llm_template_bench --choose` is the instrument for both questions: it offers all four
+chat tools and scores the choice against hand labels.
+
+**Every search mode returns the same shape: nodes, then messages, capped.** `search_fulltext`
+and `search_vector` both assemble `node_hits + name_hits` first and then one message per thread
+(`MSG_CAP`). A person, a thread and an entity are all `CONTAINS` name matches, so "find a
+person" and "find a thread" are the same operation; the messages are what remains. Do not add
+a mode switch to hide the nodes — a user who wants only messages scrolls.
 
 ### The 22 tools, by access
 
@@ -278,11 +299,29 @@ reads the user's sentence and writes the arguments — English → Cypher, Engli
 English → which KB section. What it stops doing is *choosing* the tool, which is the slow part
 on a CPU-only box. `-auto-` hands the choice back.
 
-**`kb` is one call with two payloads.** `stats` (live, stamped `as_of`) and `app_sections`
-(an index by default, one full document when `section` is passed). A stats question reads
-`stats` and ignores the sections; an app question reads the sections. The prompt carries the
-topic ids so the model can name a section on its first call — the one-round limit makes a
-second call impossible.
+**`kb` is one call with two payloads.** `stats` (live, stamped `as_of`) and `app_sections`.
+Always the same envelope — `{stats, app_sections, app_version, app_spec_date}` — and only
+`app_sections` changes shape:
+
+| call | `app_sections` |
+|---|---|
+| `kb()` | **15 index entries**, each `{id, title, gist}` — what exists, no bodies |
+| `kb("graph-schema")` | one entry, the same `id`/`title`/`gist` **plus `doc`** — the full text |
+
+A stats question reads `stats` and ignores the sections; an app question reads the index. A
+*second* `kb("<id>")` is a new turn — see the one-round note below.
+
+**The topic ids are deliberately NOT in the prompt.** They were interpolated once and removed
+2026-11-30: 15 ids cost **182 chars on every turn** to save one `kb()` call, and the first
+`kb()` returns the index anyway. `_KB_TOPICS` stays defined in `app/routers/chat.py` only so
+`tests/test_chat.py` can assert it is *absent* from the prompt — restoring it is a deliberate
+act with a failing test to undo.
+
+**One round means it really is one `kb()` call.** `_run_turn` makes the tool round, then a
+second pass with `tools` removed, so a model **cannot** call `kb()` and then `kb("graph-schema")`
+in the same turn. It gets the index and nothing else; the answer pass is words only. That is
+the cost the 182 chars were buying, and it was judged not worth it — the index still names
+every section and the user can ask again.
 
 **`think: false` is not universal** — some models are reasoning-only and cannot switch it
 off. What matters either way is `num_predict` (unset lets reasoning eat the budget and

@@ -1,3 +1,26 @@
+# | label the model sees | plain meaning | doubt |
+|---|---|---|---|
+| 1 | `find_person(person): person by name (exact or a literal part)` | find one person | |
+| 2 | `find_entity(entity): entity by name (exact or a literal part)` | find one org/place/product | |
+| 3 | `threads_with_person(person): conversations with a person` | which chats with them | **⚠️ vs #4** |
+| 4 | `messages_with_person(person): recent messages with a person` | recent messages from them | **⚠️ vs #3** |
+| 5 | `messages_between(from, person, to): messages with a person, dated range` | same, but dated | |
+| 6 | `thread_detail(thread): messages in one conversation` | open one chat | ⚠️ needs a thread, not a name |
+| 7 | `thread_entities(thread): subjects in one conversation` | subjects in one chat | **⚠️ vs #8, #14** |
+| 8 | `person_entities(person): subjects a person talks about` | what a person discusses | **⚠️ vs #7** |
+| 9 | `unanswered_threads(): conversations waiting on my reply` | who's waiting on me | |
+| 10 | `entity_mentions(entity): messages mentioning an entity` | every message with X | **⚠️ vs #19** |
+| 11 | `entities_alongside(entity): entities mentioned beside one` | what co-occurs with X | |
+| 12 | `bridge_entities(platform_a, platform_b): entities on two given platforms` | who I have on both platforms | |
+| 13 | `hybrid_messages(query): topic -> messages, words + meaning` | messages about a topic | **⚠️ vs #14** |
+| 14 | `hybrid_entities(query): topic -> companies/brands, not messages` | the *things* about a topic | **⚠️ vs #7, #13** |
+| 15 | `hybrid_with_subject(query): topic -> messages + subject each names` | messages about a topic, with what each mentions | **⚠️⚠️ was the 3/3 failure** |
+| 16 | `merged_nodes_near_entity(name): merged nodes sharing a subject with one` | merged nodes related to X | ⚠️ model leaves `name` empty |
+| 17 | `merged_correspondents(person): people reached on 2+ platforms` | people on multiple platforms | ⚠️ `person` slot but asks "who" |
+| 18 | `drifted_contacts(query, since): people I no longer discuss a topic with` | who I stopped talking to about X | |
+| 19 | `search_body(words): messages containing exact words` | exact word search | **⚠️ vs #10** |
+| 20 | `attachment_threads(): conversations with attachments` | chats with files
+
 # SEARCH-MATRIX — vocabulary, schema, tools, templates, and the search combinations Relate allows here
 
 **Every “ran?” below was executed against `store/graph.rl` on relate-db 1.5.0.** Nothing here is
@@ -126,13 +149,15 @@ in that dict.
 | **`hybrid_entities`** | query | entities, words **+** meaning | `name, kind, platforms, mentions, legs` |
 | **`hybrid_with_subject`** | query | messages fused **+** subject each names | `key, platform, ts, thread_key, thread, sender, body, subjects, legs` |
 | **`merged_nodes_near_entity`** | name | merged nodes sharing a subject | `merged, kind, platforms, shared` |
+| `merged_correspondents` | person | people reached on 2+ platforms | `person, key, platforms, platform_count, threads, messages, last` |
+| **`drifted_contacts`** | query, since | people I no longer discuss a topic with | `person, key, platforms, older, last, best_legs` |
 | `search_body` | words | messages containing exact words | `key, platform, ts, sender, body` |
 | `attachment_threads` | — | conversations with attachments | `key, title, files` |
 
 **`legs` matters.** On the three fused templates it lists which search lists found the row —
 `['meaning','words']` is the strong case, `['meaning']` means only the vector leg saw it.
 
-**Status of the hybrid templates: driven by `qwen3.5:4b`, 5 of 6 trials usable.**
+**Status of the hybrid templates: driven by `qwen3.5:4b`, pinned — slot filling.**
 
 | template | called | slot filled | rows | usable |
 |---|---:|---:|---:|---:|
@@ -140,14 +165,46 @@ in that dict.
 | `hybrid_messages` | 1/1 | 1/1 | 1/1 | **1/1** |
 | `hybrid_with_subject` | 2/2 | 2/2 | 2/2 | **2/2** |
 | `merged_nodes_near_entity` | 1/1 | 0/1 | 0/1 | 0/1 |
-| `merged_correspondents` | person | people reached on 2+ platforms | `person, key, platforms, platform_count, threads, messages, last` |
-| **`drifted_contacts`** | query, since | people I no longer discuss a topic with | `person, key, platforms, older, last, best_legs` |
 
 Measured 2026-12-02 with `python -m tools.llm_template_bench`. Getting there needed **flat
 arguments** — the model could not emit `{"template":…, "params":{…}}` but sends
 `{"query": "vehicles"}` reliably. `merged_nodes_near_entity` is the one hold-out: the model calls
 it and leaves `name` empty, likely because "which merged nodes show up near Coke?" reads as a
 question about the state of the graph rather than a lookup.
+
+**The pinned run above measures slot filling. It does not measure choice.** When the template
+is dictated in the system prompt, the model never had to decide whether a template was the
+right tool at all. `--choose` does that — all four chat tools, no pin, hand-labelled answers.
+
+**The honest record, because later runs contradicted the first:**
+
+| run | change | right tool | right template |
+|---|---|---:|---:|
+| baseline | — | 5/9 | 4/9 |
+| 1 | rewrote the four tool descriptions | **8/9** | 7/9 |
+| 2 | rewrote the `hybrid_*` blurbs | — | 2/7 |
+| 3 | vocabulary glossary + slot guidance | — | 1/7 |
+
+```bash
+python -m tools.llm_template_bench --choose            # 12 cases, ~4 min
+python -m tools.llm_template_bench --choose --wide     # all 33
+```
+
+**Run 1 is the only win, and it was at the tool boundary** — `search_vector` / `search_fulltext`
+chosen where `run_cypher_template` was wanted, because the template's description opened with
+"Structural question" and neither search tool admitted it cannot count or join. Rewriting those
+sentences fixed *that*.
+
+**Every template-level attempt since made the number worse.** That is the finding worth carrying:
+blurb text is weak leverage on which template a 4b picks, and more words can hurt, because the
+model keys on id tokens (`person_entities` kept winning for "things I talk about" — the word
+"entities" is in it). The untested levers are the **id names** and **`_node_matches` precision**
+(a name search for `car` currently returns `Caroline Savage` and `North Carolina`), both recorded
+in `SCRATCH-template-scheme.md`.
+
+`SCRATCH-template-scheme.md` also holds the settled slot vocabulary — `topic`, `entity`,
+`person`, `thread`, `platform`, `from`/`to`/`since` — and the planned id scheme (leading noun =
+output, `_h` for the hybrid family).
 
 ---
 
@@ -283,24 +340,65 @@ compare two windows — all in one statement.
 **raw Cypher can**, and the failure is silent (0 rows, no error). This section is the text to put
 in front of any agent before it writes hybrid Cypher here.
 
-### The 12 rules
+**This is not aspirational — it is what ships.** `run_cypher`'s own docstring and
+`chat.CYPHER_INSTRUCTION` carry these rules, and they were **measured on 2026-12-02 by four
+rounds of a probe that gave an agent only the brief, no access to the source**. Round 1
+passed 4 of 5 questions but spent four failed attempts on the first; round 4 passed **8 of 8
+at one attempt each**. The rules below are the ones that measurement proved are needed.
+
+**This measures the raw-Cypher path only.** Choosing a *template* is a different problem and
+it is not solved: see §4, where description rewrites moved the number down twice. Do not read
+this section's 8/8 as evidence about template selection.
+
+> **On provenance.** Every rule below was reproduced against the live store before it was
+> written here. That matters because a probe's diagnosis is a hypothesis, not a finding —
+> rounds 2 and 4 each reported failures that turned out to be their own syntax errors. Three
+> such claims were **rejected** this way: `$vector` is *not* a reserved parameter name, bare
+> `UNION ALL` parses fine, and the sibling-block failure is `count(*)`, not column collision.
+> If you add a rule here, run it first.
+
+### The rules
 
 1. **One `SEARCH` per `MATCH`.** Two searches means two `CALL () {}` branches.
 2. **`LIMIT` is mandatory** inside `SEARCH`, and it is the *window*, not the answer size.
-3. **`SCORE AS x`** — without it `score` is undefined.
+   It goes **inside the parens**: `(FULLTEXT INDEX msg_body FOR 'text' LIMIT 50)`.
+   *(verified)*
+3. **`SCORE AS x`** — without it `score` is undefined. **The score must be `RETURN`-ed from
+   each `CALL ()` branch**, or the outer `WITH` sees an undefined variable.
 4. **Reciprocal rank, not the score.** Fuse with `sum(1.0 / (60 + rank))`. BM25 and cosine scores
-   are not comparable; a rank is.
-5. **Number each list explicitly**: `WITH collect(m) AS ms UNWIND range(0, size(ms)-1) AS i`.
-   `row_number()` does not exist here.
-6. **`CALL () { … UNION ALL … }`** for independent lists; `CALL { WITH m … }` only inside one scope.
+   are not comparable; a rank is. **Nothing enforces this** — summing raw scores returns a
+   plausible-looking ranking with no error. *(verified)*
+5. **`rank` does not exist.** `SEARCH` returns only a score, and there is no `row_number()`
+   and no `OVER ()`. Build the rank yourself:
+   `WITH collect(m.key) AS ks UNWIND range(0, size(ks)-1) AS i RETURN ks[i] AS key, i+1 AS rank`.
+   Do not collect the scores away before computing it. *(verified)*
+6. **Aggregate over ONE `CALL () { A UNION ALL B }` block.** With two sibling blocks
+   (`CALL () {A} UNION ALL CALL () {B}`), a bare `count(*)` fails with
+   `UNION requires same columns` — a misleading message, the columns do match.
+   `collect` and plain `RETURN` are fine on siblings; grouping is not. *(verified, isolated
+   by hand: `count(*)` alone is the trigger — rounds 3 and 4 each blamed something else)*
 7. **A branch may name a different label.** This is how messages and Products end up in one
    ranked list — the thing no other stack does.
 8. **`WHERE` goes after `SEARCH`, never inside it** for full-text. A vector `SEARCH … WHERE` needs
-   `WITH [prop]` on the index; ours have no `WITH`, so it fails.
-9. **Names are `display_name`; a Thread's is `title`.** Never `name`. Never match a key you guessed.
+   `WITH [prop]` on the index; ours have no `WITH`, so it fails. **And a `WHERE` after `SEARCH`
+   filters the window, not the store** — a 50-row window filtered by date can lose most of the
+   matching rows, so raise the window (e.g. `LIMIT 200`) when filtering. *(verified)*
+9. **Names are `display_name`; a Thread's is `title`; a Message's is `body`.** Never `name`.
+   Never match a key you guessed. **`CONTAINS` is case-sensitive** — use `toLower()` for names.
 10. **`platforms` is the list; `platform` is one string.** Filter merged nodes on `platforms`.
 11. **No Thread→Entity edge.** Go `Message → IN → Thread` and `Message → MENTIONS → Entity`.
-12. **`count: 0` is a success and usually a mistake.** Read the `note` field before concluding.
+    **People are not entities:** there is **no `Message-[:MENTIONS]->Correspondent`** — verified
+    at 0 rows against 189 via `Thread-[:WITH]->Correspondent`. Reach a person through the thread.
+12. **`count: 0` is a success and usually a mistake — but only for a fulltext leg.** Read the
+    `note` field before concluding. **A vector `SEARCH` never returns 0 and never carries that
+    note:** it has no relevance floor, so it always fills its `LIMIT`. Worse, **fusing a
+    fulltext leg with a vector leg hides the note entirely** — the empty fulltext branch
+    simply vanishes from the union, and the result shows the vector leg's rows as though they
+    matched. *(verified)* Decide relevance from the score column, never from `count`.
+
+**Vector search takes a pre-embedded vector parameter, never text.** There is no `embed()`
+function in Cypher — embed outside and pass the vector in `params`. *(verified: a junk vector
+scores ~0.53 and a real one ~0.81, so the parameter is genuinely used)*
 
 ### The canonical hybrid skeleton
 
@@ -355,3 +453,29 @@ row (`Tesla Model 3`) appears beside message rows, each carrying the `legs` that
 > `sum(1.0/(60+rank))`, including lists over **different labels**. Always return which list found
 > each row. Entities use `display_name`, not `name`. A merged node is `size(platforms) > 1`.
 > If a query returns 0 rows, it is usually a mistake, not missing data — read the `note`.
+
+**That paragraph is the starting point, not the brief.** Round 1 of the probe was given
+roughly this and needed four failed attempts on its first hybrid query. It teaches the
+*concept* of fusion and omits the *grammar*. The shipping text is the two sources above:
+`run_cypher`'s docstring (which every surface sends) and `chat.CYPHER_INSTRUCTION` (sent
+only when `run_cypher` is offered). Between them they add, and each was verified:
+
+| fact | why it costs calls to learn the hard way |
+|---|---|
+| the two literal `SEARCH` forms | there is no other way to discover `FULLTEXT INDEX` vs `VECTOR INDEX` |
+| `LIMIT` inside the parens | a misplaced one is a parse error, not a hint |
+| the score must be `RETURN`-ed per branch | otherwise `undefined variable` after the union |
+| `rank` does not exist | `sum(1.0/(60+rank))` is in the brief, yet nothing produces a `rank` |
+| vector takes a vector, not text | the brief's "meaning" wording implies a string |
+| vector always fills, never notes | a false positive looks exactly like a hit |
+| fusion hides the fulltext note | an empty fulltext leg vanishes from the union silently |
+| `WHERE` filters the window | silent recall loss, not an error |
+| sibling blocks + `count(*)` | fails with a message that names the wrong cause |
+| no `Message→Correspondent` | people are two hops away, through the Thread |
+| `CONTAINS` is case-sensitive | `toLower()` or the name silently misses |
+
+**Re-probe after changing either string.** The instrument is a sub-agent given only the
+string, no source access, asked 8-9 questions including a true zero and a near-identical-name
+case. Expect it to hit real walls **and to misdiagnose some of them** — verify each claim
+against the store before writing it in. That loop is what took this section from 4/5 with
+four wasted attempts to 8/8 at one attempt each.

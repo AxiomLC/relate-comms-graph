@@ -70,11 +70,111 @@ Words and meaning fused → hop to the person → two time-window counts. Nothin
 
 ## Open
 
-1. **UI chat re-test** on `qwen3.5:4b` — the chat is the least proven part.
-2. **Raw-path `CYPHER_INSTRUCTION`** — the brief exists in `SEARCH-MATRIX.md` §10; it is not yet
-   in the prompt or the MCP tool description.
-3. **Combos 1, 5** and the count half of 4.
-4. **Nothing is committed.**
+1. **Template choice is NOT solved.** Tool-level choice is: `--choose` went 5/9 → 8/9 right
+tool after rewriting the four descriptions, and that holds. **Template-level choice went
+backwards under three further attempts** (7/9 → 2/7 → 1/7) — more description text made it
+worse, because a 4b keys on id tokens. Untested levers, both in `SCRATCH-template-scheme.md`:
+   - **`_node_matches` precision.** `search_vector("car")` returns `Caroline Savage` and
+     `North Carolina`; the model chooses from that junk list. Evaluate and wire a word-boundary
+     (or exact-first) rule that still allows `Almeida` to match `Larry Almeida RN`.
+   - **Id renames:** `hybrid_*` → `topic_*_h` with the leading noun as the output type.
+   Settled slot vocabulary: `topic`, `entity`, `person`, `thread`, `platform`, `from`/`to`/
+   `since` (`query`→`topic`, `words`→`topic`, `entity` keeps its name).
+2. **Fold the template list to 12–15**, once §1's two levers are in — both change what
+   "overlaps" means. Candidates: `hybrid_messages`, `thread_entities`, `entity_mentions`.
+3. **Raw-path `CYPHER_INSTRUCTION`** — ✅ wired and verified (four probe rounds, 8/8 at one
+   attempt). This measures the *raw Cypher* path only; it says nothing about template choice.
+4. **Combos 1, 5** and the count half of 4.
+5. **Nothing is committed.**
+
+---
+
+## Testing `qwen3.5:4b` on template selection — the procedure
+
+**The instrument is `tools/llm_template_bench.py --choose`.** It offers the model all four chat
+tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher_template`), no pin, and scores what
+it picked against a hand label. Nothing about it reaches the app; it is a harness around
+`relate_comms.tools` and a live Ollama.
+
+### Before you run
+
+- **Ollama must be up and the model pulled.** `curl -s http://127.0.0.1:11434/api/tags` returns
+  the list; `qwen3.5:4b` should be in it. It is *not* the app — nothing needs restarting.
+- **The store must hold data.** The labels name real people (`Jacqueline Pace`, `Milton`), so a
+  truncated or empty store fails cases for the wrong reason.
+- **Check embeds.** `--choose` does not need them, but any hand-run follow-up does:
+  `python -c "from relate_comms import tools; print(tools.embed_status())"`.
+
+### The runs
+
+```bash
+python -m tools.llm_template_bench --choose            # 12 cases, ~4 min
+python -m tools.llm_template_bench --choose --wide     # 33 cases, ~15 min
+python -m tools.llm_template_bench --choose --only hybrid_with_subject   # 4 cases, ~1.5 min
+```
+
+Use `--only` while iterating. The id you pass is matched against both the pinned `template` and
+the expected one, so `--only hybrid_with_subject` selects its cases wherever they sit.
+
+### Reading the output
+
+Per case it prints a line **before** the call and one after: the prompt, elapsed ms, and what was
+chosen. Then a summary:
+
+```
+  right tool      n/12      the tool the label says fits was called
+  right template  n/12      for a template answer, the id matched the label
+    template wanted   n/10  split out, so 'never picks a template' is visible
+    no template fits  n/2   catches 'always picks a template'
+```
+
+**The two numbers move independently and mean different things.** `right tool` is the
+tool-boundary question (template vs `search_vector` vs `kb`); `right template` is the in-enum
+question. The only clean win so far was on the first: 5/9 → 8/9.
+
+### Hangs and slowness — read this before concluding the bench is broken
+
+**Nothing hangs. A run that looks stuck is the model answering instead of calling.** Measured
+on this box 2026-12-02:
+
+| what the model did | tokens | time |
+|---|---|---|
+| called a tool | ~54 | 8–22 s |
+| answered in prose | ~835 | **100+ s** |
+
+So **a slow case is a failed case**, and the average run time rises exactly when the model does
+badly. If a run is far slower than 4 minutes, stop it and look at which prompt it is on — one
+prose answer costs more than five tool calls.
+
+**A real 20-minute run happened and was not a bug in the model.** Two causes, both fixed:
+- the bench sent only `temperature: 0`, so the model had no `num_thread`/`num_predict` and
+  unloaded between calls. It now sends `models.OPTIONS` and `models.KEEP_ALIVE`, like the app.
+- 33 cases × ~37 s is 20 minutes. Hence `--wide` off by default.
+
+**If it truly stops printing**, the call is stuck in `httpx.post(..., timeout=180)`. Ctrl-C and
+re-run a single `--only`; a per-case print means you can always see the last prompt that started.
+
+### What may need tweaking on the test after the upcoming edits
+
+These are the places the `_node_matches` fix and the id renames can break the harness rather
+than the app:
+
+1. **`--only` takes ids, and the renames change them.** After `hybrid_*` → `topic_*_h`, an old
+   `--only hybrid_messages` selects **nothing** and prints `no matching cases` with exit 2. The
+   filter also matches `expect_template`, so update `CASES`/`WIDE_CASES` in the same commit or
+   you will measure an empty set.
+2. **`CASES` labels are hand-written and can be wrong.** This has happened twice: "every message
+   mentioning Boberry" was labelled `search_fulltext` when `search_body` fits better, and the
+   first wide run labelled a clean `entity_mentions` answer as a miss. **A label that disagrees
+   with the id list is a benchmark error, not a model error** — read the enum before scoring.
+3. **`_node_matches` precision may change the *node* results the model sees**, not just the
+   bench. If nodes become stricter, prompts whose label assumed a node hit may return fewer
+   rows — re-check `rows_with_handle`/relevance, not only the pick.
+4. **The `kb` cases will always be slow if the model answers in prose.** They are the ones that
+   should pick `kb`; a model that instead explains data privacy writes ~835 tokens. Keep them,
+   but expect the run's clock to be dominated by them.
+5. **Do not "fix" a bad score by adding description text.** Three attempts at that went
+   7/9 → 2/7 → 1/7. Change a lever (ids, node precision), then measure.
 
 ---
 
@@ -92,6 +192,11 @@ Words and meaning fused → hop to the person → two time-window counts. Nothin
 5. **`embed_profiles()` runs on the Utilities button** and covers five labels; re-running it only
    touches `emb_profile IS NULL`.
 6. **`python -m tools.hybrid_demo`** defaults to `car service` because it has zero leg overlap.
+7. **`SEARCH-MATRIX.md` section numbers have moved.** There is no §9 or §10 any more; the
+   combinations table is §6 and the raw-Cypher brief is §7. Check the outline rather than
+   trusting an old reference.
 
-Suggested prompt: *"Read `HANDOVER.md` and `SEARCH-MATRIX.md` §9. Combo 6 (`drifted_contacts`) is
-built. Continue with the UI chat re-test, then the raw-path `CYPHER_INSTRUCTION` brief from §10."*
+Suggested prompt: *"Read `HANDOVER.md` and `SCRATCH-template-scheme.md` §2. Wire the
+`_node_matches` precision fix — keep fragment matching for names (`Almeida` in `Larry Almeida
+RN`) — then re-run `python -m tools.llm_template_bench --choose` and compare `right tool` and
+`right template` against 8/9 and 7/9."*

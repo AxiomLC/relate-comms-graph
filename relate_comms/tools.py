@@ -1260,9 +1260,13 @@ def search_fulltext(
     limit: int = 20,
     platform: str | None = None,
 ) -> dict[str, Any]:
-    """Exact words: BM25 over bodies, substring over names. Try first for a typed word.
+    """Exact words: BM25 over bodies, substring over names. For a word the user typed.
 
     Word match, no stemming ("graf" misses "grafana"); name hits come first as thread rows.
+
+    **A message finder, not a question answerer.** It returns messages, ranked — it cannot
+    count, group, join or tell you who someone is. "Anything about my car?" is *not* a word to
+    find; that is `run_cypher_template`. Use this when the user names a specific word or phrase.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2108,6 +2112,12 @@ def search_vector(
     """Meaning: nearest-message vector search when the exact words are unknown.
 
     Needs an embed pass. Always returns `limit` rows, relevant or not — read the `score` band.
+
+    **A message finder, not a question answerer.** It returns messages ranked by similarity and
+    cannot count, group, join or name anyone. If the user asked a question rather than for a
+    passage — "what do I talk about", "who stopped calling", "what goes with what" — use
+    `run_cypher_template`; it fuses this same vector leg with words and graph hops. Use this raw
+    tool only when you want bare message similarity with no structure.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2430,11 +2440,6 @@ def run_cypher(
     covers. **Read-only unless the surface has write access**: a statement the guard
     reads as a write is refused before it reaches the engine.
 
-    The guard is a pattern match, not a parser — it strips string literals, uppercases,
-    and looks for write keywords word-bounded. A novel write form it does not recognise
-    would pass, which is why the surface's write toggle is the real protection and this
-    is only a speed bump.
-
     Truncation happens after the query runs, so a statement with its own `LIMIT`
     is not rewritten. `truncated: true` means rows were dropped from the response,
     not that the query was altered.
@@ -2442,9 +2447,75 @@ def run_cypher(
     **`count: 0` is a success, not an error — and usually means the query was wrong.**
     An unknown label, an unknown edge and a misspelled property all match nothing and
     all return zero rows, so a typo is indistinguishable from a genuinely empty result.
-    Read `kb("graph-schema")` before writing Cypher. In particular: entities carry
-    `display_name`, not `name` (there is no `:Person` label either — the other party is
-    a `:Correspondent` keyed `person:<name>`).
+    Read `kb("graph-schema")` before writing Cypher.
+
+    **Hybrid — two indexes, one statement.** `Message` has `msg_body` (full-text) and
+    `msg_emb` (vector). Also available: `corr_profile_emb`, `thread_profile_emb`,
+    `place_profile_emb`, `org_profile_emb`, `product_profile_emb`. Fuse any number of
+    lists with `CALL () { … UNION ALL … }`, and **each branch may name a different
+    label** — that is how messages and Products land in one ranked list.
+
+    The two SEARCH forms, verbatim (`LIMIT` is inside the parens and is the *window*):
+
+        MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR 'text' LIMIT 50) SCORE AS s
+        MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vector LIMIT 50) SCORE AS s
+
+    **Vector search takes a pre-embedded vector parameter, never text** — there is no
+    `embed()` function in Cypher. **And the score must be RETURN-ed from each `CALL ()`
+    branch** (`RETURN m, s AS sc, 'bm25' AS leg`), or the outer `WITH` sees an undefined
+    variable.
+
+    Rules that are silent when broken:
+    1. One `SEARCH` per `MATCH`; two searches means two `CALL () {}` branches.
+    2. `LIMIT` inside `SEARCH` is the **window**, not the answer size — you still need
+       a final `LIMIT`.
+    3. `SCORE AS x` — without it `score` is undefined.
+    4. Fuse on **rank**, never on score: `sum(1.0 / (60 + rank))`. BM25 and cosine are
+       not comparable; a rank is. **This is not enforced** — summing scores returns a
+       plausible-looking ranking with no error.
+    5. **`rank` does not exist — build it.** `SEARCH` returns only a score; there is no
+       `rank`, `row_number()` or `OVER ()`. Number each list yourself:
+       `WITH collect(key) AS ks UNWIND range(0, size(ks)-1) AS i RETURN ks[i] AS key,
+       i+1 AS rank`. Do not collect the scores away before computing the ranks.
+    6. `WHERE` goes **after** `SEARCH`, never inside it — a vector `SEARCH … WHERE` needs
+       `WITH [prop]` on the index and ours have none. **It also filters the window, not the
+       store**: raise the window when you filter or you silently lose rows.
+    7. Return the leg that found each row (`collect(leg)`); it is the only evidence that
+       fusion did anything.
+    8. No Thread→Entity edge. Go `Message -[:IN]-> Thread` and
+       `Message -[:MENTIONS]-> Entity`. **People are not entities here:** there is no
+       `Message-[:MENTIONS]-> Correspondent` — reach a person via
+       `Thread-[:WITH]-> Correspondent`.
+
+    **A vector `SEARCH` always fills its `LIMIT` and never returns the zero-row `note`.**
+    With no relevance floor, `count` from a vector leg is not evidence of a match — check
+    the score column and apply your own cutoff. Only a fulltext leg can return 0 rows and
+    a `note`, **and fusing it with a vector leg hides that note**: an empty fulltext branch
+    simply disappears from the union, so a fused result always shows the vector leg's rows
+    and never says the words found nothing. Decide relevance from the scores, never from
+    `count`.
+
+    **`rank` does not exist — build it.** `SEARCH` returns only the score; there is no
+    `rank`, no `row_number()`, no `OVER ()`. RRF needs an integer position, so number each
+    list yourself: `WITH collect(key) AS ks UNWIND range(0, size(ks)-1) AS i RETURN ks[i]
+    AS key, i+1 AS rank`. Do not collect the scores away before you compute the ranks.
+
+    **Aggregate over ONE `CALL () { A UNION ALL B }` block.** With two sibling blocks
+    (`CALL () {A} UNION ALL CALL () {B}`), a bare `count(*)` with nothing else in the
+    projection fails with `UNION requires same columns` — a misleading message, the columns
+    do match. `collect` and plain `RETURN` are fine on siblings; grouping is not. One block
+    avoids the whole question.
+
+    `Attachment` carries only `key` and `filename_scrubbed`, so an invoice cannot be found
+    *as an attachment* — search `body`. `Merged` is an additive label on merged entities.
+    Message properties: `key`, `body`, `ts_utc` (ISO-8601 UTC text, compare directly),
+    `platform`, `is_self`, `sender_name`. There is no `msg_key` and no `datetime()`.
+    **`CONTAINS` is case-sensitive** — use `toLower(x) CONTAINS toLower(y)` for names.
+
+    Names: entities carry `display_name`, a Thread carries `title`, a Message carries
+    `body`. There is no `name` property and no `:Person` label — the other party is a
+    `:Correspondent` keyed `person:<name>`. `platforms` is the list, `platform` is one
+    string.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
