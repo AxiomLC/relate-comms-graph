@@ -84,7 +84,7 @@ def call_summary(result: Any) -> dict[str, Any]:
     if "error" in result:
         return {"n": 0, "result_error": str(result["error"])[:200]}
 
-    if "hits" not in result and "rows" not in result:
+    if "hits" not in result and "rows" not in result and "sections" not in result:
         # A `kb` call, a count, a write report: no row list, but the fact that it
         # answered is still the thing a wrong-routing turn needs to show.
         return {
@@ -92,6 +92,29 @@ def call_summary(result: Any) -> dict[str, Any]:
             "field": None,
             "answered": [k for k in ("sections", "topics", "stats") if k in result],
         }
+
+    # **The uniform shape is the count now.** `sections` gives node/message counts directly; a
+    # result still on the flat `hits`/`rows` is summarised the old way. `field` says which list
+    # the `n` came from, because that is what the trace reader debugged with.
+    if isinstance(result.get("sections"), dict):
+        sections = result["sections"]
+        nodes = [r for r in (sections.get("nodes") or []) if isinstance(r, dict)]
+        messages = [r for r in (sections.get("messages") or []) if isinstance(r, dict)]
+        flat = nodes + messages
+        scores = [h.get("score") for h in flat]
+        scores = [s for s in scores if isinstance(s, (int, float))]
+        summary: dict[str, Any] = {
+            "n": len(flat),
+            "field": "sections",
+            "nodes": len(nodes),
+            "messages": len(messages),
+            "count": result.get("count"),
+            "truncated": result.get("truncated"),
+        }
+        if scores:
+            summary["top_score"] = round(max(scores), 4)
+            summary["low_score"] = round(min(scores), 4)
+        return summary
 
     for field in ("hits", "rows"):
         value = result.get(field)

@@ -75,8 +75,9 @@ def _tools(level: str) -> dict[str, Any]:
 def _keys_in(result: Any) -> tuple[int, int]:
     """`(rows, rows_with_a_handle)` for a tool result, whatever shape it came in.
 
-    Three shapes reach a model and all three must carry a handle, or the next call has
+    Four shapes reach a model and all four must carry a handle, or the next call has
     nothing to take:
+      * `sections` (every producer now): the `nodes` + `messages` lists, checked together
       * `hits` (search): a row needs `key` or `thread_key`
       * `rows` (cypher / template): a row is openable when it has `key` or `thread_key`;
         a pure aggregate (`count`, `n`) legitimately has neither, so it is not judged
@@ -84,6 +85,19 @@ def _keys_in(result: Any) -> tuple[int, int]:
     """
     if not isinstance(result, dict):
         return 0, 0
+    # **`sections` first** — it is the shape every tool returns now. `nodes + messages` is
+    # the whole result, so one count over the two lists is the right denominator.
+    sections = result.get("sections")
+    if isinstance(sections, dict):
+        rows = [
+            r for part in ("nodes", "messages")
+            for r in (sections.get(part) or []) if isinstance(r, dict)
+        ]
+        handled = sum(
+            1 for r in rows
+            if any(r.get(k) for k in ("key", "thread_key", "id"))
+        )
+        return len(rows), handled
     for field in ("hits", "rows", "nodes"):
         rows = result.get(field)
         if isinstance(rows, list):
@@ -221,14 +235,14 @@ def _hybrid_trials() -> list[dict[str, Any]]:
     write = _tools("write")
     spec = write.get("run_cypher_template")
     if spec is None:
-        return [{"check": "hybrid-in-template-enum", "pass": False,
+        return [{"check": "topic_messages-in-template-enum", "pass": False,
                  "detail": "run_cypher_template is not bound"}]
 
     enum = ((spec.parameters or {}).get("properties") or {}).get("template") or {}
     labels = enum.get("enum") or []
     out.append({
-        "check": "hybrid-in-template-enum",
-        "pass": any(str(lbl).startswith("hybrid_messages") for lbl in labels),
+        "check": "topic_messages-in-template-enum",
+        "pass": any(str(lbl).startswith("messages_topic_h") for lbl in labels),
         "detail": f"{len(labels)} ids offered",
     })
     return out
@@ -317,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     if "run_cypher_template" in write:
         trials.append(_trial(
             "run_cypher_template", "write",
-            {"template": "hybrid_messages", "params": {"query": "car service"}},
+            {"template": "messages_topic_h", "params": {"topic": "car service"}},
             write,
         ))
 

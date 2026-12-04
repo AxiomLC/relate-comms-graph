@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from relate_comms import tools
+
 # Mirrors `collectHits` in `ChatPanel.jsx`: `search_*` return `hits`, `run_cypher` and the
 # templates return `rows` and only rows with an identity are shown. Anything else — a
 # count, a KB section, a thread arc — is already in the reply text and is not a pane row.
@@ -30,9 +32,6 @@ from typing import Any
 # pane stayed empty, so a template turn looked like "the tool found nothing" when the tool
 # had found the node. The bench caught it because it reports through this function.
 ROW_TOOLS = ("search_vector", "search_fulltext", "run_cypher", "run_cypher_template")
-
-# The tools whose result list is `rows` rather than `hits`.
-_ROW_SHAPED = ("run_cypher", "run_cypher_template")
 
 
 def viewer_rows(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
@@ -48,13 +47,18 @@ def viewer_rows(tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
         result = call.get("result")
         if name not in ROW_TOOLS or not isinstance(result, dict):
             continue
-        if isinstance(result.get("hits"), list):
-            rows.extend(h for h in result["hits"] if isinstance(h, dict))
-        elif name in _ROW_SHAPED and isinstance(result.get("rows"), list):
-            rows.extend(
-                r for r in result["rows"]
-                if isinstance(r, dict) and (r.get("key") or r.get("id"))
-            )
+        # **Read the uniform shape, not `hits`/`rows`.** Measured by eye and kept honest by
+        # `result_sections`: nodes first, then messages, which is what the Viewer draws. A
+        # template row and a search hit are now the same thing here — both arrive in a section.
+        # **Openable only.** A section can carry a row that opens nothing (a bare aggregate in
+        # a `run_cypher` result), and the Viewer must not draw a row its own `ResultRow` cannot
+        # open. `_identity` is the same rule that check uses, so filtering here is what keeps
+        # "counted here" and "openable there" the same set.
+        sections = tools.result_sections(result)
+        rows.extend(
+            r for r in sections["nodes"] + sections["messages"]
+            if _identity(r)
+        )
 
     keys: list[str] = []
     openable = 0

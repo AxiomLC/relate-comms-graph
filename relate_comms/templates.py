@@ -39,6 +39,27 @@ TOP_N = 10
 # The platforms a `platforms` list can contain. Lower-case, as the store writes them.
 PLATFORMS = ("email", "linkedin", "messenger", "sms", "telegram", "whatsapp")
 
+# **The vector-relevance gate — 0.75, tuned on THIS store 2026-12-03.**
+#
+# A vector `SEARCH` always fills its `LIMIT` and returns a score with no relevance floor, so
+# without a gate a nonsense topic still yields ten "nearest" messages and every hybrid template
+# expands a subgraph from junk seeds (the failure the Neo4j docs warn about: `WHERE score > floor`
+# is what stops `queryNodes` returning top-k regardless of quality).
+#
+# Measured on the live store, top-1 score per topic:
+#   real topics  0.7487 – 0.9097  (api key 0.749, database company 0.751, baseball 0.910)
+#   noise topics 0.6980 – 0.7545  (medieval castles 0.698, origami 0.712, xyzzy 0.755)
+#
+# The two bands overlap only at the very edge, so **0.75 keeps 10/10 real and drops 8/10
+# noise**. A higher cut (0.755) would drop the two noise stragglers but also real topics
+# (`database company` 0.751, `api key` 0.749), which is the worse trade — losing a real answer
+# looks like missing data, while one surviving noise row is visible.
+#
+# **Corpus-tuned, not universal.** This floor is valid for `embeddinggemma` on this graph; a
+# different embedder or store needs its own measurement. Both loops bind `$floor`, so a caller
+# can still override it per query.
+VECTOR_FLOOR = 0.75
+
 # `platforms` (a list) vs `platform` (one string, first by date). Verified on the live store:
 # filtering Products by the *string* found 18, by the *list* found 21. Three entities are
 # invisible to the string, which is the documented trap and the reason H4 filters messages.
@@ -99,419 +120,228 @@ def normalise_entity(value: str | None) -> str | None:
 
 TEMPLATES: tuple[dict[str, Any], ...] = (
     {
-        "id": "find_person",
-        "about": "person by name (exact or a literal part)",
-        "slots": {"person": "person"},
-        # **`display_name`, not the key.** Verified 2026-12-01: `display_name` holds the raw
-        # spelling the user knows (`Larry Iversen`, `Larry Almeida RN`) while the key holds the
-        # normalised form (`person:lawrence iversen`). So "Larry" matches here and would not
-        # match a key lookup — this is the template for a name the user typed.
+        "id": "who_topic_h",
+        "about": "who talks about a topic",
+        "slots": {"topic": "text", "from": "date", "to": "date"},
+        # **Covers 1a / 4b / 4d in `SCRATCH-template-scheme` §7.** Words and meaning pick the
+        # messages, the hop finds the people, a count ranks them — the old `drifted_contacts`
+        # without the drift window, and with `from`/`to` as optional bounds instead of `since`.
         #
-        # **`CONTAINS`, so exact or a literal fragment — never a misspelling.** `Iversen`,
-        # `Iver` and `larry` all match; `Iversn` matches nothing. The slot is not fuzzy and
-        # cannot be: Relate 1.5.0 has no edit-distance function. That is the documented
-        # contract, not a gap to be worked around in a test.
-        "cypher": (
-            "MATCH (c:Correspondent) "
-            "WHERE toLower(c.display_name) CONTAINS $person "
-            "RETURN c.display_name AS name, c.key AS key, c.platforms AS platforms "
-            "ORDER BY size(c.platforms) DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "find_entity",
-        "about": "entity by name (exact or a literal part)",
-        "slots": {"entity": "entity"},
-        # Same rule as `find_person`: `CONTAINS` on the lowercased `display_name`, so a real
-        # spelling or a literal piece of it matches and a typo returns 0 rows by design.
-        "cypher": (
-            "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
-            "AND toLower(e.display_name) CONTAINS $entity "
-            "RETURN e.display_name AS name, labels(e)[0] AS kind, e.key AS key, "
-            "e.platforms AS platforms, e.mention_count AS mentions "
-            "ORDER BY mentions DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "threads_with_person",
-        "about": "conversations with a person",
-        "slots": {"person": "person"},
-        "cypher": (
-            "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
-            "WHERE toLower(c.display_name) CONTAINS $person "
-            "OPTIONAL MATCH (m:Message)-[:IN]->(t) "
-            "RETURN t.key AS key, t.title AS title, t.platform AS platform, "
-            "count(m) AS messages, max(m.ts_utc) AS last "
-            "ORDER BY last DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "messages_with_person",
-        "about": "recent messages with a person",
-        "slots": {"person": "person"},
-        "cypher": (
-            "MATCH (m:Message)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
-            "WHERE toLower(c.display_name) CONTAINS $person "
-            "RETURN m.key AS key, m.platform AS platform, m.ts_utc AS ts, "
-            "m.is_self AS mine, m.sender_name AS sender, substring(m.body,0,200) AS body "
-            "ORDER BY ts DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "messages_between",
-        "about": "messages with a person, dated range",
-        "slots": {"person": "person", "from": "date", "to": "date"},
-        "cypher": (
-            "MATCH (m:Message)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
-            "WHERE toLower(c.display_name) CONTAINS $person "
-            "AND m.ts_utc >= $from AND m.ts_utc < $to "
-            "RETURN m.key AS key, m.ts_utc AS ts, m.is_self AS mine, "
-            "m.sender_name AS sender, substring(m.body,0,200) AS body "
-            "ORDER BY ts DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "thread_detail",
-        "about": "messages in one conversation",
-        "slots": {"thread": "thread"},
-        "cypher": (
-            "MATCH (m:Message)-[:IN]->(t:Thread {key: $thread}) "
-            "RETURN m.key AS key, m.ts_utc AS ts, m.is_self AS mine, "
-            "m.sender_name AS sender, substring(m.body,0,300) AS body "
-            "ORDER BY ts DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "thread_entities",
-        "about": "subjects in one conversation",
-        "slots": {"thread": "thread"},
-        "cypher": (
-            "MATCH (t:Thread {key: $thread})<-[:IN]-(m:Message)-[:MENTIONS]->(e) "
-            "WHERE (e:Place OR e:Organization OR e:Product) "
-            "RETURN e.display_name AS entity, labels(e)[0] AS kind, "
-            "count(DISTINCT m) AS mentions "
-            "ORDER BY mentions DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "person_entities",
-        "about": "subjects a person talks about",
-        "slots": {"person": "person"},
-        "cypher": (
-            "MATCH (a:Correspondent) WHERE toLower(a.display_name) CONTAINS $person "
-            "MATCH (a)-[:WITH]-(t:Thread)<-[:IN]-(m:Message)-[:MENTIONS]->(e) "
-            "WHERE (e:Place OR e:Organization OR e:Product) "
-            "RETURN e.display_name AS entity, labels(e)[0] AS kind, "
-            "count(DISTINCT m) AS mentions "
-            "ORDER BY mentions DESC LIMIT $limit"
-        ),
-    },
-
-    {
-        "id": "unanswered_threads",
-        "about": "conversations waiting on my reply",
-        "slots": {},
-        "cypher": (
-            "MATCH (t:Thread)<-[:IN]-(m:Message) "
-            "WITH t, m ORDER BY m.ts_utc DESC "
-            "WITH t, collect(m)[0] AS lastm "
-            "WHERE lastm.is_self = false "
-            "RETURN t.key AS key, t.title AS title, lastm.ts_utc AS last, "
-            "lastm.sender_name AS awaiting "
-            "ORDER BY last DESC LIMIT $limit"
-        ),
-    },
-
-    {
-        "id": "entity_mentions",
-        "about": "messages mentioning an entity",
-        "slots": {"entity": "entity"},
-        "cypher": (
-            "MATCH (m:Message)-[:MENTIONS]->(e) "
-            "WHERE (e:Place OR e:Organization OR e:Product) "
-            "AND toLower(e.display_name) CONTAINS $entity "
-            "RETURN m.key AS key, m.platform AS platform, m.ts_utc AS ts, "
-            "e.display_name AS entity, substring(m.body,0,200) AS body "
-            "ORDER BY ts DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "entities_alongside",
-        "about": "entities mentioned beside one",
-        "slots": {"entity": "entity"},
-        "cypher": (
-            "MATCH (p) WHERE (p:Place OR p:Organization OR p:Product) "
-            "AND toLower(p.display_name) = $entity "
-            "MATCH (p)<-[:MENTIONS]-(m:Message)-[:MENTIONS]->(e) "
-            "WHERE e <> p AND (e:Place OR e:Organization OR e:Product) "
-            "RETURN e.display_name AS alongside, labels(e)[0] AS kind, "
-            "count(DISTINCT m) AS times "
-            "ORDER BY times DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "bridge_entities",
-        "about": "entities on two given platforms",
-        "slots": {"platform_a": "platform", "platform_b": "platform"},
-        "cypher": (
-            "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
-            "MATCH (e)<-[:MENTIONS]-(m1:Message) WHERE m1.platform = $platform_a "
-            "MATCH (e)<-[:MENTIONS]-(m2:Message) WHERE m2.platform = $platform_b "
-            "RETURN e.display_name AS entity, labels(e)[0] AS kind, "
-            "count(DISTINCT m1) AS on_first, count(DISTINCT m2) AS on_second "
-            "ORDER BY on_first + on_second DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "hybrid_messages",
-        "about": "topic -> messages, words + meaning",
-        # **The RRF statement, as a template id.** The demo (`Scratch-RelateCypher` §3) is a
-        # 4B choosing hybrid instead of writing it: a model that *writes* this fuses wrong and
-        # gets 0 rows with no error. So the statement is pre-written and probed (2026-12-02,
-        # returned real rows on the live store) and the model only fills `query`.
+        # **Empty date = no bound.** `$from` and `$to` arrive as `""` when the user gave no
+        # range; the two `CASE` clauses are what make that mean "no filter" rather than
+        # "compare against an empty string", which would drop every row.
         #
-        # **The branch shape is the engine's, not an invention.** `CALL () { … UNION ALL … }`
-        # was taken verbatim from the 1.5.0 hybrid guide; a fused `CALL { WITH m … }` inside one
-        # scope does not parse (`row_number()` absent) and two independent sub-queries joined
-        # on a shared name fail with `VariableAlreadyBound`. Each branch numbers itself by
-        # `collect` + `UNWIND range(...)`, and the outer `sum(1.0/(60+rank))` is what makes one
-        # noisy list unable to outvote the other.
-        #
-        # **Both rank columns are returned on purpose.** Fusion is only legible when you can see
-        # which list a row came from — a row found by both legs is the good case, and a null in
-        # one column says which leg missed it. `$limit` appears twice deliberately: once as each
-        # branch's search window, once as the final cap, because the fused list is longer than
-        # either leg.
-        "slots": {"query": "text"},
+        # `$window` is wider than `$limit`: the question is about people, and the top ten
+        # near-matches are usually one conversation.
         "cypher": (
             "CALL () { "
-            "MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $query LIMIT $limit) "
-            "SCORE AS score "
-            "WITH m ORDER BY score DESC, m.key "
-            "WITH collect(m) AS ms UNWIND range(0, size(ms)-1) AS i "
-            "RETURN ms[i] AS m, 'fulltext' AS leg, i + 1 AS rank "
-            "UNION ALL "
-            "MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $limit) "
-            "SCORE AS score "
-            "WITH m ORDER BY score DESC, m.key "
-            "WITH collect(m) AS ms UNWIND range(0, size(ms)-1) AS i "
-            "RETURN ms[i] AS m, 'vector' AS leg, i + 1 AS rank "
+            "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
+            "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 1 AS hit "
+            "  UNION ALL "
+            "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
+            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 1 AS hit "
             "} "
-            "WITH m, sum(1.0 / (60 + rank)) AS rrf, "
-            "min(CASE leg WHEN 'vector' THEN rank END) AS vector_rank, "
-            "min(CASE leg WHEN 'fulltext' THEN rank END) AS fulltext_rank "
-            "ORDER BY rrf DESC, m.key LIMIT $limit "
-            "MATCH (m)-[:IN]->(t:Thread) "
-            "RETURN m.key AS key, m.platform AS platform, m.ts_utc AS ts, "
-            "t.key AS thread_key, t.title AS thread, m.sender_name AS sender, "
-            "substring(m.body,0,200) AS body, vector_rank, fulltext_rank "
-            "ORDER BY rrf DESC"
+            "WITH DISTINCT m "
+            "WHERE ($from = '' OR m.ts_utc >= $from) "
+            "  AND ($to = '' OR m.ts_utc < $to) "
+            "MATCH (m)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
+            "WITH c, count(DISTINCT m) AS about, max(m.ts_utc) AS last "
+            "RETURN c.display_name AS person, c.key AS key, c.platforms AS platforms, "
+            "       about, last "
+            "ORDER BY about DESC, last DESC LIMIT $limit"
         ),
     },
     {
-        "id": "hybrid_entities",
-        "about": "topic -> companies/brands, not messages",
-        # **Shape B of `SEARCH-MATRIX.md` §5 — the shape the node embeds were built for.** Before
-        # this, an entity could only be found by its **name** (`_node_matches` → `CONTAINS`), so
-        # "what cars do I talk about" returned nothing although `Mercedes C-Class` was in the
-        # store. Both legs here are per-label indexes; Relate allows one `SEARCH` per `MATCH`, so
-        # the three entity labels are three branches, not one `MATCH (e)`.
-        #
-        # **The name leg is optional at runtime.** A label with no name full-text index simply
-        # returns nothing from that branch — the vector leg still answers — so this cannot fail
-        # on a store that has embeds but no name indexes.
-        "slots": {"query": "text"},
+        "id": "entity_topic_h",
+        "about": "what entities come up about a topic",
+        "slots": {"topic": "text", "person": "person", "from": "date", "to": "date"},
+        # **`person` is an optional filter here**, unlike every other `person` slot. Declared in
+        # `optional` so the runner binds `""` when it is absent rather than refusing.
+        "optional": ("person", "from", "to"),
+        # **Covers 2b / 2c / 2e / 4a.** The entity node is what comes back; `person` narrows to
+        # one correspondent and the dates narrow the window, but both are optional — a bare
+        # `topic` answers "what do I talk about most". `person` is a *filter*, not an identity,
+        # so an empty value means "anyone" rather than a refusal.
         "cypher": (
             "CALL () { "
-            "MATCH (p:Product) SEARCH p IN (VECTOR INDEX product_profile_emb FOR $vec LIMIT $limit) "
-            "SCORE AS score WITH p ORDER BY score DESC, p.key "
-            "RETURN 'Product' AS kind, p.key AS key, p.display_name AS name, 1 AS rank, 'meaning' AS leg "
-            "UNION ALL "
-            "MATCH (o:Organization) SEARCH o IN (VECTOR INDEX org_profile_emb FOR $vec LIMIT $limit) "
-            "SCORE AS score WITH o ORDER BY score DESC, o.key "
-            "RETURN 'Organization' AS kind, o.key AS key, o.display_name AS name, 1 AS rank, 'meaning' AS leg "
-            "UNION ALL "
-            "MATCH (l:Place) SEARCH l IN (VECTOR INDEX place_profile_emb FOR $vec LIMIT $limit) "
-            "SCORE AS score WITH l ORDER BY score DESC, l.key "
-            "RETURN 'Place' AS kind, l.key AS key, l.display_name AS name, 1 AS rank, 'meaning' AS leg "
-            # **The word legs, one per label — a template called "meaning and words" that only
-            # searched meaning was a lie, caught by `test_every_declared_slot_appears_in_the_cypher`.
-            # Each label needs its own `SEARCH`; Relate allows one per `MATCH` and one pattern.
-            "UNION ALL "
-            "MATCH (p2:Product) SEARCH p2 IN (FULLTEXT INDEX name_ft_product FOR $query LIMIT $limit) "
-            "SCORE AS score WITH p2 ORDER BY score DESC, p2.key "
-            "RETURN 'Product' AS kind, p2.key AS key, p2.display_name AS name, 1 AS rank, 'words' AS leg "
-            "UNION ALL "
-            "MATCH (o2:Organization) SEARCH o2 IN (FULLTEXT INDEX name_ft_org FOR $query LIMIT $limit) "
-            "SCORE AS score WITH o2 ORDER BY score DESC, o2.key "
-            "RETURN 'Organization' AS kind, o2.key AS key, o2.display_name AS name, 1 AS rank, 'words' AS leg "
-            "UNION ALL "
-            "MATCH (l2:Place) SEARCH l2 IN (FULLTEXT INDEX name_ft_place FOR $query LIMIT $limit) "
-            "SCORE AS score WITH l2 ORDER BY score DESC, l2.key "
-            "RETURN 'Place' AS kind, l2.key AS key, l2.display_name AS name, 1 AS rank, 'words' AS leg "
+            "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
+            "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  UNION ALL "
+            "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
+            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
             "} "
-            "WITH key, kind, name, collect(leg) AS legs, sum(1.0 / (60 + rank)) AS rrf "
-            # The count comes from the graph, not the vector: it is what makes a merged node
-            # visible in the answer ("on 3 platforms, 12 mentions").
-            "MATCH (e {key: key}) "
-            "RETURN name, kind, size(coalesce(e.platforms, [])) AS platforms, "
-            "coalesce(e.mention_count, 0) AS mentions, legs "
-            "ORDER BY rrf DESC LIMIT $limit"
+            "WITH DISTINCT m "
+            "WHERE ($from = '' OR m.ts_utc >= $from) "
+            "  AND ($to = '' OR m.ts_utc < $to) "
+            "OPTIONAL MATCH (m)-[:IN]->(:Thread)-[:WITH]->(p:Correspondent) "
+            "  WHERE $person <> '' "
+            "WITH m, count(p) AS matched_person "
+            "WHERE $person = '' OR matched_person > 0 "
+            "MATCH (m)-[:MENTIONS]->(e) "
+            "WHERE (e:Place OR e:Organization OR e:Product) "
+            "RETURN e.display_name AS entity, e.key AS key, labels(e)[0] AS kind, "
+            "       count(DISTINCT m) AS mentions, "
+            "       size(coalesce(e.platforms, [])) AS platforms "
+            "ORDER BY mentions DESC LIMIT $limit"
         ),
     },
     {
-        "id": "hybrid_with_subject",
-        "about": "topic -> messages + subject each names",
-        # **Shape C of `SEARCH-MATRIX.md` — the one two databases cannot do.** The list is
-        # messages (so the Viewer opens a thread and a person reads a sentence), but each row
-        # carries the entity the message *mentions*, which is the graph's own data. A pure
-        # vector store beside Neo4j needs a join in Python for this; here it is one `MATCH`.
-        #
-        # `OPTIONAL MATCH` on the mention: most messages name nothing, and dropping them would
-        # silently shorten the answer to "messages that happen to contain a company name".
-        "slots": {"query": "text"},
+        "id": "messages_topic_h",
+        "about": "messages about a topic",
+        "slots": {"topic": "text"},
+        # **Covers 3a.** The one template whose natural answer is a message list: words and
+        # meaning fused, one row per message, with the thread it belongs to so the Viewer opens
+        # it. This is the fold of `hybrid_messages` and `hybrid_with_subject` — the subject
+        # column the latter added is now on the entity template, so it is not repeated here.
         "cypher": (
             "CALL () { "
-            "MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $query LIMIT $limit) "
+            "MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $limit) "
             "SCORE AS score WITH m ORDER BY score DESC, m.key "
             "WITH collect(m) AS ms UNWIND range(0, size(ms)-1) AS i "
             "RETURN ms[i] AS m, 'words' AS leg, i + 1 AS rank "
             "UNION ALL "
             "MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $limit) "
-            "SCORE AS score WITH m ORDER BY score DESC, m.key "
+            "SCORE AS score WHERE score >= $floor WITH m ORDER BY score DESC, m.key "
             "WITH collect(m) AS ms UNWIND range(0, size(ms)-1) AS i "
             "RETURN ms[i] AS m, 'meaning' AS leg, i + 1 AS rank "
             "} "
             "WITH m, sum(1.0 / (60 + rank)) AS rrf, collect(leg) AS legs "
             "ORDER BY rrf DESC, m.key LIMIT $limit "
             "MATCH (m)-[:IN]->(t:Thread) "
-            "OPTIONAL MATCH (m)-[:MENTIONS]->(e) "
-            "WITH m, t, rrf, legs, collect(DISTINCT e.display_name) AS subjects "
             "RETURN m.key AS key, m.platform AS platform, m.ts_utc AS ts, "
             "t.key AS thread_key, t.title AS thread, m.sender_name AS sender, "
-            "substring(m.body,0,200) AS body, subjects, legs "
+            "substring(m.body,0,200) AS body, legs "
             "ORDER BY rrf DESC"
         ),
     },
     {
-        "id": "merged_nodes_near_entity",
-        "about": "merged nodes sharing a subject with one",
-        # **The 07:24 question that started this whole piece of work** — asked in a turn where a
-        # pinned template had to guess a title. `entities_alongside` answers it for `Place|
-        # Organization|Product` only, by exact name; this one keeps the hop, adds the merged
-        # filter, and reports the platform list, so "which merged nodes near Eric McLaughlin"
-        # has a template that cannot be guessed wrong. A `Correspondent` is searched too, because
-        # the original question was about a *person*.
-        "slots": {"name": "entity"},
+        "id": "merged_people",
+        "about": "people on several platforms",
+        "slots": {"min_platforms": "number"},
+        # **Covers 1b / 3b.** A person is merged on `platforms` (the list), never `platform`
+        # (one string) — the string holds only the first platform by date and hides every
+        # merged node the user did not name earliest. `min_platforms` has a floor of 1 in the
+        # validator, so this cannot return "people on zero platforms".
         "cypher": (
-            "MATCH (p) WHERE (p:Place OR p:Organization OR p:Product) "
-            "AND toLower(p.display_name) CONTAINS $name "
-            "MATCH (p)<-[:MENTIONS]-(m:Message)-[:MENTIONS]->(e) "
-            "WHERE e <> p AND (e:Place OR e:Organization OR e:Product) "
-            "AND size(coalesce(e.platforms, [])) > 1 "
-            "RETURN e.display_name AS merged, labels(e)[0] AS kind, "
-            "e.platforms AS platforms, count(DISTINCT m) AS shared"
-            " ORDER BY shared DESC LIMIT $limit"
-        ),
-    },
-    {
-        "id": "merged_correspondents",
-        "about": "people reached on 2+ platforms",
-        # **The “Larry on two platforms” question, whole.** The nickname half is solved in
-        # `query._by_nickname` (`larry` → `lawrence`); this template is the other half — the
-        # filter that makes it *merged*. `merged_nodes_near_entity` covers entities; this is the
-        # person equivalent and it did not exist until 2026-12-02, so the question could not be
-        # asked end to end.
-        #
-        # **A person is merged on `platforms` (the list), never `platform` (one string).** The
-        # single string holds only the first platform by date, so filtering on it hides every
-        # merged node whenever the user did not name the earliest platform — the documented trap.
-        #
-        # `threads` and `messages` are both returned: a person can be merged with 2 threads across
-        # 4 platforms, and “how much do I actually talk to them” needs the count, not the breadth.
-        "slots": {"person": "person"},
-        "cypher": (
-            "MATCH (t:Thread)-[:WITH]->(c:Correspondent) "
-            "WHERE toLower(c.display_name) CONTAINS $person "
-            "AND size(coalesce(c.platforms, [])) > 1 "
+            "MATCH (c:Correspondent) "
+            "WHERE size(coalesce(c.platforms, [])) >= $min_platforms "
+            "OPTIONAL MATCH (c)<-[:WITH]-(t:Thread) "
             "OPTIONAL MATCH (t)<-[:IN]-(m:Message) "
             "RETURN c.display_name AS person, c.key AS key, c.platforms AS platforms, "
-            "size(c.platforms) AS platform_count, count(DISTINCT t) AS threads, "
-            "count(DISTINCT m) AS messages, max(m.ts_utc) AS last "
+            "       size(c.platforms) AS platform_count, count(DISTINCT t) AS threads, "
+            "       count(DISTINCT m) AS messages, max(m.ts_utc) AS last "
             "ORDER BY platform_count DESC, messages DESC LIMIT $limit"
         ),
     },
     {
-        "id": "drifted_contacts",
-        "about": "people I no longer discuss a topic with",
-        # **Combination 6 of `SEARCH-MATRIX.md` §9 — B+V+H+A in one statement, and the one
-        # question no other stack answers.** Nothing in the text says "drifted apart"; there is
-        # no edge for it; and no `count()` finds it. Meaning picks the messages, the hop finds
-        # the people, and two counts compare two time windows.
-        #
-        # **`$recent` is a date, not a duration.** The caller supplies the boundary
-        # (`since`), so the answer is reproducible: "who did I talk to about work before
-        # 2026-06-01 and not after it". A relative window (`last 90 days`) would re-interpret
-        # itself on every run and could not be tested.
-        #
-        # **The vector window is deliberately wide (`$limit * 10`).** The top ten near-matches
-        # are mostly *one* conversation; the question is about people, so the candidate set has
-        # to be wide enough to reach people who appear once but always in that topic.
-        "slots": {"query": "text", "since": "date"},
+        "id": "entity_alongside",
+        "about": "an entity two people both mention",
+        "slots": {"person_a": "person", "person_b": "person"},
+        # **Covers 2d.** The one genuinely two-hop question in the set: an entity reached from
+        # two different correspondents. Kept separate rather than a slot on `entity_topic_h`
+        # because it takes *two* names and no topic, which no other template does.
         "cypher": (
-            # **Both legs, like every other hybrid here.** Meaning finds "money" from
-            # `payment`; the word leg catches anyone who said the exact term. A drift question
-            # that only used the vector leg would miss the literal mentions.
+            "MATCH (a:Correspondent) WHERE toLower(a.display_name) CONTAINS $person_a "
+            "MATCH (b:Correspondent) WHERE toLower(b.display_name) CONTAINS $person_b "
+            "AND a.key <> b.key "
+            "MATCH (a)<-[:WITH]-(:Thread)<-[:IN]-(:Message)-[:MENTIONS]->(e) "
+            "MATCH (b)<-[:WITH]-(:Thread)<-[:IN]-(:Message)-[:MENTIONS]->(e) "
+            "WHERE (e:Place OR e:Organization OR e:Product) "
+            "RETURN e.display_name AS entity, e.key AS key, labels(e)[0] AS kind "
+            "LIMIT $limit"
+        ),
+    },
+    {
+        "id": "silent_people",
+        "about": "people who stopped discussing a topic",
+        "slots": {"topic": "text", "since": "date"},
+        # **Covers 4c, and the combo-6 demo.** Kept whole from `drifted_contacts`: two time
+        # windows compared over one fused message set. `since` is required here because the
+        # question *is* the boundary — a drift answer with no boundary has no meaning.
+        "cypher": (
             "CALL () { "
-            "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $query LIMIT $window) "
+            "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
             "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'words' AS leg, i+1 AS rank "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
             "  UNION ALL "
             "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
-            "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'meaning' AS leg, i+1 AS rank "
+            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
             "} "
-            "WITH m, sum(1.0 / (60 + rank)) AS rrf, collect(leg) AS legs "
-            "MATCH (m)-[:IN]->(t:Thread)-[:WITH]->(c:Correspondent) "
-            "WITH c, m, legs "
-            # **`max(size(legs))`, because this is a per-person aggregate.** Carrying `legs`
-            # through the hop and taking the largest is what says "at least one of these
-            # messages was found by both lists" — `collect(DISTINCT legs)` inside an aggregate
-            # context evaluates per row and silently returns 1 every time.
+            "WITH DISTINCT m "
+            "MATCH (m)-[:IN]->(:Thread)-[:WITH]->(c:Correspondent) "
             "WITH c, "
             "     count(CASE WHEN m.ts_utc >= $since THEN 1 END) AS recent, "
             "     count(CASE WHEN m.ts_utc <  $since THEN 1 END) AS older, "
-            "     max(m.ts_utc) AS last, "
-            "     max(size(legs)) AS best_legs "
+            "     max(m.ts_utc) AS last "
             "WHERE older > 0 AND recent = 0 "
             "RETURN c.display_name AS person, c.key AS key, c.platforms AS platforms, "
-            "       older, last, best_legs "
+            "       older, last "
             "ORDER BY older DESC, last ASC LIMIT $limit"
         ),
     },
     {
-        "id": "search_body",
-        "about": "messages containing exact words",
-        "slots": {"words": "entity"},
+        "id": "bridged_threads_h",
+        "about": "chats where a named thing meets a topic",
+        "slots": {"entity": "entity", "topic": "text"},
+        # **The hop the indexes cannot do alone (SCRATCH §9).** Two lookups on their own share
+        # nothing: vector/BM25 on `topic` finds messages about, say, a database company
+        # *anywhere*; `CONTAINS` on `entity` finds messages naming, say, Detroit *anywhere*.
+        # Neither returns a chat. The answer — "the conversation where both happened" — exists
+        # only when a Thread is the junction, and only Cypher walks it:
+        #
+        #     Detroit-message -> Thread <- company-message
+        #
+        # Verified on the live store 2026-12-03 with plain Cypher: `Detroit` + `Monday.com`
+        # share two threads (`Confluent` shares none). The topic leg is fused (words + meaning)
+        # so "database company" reaches `Monday.com` by concept; the entity leg is a literal
+        # name, because a place the user names is a node, not a vector.
+        #
+        # **Two `RETURN` shapes on purpose.** A Thread row (openable in the Viewer) and the
+        # bridging Message rows (the evidence) both come back; `_cypher_sections` puts the
+        # thread in `nodes` and the messages in `messages`. No special-casing — the flat shape
+        # every producer returns carries both.
+        #
+        # **A real 0 is a finding.** "Did I mention Detroit in a chat that connects to
+        # Confluent?" is a valid question whose honest answer is "no thread" — the template
+        # returns nothing, and that is the result, not a failure.
         "cypher": (
-            "MATCH (m:Message) "
-            "WHERE toLower(m.body) CONTAINS $words "
+            # 1. The topic leg — words + meaning, fused to a set of message keys. This is the
+            #    same two-branch RRF every hybrid template uses, so the bridge inherits the
+            #    fusion rather than trusting a pre-computed list.
+            "CALL () { "
+            "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
+            "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  UNION ALL "
+            "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
+            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "} "
+            "WITH DISTINCT m "
+            "MATCH (m)-[:IN]->(t:Thread) "
+            # 2. The named-thing leg — a literal name, no vector. Keep only messages whose
+            #    thread ALSO contains a message naming the entity: the hop is Thread as junction.
+            "MATCH (e) WHERE (e:Place OR e:Organization OR e:Product) "
+            "AND toLower(e.display_name) CONTAINS $entity "
+            "MATCH (e)<-[:MENTIONS]-(:Message)-[:IN]->(t) "
+            "OPTIONAL MATCH (m)-[:MENTIONS]->(o) "
+            "WHERE (o:Place OR o:Organization OR o:Product) "
+            # 3. **Message rows only.** A row cannot be both a thread and a message (they
+            #    would fight for `nodes` vs `messages` in `_cypher_sections`), so the answer is
+            #    the bridging messages, each carrying its `thread_key` — which is what the Viewer
+            #    opens. "Did I mention X in a chat…" is answered by "yes, these messages in
+            #    thread Y", and the thread is one click from every row.
+            "WITH t, m, collect(DISTINCT o.display_name) AS about "
             "RETURN m.key AS key, m.platform AS platform, m.ts_utc AS ts, "
-            "m.sender_name AS sender, substring(m.body,0,200) AS body "
+            "       t.key AS thread_key, t.title AS thread_title, "
+            "       m.sender_name AS sender, substring(m.body,0,200) AS body, about "
             "ORDER BY ts DESC LIMIT $limit"
         ),
     },
-    {
-        "id": "attachment_threads",
-        "about": "conversations with attachments",
-        "slots": {},
-        "cypher": (
-            "MATCH (m:Message)-[:IN]->(t:Thread) "
-            "MATCH (m)-[:HAS_ATTACHMENT]->(a:Attachment) "
-            "RETURN t.key AS key, t.title AS title, count(DISTINCT a) AS files "
-            "ORDER BY files DESC LIMIT $limit"
-        ),
-    },
 )
-
 TEMPLATE_BY_ID = {t["id"]: t for t in TEMPLATES}

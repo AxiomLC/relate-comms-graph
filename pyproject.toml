@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Your comms as a local graph: parse platform exports into Relate, query them with Cypher, optionally with a local model."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "TBD" }
+license = { text = "PolyForm-Noncommercial-1.0.0" }
 classifiers = [
     "Programming Language :: Python :: 3.11",
     "Operating System :: OS Independent",

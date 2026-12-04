@@ -444,6 +444,7 @@ export default function App() {
               context={context}
               onResults={onChatResults}
               onActivity={activity.push}
+              onClearActivity={activity.clear}
               expanded={chatExpanded}
               onToggleExpand={() => setChatExpanded((value) => !value)}
             />

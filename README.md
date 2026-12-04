@@ -1,35 +1,44 @@
 # Social Comms GraphRAG
 
 **relate-comms-graph** — your own message archives, across seven platforms, as one local,
-privacy-scrubbed graph.
+privacy-scrubbed **graph** you can search, traverse, and question with an AI agent.
 
-> Working prototype. Seven adapters, live IMAP email, identity resolution across platforms,
-> a scrub gate that runs *before* the write, a local-only UI, an AI chat, and an MCP server
-> so your IDE's agent can read it. **Nothing leaves the machine.**
-
----
-
-## What it handles
-
-| Platform | Route | Grade |
-|---|---|---|
-| **Telegram** | Desktop export → `result.json` | **A** — documented schema |
-| **WhatsApp** | per-chat `.txt` / `.zip`, **and** the extension's HTML | B — **no bulk export**; use a recommended 3rd-party exporter |
-| **Facebook Messenger** | *Download your information* → HTML archive | B/C — slow, no API |
-| **LinkedIn** | *Basic* archive → `messages.csv` | **A** data |
-| **Email (any IMAP)** | live, read-only — Gmail, Hostinger, cPanel, Yahoo, iCloud, Zoho… | **A** |
-| **Outlook** | `.pst` export | **A** |
-| **SMS (Android)** | *SMS Backup & Restore* XML or `.xml.zip` | **A** — **no bulk export**; use a recommended 3rd-party app |
-
-Seven legs, one store. Ingest any subset, in any order, any number of times — every write is
-a `MERGE` on a stable key, so a re-ingest updates rather than duplicates.
-
-**Click-by-click for every platform, the traps each one has, and what a good export looks
-like: [`SETUP.md` §2](SETUP.md).**
+> Working prototype. Seven adapters, live IMAP email, identity resolution across platforms, a
+> scrub gate that runs *before* the write, a local-only UI, an AI chat, and an MCP server that
+> lets your IDE's agent read the graph. **Nothing leaves the machine.**
 
 ---
 
-## Seven sources, one graph
+## What it solves
+
+**Your messages across Gmail, Outlook, Telegram, WhatsApp, Messenger, LinkedIn and SMS are
+shredded across seven apps.** Each shows you one silo, and none offers an API for your own
+history. Your messages already *are* a graph — sender → message → thread → reply — but it is
+scattered, so nobody can answer:
+
+> **"Who did I talk to about the trip to Madrid on more than one platform, and when did it
+> stop?"** — or *the Meta Dev Group*, or *a Lexus RX 350*.
+
+The answer is in your data today and invisible. No platform can tell you the person you emailed
+in March is the one you messaged on Telegram in June, or that a thread went quiet the week after
+a deal closed. **This makes that visible** — one graph on your own disk, queryable in Cypher.
+
+**Getting the messages out is the hard part, and it is done.** Tools like PingCRM, Tapestry,
+Orbit and oopz each solve part of it; what is still missing is **self-hosted, manual-control
+ ingestion of your most-used messaging apps into one flexible in-RAM graph you can traverse.**
+Delta ingest is wired, so a refresh only writes what is new (measured: 2.6 s for 500 new
+messages against 10,000 stored). Schedule the export with n8n / OpenClaw-style automation and it
+becomes a standing, self-updating graph of your whole history — on your machine.
+
+**And it builds the relationships, not just the messages.** Places, organizations and products
+are extracted from message bodies deterministically — no LLM, no cloud call — then linked
+(`(message)-[:MENTIONS]->(entity)`) and de-duplicated across platforms. On the sample world:
+**96 Places, 109 Organizations, 116 Products, 650 mention edges, 17 merged identities.** Most
+tools stop at the messages; this one makes the things *inside* them walkable.
+
+---
+
+## Use case
 
 Your personal or business comms become **graph nodes** — seven platforms folded into one
 walkable structure:
@@ -38,98 +47,68 @@ walkable structure:
 |---|---|
 | **Thread** | one conversation |
 | **Correspondent** | the other party — folded across platforms by name, phone and email |
-| **Place** | a location named in a message body |
-| **Organization** | a company named in a message body |
-| **Product** | a product named in a message body |
 | **Message** | one message |
+| **Place / Organization / Product** | an entity named in a message body |
 | **Attachment** | a file a message mentions (metadata only — bytes are never read) |
 
 ![The canvas: platform bags on a ring, merged nodes at the centre](screenshot-canvas.webp)
 
-**Three ways to use it:**
+Two question shapes only the graph answers:
 
-- **The UI** — search and traverse. Three search modes (BM25, semantic, raw Cypher), a
-  click-through viewer, and a canvas where a merged node draws a grey glyph and an orange
-  halo: the visual claim that two spellings are one person.
-| **A local AI chat** — a model on your own machine answers by calling the toolset. Every
-  answer comes from a tool call, and the trace of what it asked is shown beside the reply.
-  It also answers questions about the app itself — how to export a platform, what is
-  scrubbed, whether the data is safe — from the same `kb` tool. **Experimental:** it has
-  not been shown to work well on small local models. See [`SETUP.md` §3](SETUP.md).
-- **MCP** — your IDE's agent (Zed, Claude Code, anything that speaks MCP) reads the same
-  graph through the same 21 tools, behind **two keys**: a read key and a write key.
+- **Identity across silos** — one person, three platforms, one node (the grey glyph and orange
+  halo are the visual claim that two spellings are one person).
+- **Two hops through a thread** — *"did I mention Detroit in a chat that also covers a contract
+  review?"* The two mentions are in different messages; only the thread joins them. One Cypher
+  statement here, a join across seven tables anywhere else.
 
----
+## How it uses Relate
 
-## The problem
+**Mode: single file.** The whole graph is `store/graph.rl` — one file, no server, no port, no
+Bolt. [`Relate`](https://relate.neo4j.com/) is Neo4j's embedded engine:
+`relate.connect("store/graph.rl")` takes a filesystem path.
 
-Your messages already *are* a graph: sender → message → thread → reply. That structure is
-explicit, not inferred — it is sitting in the export files. But it is shredded across seven
-apps, so nobody can answer:
-
-> **"Who did I talk to about the travel to Madrid on more than one platform, and when did it
-> stop?"** — or *the Meta Dev Group*, or *a Lexus RX 350*.
-
-The answer exists in your data today and is invisible. Every platform shows you one silo.
-None of them can tell you that the person you emailed in March is the same person you were
-messaging on Telegram in June, or that a thread went quiet the week after a deal closed.
-
-This makes that visible — as one graph you can walk, search, and question, on your own disk.
-
----
-
-## Privacy — the whole point
-
-These are the most sensitive files a person owns. Three things follow from that:
-
-- **Everything is local.** No cloud, no telemetry, no outbound call except a loopback Ollama
-  on `127.0.0.1:11434`. The store is one file on your disk.
-- **The scrub gate runs before the write, not after.** Phone numbers, addresses and card
-  numbers are replaced with stable aliases (`PHONE-1`) *before* a row reaches the graph. The
-  alias map is memory-only by default — it is a re-identification key, so it is not persisted.
-- **Refusals are visible.** Nothing is silently dropped. Unknown message types are counted,
-  unrecognised files are reported and kept, and every ingest ends with a verdict per file.
-
-The MCP server is the one feature that lets *another* agent read this store, so it is gated by
-two keys and refuses to start without one.
-
----
-
-## Why a graph, and why Relate
-
-| | |
-|---|---|
-| **Native edges** | `from` / `to` / `reply_to` / `thread` are data fields, not LLM guesses. Most "documents → graph" tools infer structure; here it is given. |
-| **Identity resolution** | The same person appears on three platforms as three Correspondents. Folding them is a real problem, and the demo's money shot. |
-| **Cross-platform queries** | "Who did I talk to about the travel to Madrid on more than one platform" is a two-hop traversal, not a join across seven tables. |
-
-**[Relate](https://relate.neo4j.com/)** is Neo4j's embedded graph engine — the reason this
-runs with no server at all:
-
-- **One file, no port, no Bolt.** `relate.connect("store/graph.rl")` takes a filesystem path.
-  There is nothing to install, nothing to start, nothing listening.
-- **Cypher 25**, the real dialect — `MATCH`, `UNWIND`, `MERGE`, `CALL {}`, subqueries.
-- **Native vector and fulltext indexes.** `CREATE VECTOR INDEX` for semantic search,
-  `CREATE FULLTEXT INDEX` for BM25. Both are used here.
+- **Cypher 25**, the real dialect — `MATCH`, `UNWIND`, `MERGE`, `CALL {}` subqueries.
+- **Native vector and full-text indexes in the same file** — `CREATE VECTOR INDEX` for meaning,
+  `CREATE FULLTEXT INDEX` for words. Both are used, and fused by reciprocal rank in one
+  statement.
 - **~7,000 messages/second** on batched `UNWIND` writes; ~1,500 bytes per message on disk.
 
-**The data model is semi-portable.** The store holds facts, not summaries —
-`(message)-[:IN]->(thread)` and `(message)-[:MENTIONS]->(entity)`. "This thread is about the
-Meta Dev Group" is computed at read time, not stored. That is the triple model any graph
-engine accepts, so the *data* would move to Neo4j, Memgraph or Kùzu unchanged. The **writer**
-would not: it is Cypher 25 against Relate's embedded API, so a port means re-writing the
-`writer.py` layer, not just pointing at a different server.
+**It stays in the Neo4j ecosystem.** MCP is live today; a Neo4j connector (`relate pull` to
+bring a subgraph down from Neo4j/Aura, `relate serve --bolt` to serve the local store to any
+Neo4j driver) is how a larger graph would seed this one. The data model is the triple model every
+graph engine accepts — see [`SETUP.md` §6](SETUP.md) for the port surface.
 
-> **Honest limitation:** Relate is append-only and has no compaction. Deleting a property
-> frees no disk. Reclaiming space means rewriting the store into a fresh `.rl` — which this
-> app does, at 64.7 MB → 3.6 MB in 1.9 s.
+## What it can answer
+
+One result shape for every search — nodes, then messages — so the same seven tools answer
+structural questions that pure vector or pure keyword search cannot. Each is a combination of
+words, meaning, and a graph hop:
+
+| question | what it takes |
+|---|---|
+| "who did I talk to about the invoice?" | words + hop |
+| "who did I talk to about *money*?" (word not in the text) | meaning + hop |
+| "what brands come up about cars?" | both, gated by relevance |
+| "who do I reach on more than one platform?" | hop + aggregate |
+| "did I mention Detroit in a chat that also covers a contract review?" | **two hops, thread as junction** |
+| "who did I talk to about money and then stop?" | two time windows |
+
+These are the seven templates in [`SEARCH.md` §3](SEARCH.md) — pre-written, tested Cypher that a
+small local model can *pick* and *fill* without ever writing a query. Semantic legs are gated at
+a tuned relevance floor so a nonsense topic returns nothing rather than ten junk rows
+([`SEARCH.md` §4](SEARCH.md)).
+
+> **The templates are scaffolding, not the ceiling.** They exist so a 4B local model can drive
+> the graph today. The scaffold is the point: point a **32B-class model** at the same toolset (or
+> straight `run_cypher`) and the agent writes its own hops. The demo shows the **MCP agent**
+> doing exactly that.
 
 ---
 
-## Install and run
+## Setup and run
 
-Requires **Python 3.11+**. Node 22+ only if you change the UI — `dist/app.js` is committed,
-so a clone runs without npm.
+Requires **Python 3.11+**. Node 22+ only if you change the UI — `dist/app.js` is committed, so a
+clone runs without npm.
 
 ```bash
 pip install -e ".[resolve,app]"
@@ -137,102 +116,57 @@ python -m app          # http://127.0.0.1:8100
 start.bat              # Windows: opens the browser and the server
 ```
 
-Then press **Ingest** in the title bar and drop an export on the drop zone. Files are copied
-into `spool/real/`, never moved.
+Then press **Ingest** in the title bar and drop an export on the drop zone.
 
 ![The Ingest modal: drop zone, IMAP mailbox, gates, and the log](screenshot-ingest.webp)
 
-**The rest of the operational detail lives in [`SETUP.md`](SETUP.md)** — one section per
-platform, the AI chat and its model choice, MCP keys, the routine weekly refresh, and what it
-takes to move the graph to another engine.
+**Search, the canvas and ingest all work without a model.** The chat box hides itself when no
+Ollama is reachable. Per-platform export walkthroughs, the AI-chat model choice, MCP keys, and
+the routine weekly refresh are all in **[`SETUP.md`](SETUP.md)**.
 
----
+## Where the data lives
 
-## For developers and AI agents
-
-| Directory | What is in it |
-|---|---|
-| [`tests/`](tests/) | The suite (`pytest tests -q`), the committed fixtures, and `tests/README.md` — the payloads and how to wire a new export format. |
-| [`tools/`](tools/) | Benchmarks and probes, not app code: `bench_scale.py`, `bench_ollama.py`, `compare_models.py`, `verify_relate.py`, and `ai_visual_graph_tool/` (the headless fcose measurement harness). |
-| [`sample_writer/`](sample_writer/) | The world generator. Every knob lives in [`config.py`](sample_writer/config.py) — `END` (the clock), `AVG_THREADS_PER_PLATFORM`, `BIG_THREAD_*`, `BODY_ENTITY_SHARE`, `SPAM_GROUPS`, `APPEND_*`. |
-| [`scripts/`](scripts/) | `vendor.mjs` (re-copy Cytoscape + fcose), `build_entity_icons.py`. |
-
-**Nothing in `tools/` is imported by the app.** It is measurement and one-off probes, kept
-so a number in the docs can be re-derived rather than trusted.
-
----
-
-## The toolset — one registry, three surfaces
-
-Every capability is a plain function in `relate_comms/tools.py`. Three surfaces bind the same
-functions and differ only in policy:
-
-```
-relate_comms/tools.py   REGISTRY — 22 tools
-        |
-        +-- app/routers/*.py     the UI's HTTP routes
-        +-- app/routers/chat.py  the AI chat: 4 read-only tools + platform filter
-        +-- app/mcp/server.py    MCP: all 20 + two keys + a path rule
-```
-
-**22 tools**, by access:
-
-| Access | Tools |
-|---|---|
-| **READ** | `graph_slice` `thread_arc` `search_fulltext` `search_vector` `search_messages` `message_view` `types_present` `evidence_counts` `kb` `embed_status` `screen_body` `run_cypher` `run_cypher_template` `preview_ingest` `verify_ingest` |
-| **WRITE** | `embed_messages` `embed_profiles` `ingest` |
-| **DESTRUCTIVE** | `flush_embeddings` `truncate_store` `prune_spool` `delete_spool` |
-
-**Search has three modes, and they are different promises:**
-
-- **`fulltext`** — BM25 over bodies, ranked and indexed. Word matching, not substring.
-- **`vector`** — semantic. Needs an opt-in embed pass; "money I owe someone" finds
-  *"been flat out with the remittance"*.
-- **`cypher`** — whatever you type, refused if it would write.
-
-**Both at once:** the `hybrid_messages` template fuses a BM25 list and a vector list by
-reciprocal rank **inside one statement**, then hops to the thread and person. See it:
-
-```
-python -m tools.hybrid_demo                 # BM25 vs vector vs fused, with timings
-python -m tools.search_bench --seed 7       # what the Viewer shows for fuzzy input
-python -m tools.mcp_eval --seed 7           # what an MCP client's model receives
-```
-
-**Both search modes also match names.** A person's name is in no message body, so
-`_name_matches()` substring-matches `Correspondent.display_name` and returns thread rows.
-Without it, typing a correspondent's name found nothing.
-
-### MCP — your IDE's agent
-
-`relate-comms-mcp` speaks MCP over **stdio**: your IDE launches it, it lives as long as the
-session, and it dies with it. **It is not part of `start.bat`** — there is no port and no
-service to keep running. **Two keys** live in `store/profile/mcp.json`:
-
-| Key | Grants |
-|---|---|
-| `read_key` | 18 tools — **full read, zero write** |
-| `write_key` | 25 tools — read + write, including Cypher that can delete the graph |
-
-**Use `read_key` unless the agent must ingest.** It reads everything — every message,
-sender and entity, plus `run_cypher` for queries — but cannot modify or delete a row.
-`write_key` sets write access for the whole surface, so `run_cypher` may `DETACH DELETE`
-the store; `confirm` does not protect against that.
-
-**Keys are generated on the first connection**, not at install: nothing prompts you. So
-install in two steps — add the config below, start the client once, then paste a key from
-the `mcp.json` it wrote. To rotate, delete that file.
-
-Install once so the command exists anywhere on the machine:
+`store/graph.rl` — one file, committed to this repo so a clone opens a real graph immediately.
+**It is a synthetic sample world**, generated by `sample_writer`: fake people, fake
+conversations, zero real history. Your own data never leaves your machine and is never
+committed; the real store is local-only by design.
 
 ```bash
-pip install -e ".[app]"
+python -m app                    # opens the committed store
+python -m sample_writer          # or build a fresh world into sample_writer/out/
 ```
 
-Then paste the config for your client. The only thing to change is the key:
+---
 
-**Zed** — `~/.config/zed/settings.json` (Windows: `%APPDATA%\Zed\settings.json`), under
-`context_servers`:
+## Privacy — the whole point
+
+These are the most sensitive files a person owns. Three things follow:
+
+- **Everything is local.** No cloud, no telemetry, no outbound call except a loopback Ollama on
+  `127.0.0.1:11434`.
+- **The scrub gate runs before the write.** Phone numbers, addresses and card numbers become
+  stable aliases (`PHONE-1`) *before* a row reaches the graph. The alias map is memory-only.
+- **Refusals are visible.** Nothing is silently dropped; every ingest ends with a verdict per file.
+
+The MCP server is the one feature that lets *another* agent read the store, so it is gated by two
+keys and refuses to start without one.
+
+---
+
+## Three ways in, one tool registry
+
+Every capability is a plain function in `relate_comms/tools.py` (**22 tools**). Three surfaces
+bind the same functions and differ only in policy:
+
+| surface | sees | for |
+|---|---|---|
+| **UI** | search, canvas, Viewer, ingest | a person browsing the graph |
+| **AI chat** | 4 read tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher_template`) | a local model answering with a shown tool trace |
+| **MCP** | the read set (read key) or all 22 (write key) | your IDE's agent reading the graph |
+
+**MCP is the demo surface.** `relate-comms-mcp` speaks MCP over stdio; your IDE launches it and
+it dies with the session. Two keys live in `store/profile/mcp.json` — a `read_key` (full read,
+zero write) and a `write_key` (can delete the graph). Point Zed, Claude Code or Cursor at it:
 
 ```json
 "relate-comms-graph": {
@@ -241,111 +175,63 @@ Then paste the config for your client. The only thing to change is the key:
 }
 ```
 
-**Claude Desktop** — `claude_desktop_config.json`:
-
-```json
-{ "mcpServers": { "relate-comms": {
-  "command": "relate-comms-mcp",
-  "env": { "RELATE_MCP_KEY": "r_…" } } } }
-```
-
-**Claude Code** — `claude mcp add relate-comms relate-comms-mcp -e RELATE_MCP_KEY=r_…`
-
-> **Why a command and not `python -m app.mcp`.** The client launches the server from *its own*
-> folder, not the repo, so a module path cannot be found. `pip` records the real location of
-> `relate-comms-mcp` at install time, which is why it works from anywhere. Restart the client
-> fully (not just a window reload) after editing its config.
-
-No key, or a wrong one, refuses to start. `ingest` is bounded to paths inside the repo, and
-the mailbox credentials are used inside the process — never returned in a response, a tool
-argument, or the activity trace. The title bar shows a yellow pulsing **MCP being accessed**
-badge while a client is connected.
+Full config for each client, and the key-generation order, is in [`SETUP.md` §4](SETUP.md).
 
 ---
 
-## The sample world — `sample_writer`
+## Why a graph, and why Relate
 
-**No real exports?** `sample_writer` manufactures a whole believable batch — seven platforms,
-every shape the app has a switch for, with the awkward corners a real export contains: threads
-the owner never spoke in, spam groups, placeholder senders, off-by-one boundaries, and the
-same entity spelled five ways.
-
-```bash
-python -m sample_writer              # fake downloads -> sample_writer/out/
-python -m sample_writer --seed 5     # wipe & write, seed 5
-python -m sample_writer append       # same world, later clock (delta testing)
-python -m sample_writer clean        # wipe out/
-```
-
-Then drop `sample_writer/out/` onto the Ingest drop zone. `ingest` cannot tell it from a real
-download — that is the point.
-
-**Every knob is in [`sample_writer/config.py`](sample_writer/config.py):**
-
-| Knob | What it controls |
+| | |
 |---|---|
-| `START` / `END` | the world's clock. **`END` is the one to move** for delta testing |
-| `AVG_THREADS_PER_PLATFORM` | world size (each platform rolls ±`THREADS_JITTER`) |
-| `BIG_THREAD_COUNT` / `BIG_THREAD_RANGE` / `BIG_THREAD_LOW_WEIGHT` | how many long-running threads, how long, how strongly the short end is favoured |
-| `BODY_ENTITY_SHARE` | how often each body kind is named (`org` 1.0, `place` 0.7, `product` 1.6) |
-| `SPAM_GROUPS` | how many spam groups the world contains |
-| `APPEND_THREAD_SHARE` / `APPEND_NEW_THREAD_SHARE` / `APPEND_MESSAGES` | what `append` adds |
+| **Native edges** | sender, thread and reply are fields in the export, not inferred. |
+| **Identity resolution** | the same person on three platforms folds to one Correspondent — a real problem, and the demo's money shot. |
+| **Cross-platform traversal** | "on more than one platform" is a two-hop walk, not a join across seven tables. |
+| **Indexes in one file** | words and meaning in the same embedded store, fused by rank in one statement. |
 
-`python -m sample_writer knobs` prints every knob and its current value.
-
-**The delta cycle, end to end:**
-
-1. Set `END` in `config.py` to a date in the past (e.g. a week ago).
-2. `python -m sample_writer --seed 8` — build, then ingest that.
-3. Set `END` back to now.
-4. `python -m sample_writer append` — same world, one more week.
-5. Ingest again. The report should show most messages **dropped as already stored** and only
-the new week written.
-
-Measured on seed 5, `END` 2025-10-01 → 2026-11-01: run 1 wrote 3,049 messages, run 2 wrote
-**146** and dropped 2,749 as already stored.
-
-**It is a substantial piece of work in its own right** — a world generator with a cast, a
-thread planner, per-platform writers, and three independent fuzz axes. It could be its own
-repo, and it is the reason this one can be demoed without anyone's real history.
+**Honest limitations.** A working prototype, not a product. The graph lives in RAM (Relate's
+documented limit). The AI chat is the least proven part — it works on `qwen3.5:4b` but not on
+arbitrary small models; **a larger model does better, and that is the intended deployment.** The
+seven-template set is scaffolding for weak local models, not the ceiling.
 
 ---
 
 ## Status
 
-Working prototype. `pytest tests -q -m ""` → **690 passed, 10 skipped, 0 failures**.
+`pytest tests -q -m ""` → **819 passed, 11 skipped, 0 failures**, on relate-db 1.5.0.
 
 **Built:** seven adapters + live IMAP, parallel parse → resolve → scrub → serialised write →
-verify → prune, body-entity extraction (Place / Organization / Product), delta ingest, BM25 +
-vector search, the job registry, the MCP surface, the AI chat, and the UI.
+verify → prune, body-entity extraction, delta ingest, BM25 + gated vector search, seven hybrid
+templates, the job registry, the MCP surface, the AI chat, and the UI.
 
-**Not built:** multi-mailbox support (one mailbox at a time — the key carries no mailbox, so
-two would silently merge), non-English extraction, and a generated knowledge base to replace
-the Log modal.
+**Not built:** multi-mailbox support (one mailbox at a time), non-English extraction, and a
+standalone Neo4j connector (`relate pull` / `relate serve --bolt`).
 
 ## Docs
 
 | Doc | What is in it |
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, one section per platform's export, the AI chat and its model, MCP keys, the weekly refresh, porting off Relate |
-| [`TECHREADME.md`](TECHREADME.md) | the pipeline, the modules, the invariants — written for an AI |
-| [`SCHEMA.md`](SCHEMA.md) | the store's data model and the tool registry |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | the pipeline, the modules, the invariants — written for an AI |
+| [`SEARCH.md`](SEARCH.md) | the schema, the 22 tools, the seven templates, the vector gate, the raw-Cypher brief |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
-| [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
-| [`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md) | the long-form export walkthrough, with screenshots |
-| [`archive_docs/Ollama.md`](archive_docs/Ollama.md) | local model setup on Windows |
-| [`sample_writer/README.md`](sample_writer/README.md) | the generator — every knob |
 
 ## Design principles
 
-- **Deterministic before LLM.** Parsing, normalisation, exact matching and shape scrubbing
-  never need a model. Enrichment is optional; the graph builds with zero LLM calls.
-- **Never a silent drop.** Unknown message types are counted and reported.
-- **Refusals are append-only and user-visible.**
-- **Single writer per graph file;** every other access is read-only.
-- **Alias maps are re-identification keys** — memory-only by default.
+- **Deterministic before LLM.** Parsing, normalisation, matching and scrubbing never need a
+  model. The graph builds with zero LLM calls.
+- **Never a silent drop.** Unknown types are counted and reported.
 - **The store holds facts, not summaries** — anything derivable is computed at read time.
+- **Alias maps are re-identification keys** — memory-only by default.
 
 ---
 
 **Questions, or want to talk about it?** `dev@w57th.agency`
+
+---
+
+## License
+
+**Personal and noncommercial use is welcome; commercial use is not granted.** This project is
+released under the [PolyForm Noncommercial 1.0.0](LICENSE): you may use, modify and share it for
+any noncommercial purpose, **with attribution**. For commercial licensing, contact
+`dev@w57th.agency`.

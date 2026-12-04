@@ -130,6 +130,7 @@ export default function ChatPanel({
   context,
   onResults,
   onActivity,
+  onClearActivity,
   expanded,
   onToggleExpand,
 }) {
@@ -315,6 +316,10 @@ export default function ChatPanel({
     setTranscript([]);
     setError(null);
     localStorage.setItem(SESSION_KEY, newSessionId());
+    // **The chat's clear is the whole-viewport reset.** The activity log shows errors from the
+    // last turns; clearing the transcript without it leaves them on screen, which is exactly
+    // wrong before a demo. One button, both gone.
+    onClearActivity?.();
   };
 
   const disabled = health && !health.ok;
@@ -375,7 +380,11 @@ export default function ChatPanel({
           </select>
         </div>
         <div style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
-          <button className="ghost icon" onClick={clear} title="Clear the transcript">
+          <button
+            className="ghost icon"
+            onClick={clear}
+            title="Clear the transcript and the activity log"
+          >
             <Trash2 size={13} />
           </button>
           <button

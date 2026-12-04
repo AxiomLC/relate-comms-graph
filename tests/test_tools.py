@@ -516,7 +516,7 @@ def test_every_node_row_carries_a_type_and_opens_its_own_pane(store):
     A Thread opens by its own key, so it sets `thread_key`; the other kinds must not.
     """
     with tools._session() as conn:
-        rows = tools._node_matches(conn, "a", {"q": "a"})
+        rows = tools._node_matches(conn, "ada", {"q": "ada"})
     assert rows
     for row in rows:
         assert row["type"] in (
@@ -532,6 +532,53 @@ def test_a_node_row_has_no_score_so_a_model_does_not_rank_it(store):
     """A model told to "read the score band" must not find a number where there is no
     ranking — the node is present because its name matched, not because it scored."""
     with tools._session() as conn:
-        rows = tools._node_matches(conn, "a", {"q": "a"})
+        rows = tools._node_matches(conn, "ada", {"q": "ada"})
     assert all(r["score"] is None for r in rows)
     assert all(r["match"] == "node" for r in rows)
+
+
+def test_node_matches_keeps_a_whole_word_and_falls_back_to_a_fragment(store):
+    """**The precision rule** (`SCRATCH-template-scheme` §2) plus its fallback. The names here
+    are Ada, Grace, Alan and the thread Alpha — so `a` is a fragment of every one and `ada` is
+    a whole word of exactly one.
+
+    Two contracts, pins both so neither drifts:
+
+    * **Strict pass present → fragments excluded.** `ada` finds only `Ada Lovelace`.
+    * **Strict pass empty → fragments returned.** `a` matches no whole word, so rather than an
+      empty list it falls back to the substring matches. This is the deliberate fallback
+      (`_node_matches`): a half-typed name must still find something, and it cannot resurface
+      the `car` → `Caroline` junk because that only happens when no real `car` node exists.
+    """
+    from relate_comms.tools import _name_match_rank
+
+    assert _name_match_rank("Ada Lovelace", "ada") == 1
+    assert _name_match_rank("Ada Lovelace", "a") is None
+    assert _name_match_rank("Grace", "ace") is None
+    # Exact beats contains: the whole name is rank 0, one of its words is rank 1.
+    assert _name_match_rank("Ada", "ada") == 0
+
+    with tools._session() as conn:
+        # Whole word: only the node that carries it.
+        ada_rows = tools._node_matches(conn, "ada", {"q": "ada"})
+        assert any(r["label"] == "Ada Lovelace" for r in ada_rows)
+        # Fragment only (no whole word `a`): the fallback returns the substring matches.
+        loose = tools._node_matches(conn, "a", {"q": "a"})
+        assert loose, "a fragment with no whole-word hit must still fall back, not return empty"
+
+
+def test_the_fallback_never_overrides_a_real_whole_word_hit(store):
+    """The fallback fires only when the strict pass is empty — a real hit must win."""
+    with tools._session() as conn:
+        rows = tools._node_matches(conn, "ada", {"q": "ada"})
+    # If the fallback fired here it would also pull in `Alpha`/`Alan`/`Grace` via fragments.
+    assert all("ada" in (r["label"] or "").lower() for r in rows), rows
+
+
+def test_exact_name_sorts_above_a_contains(store):
+    """A node called `Ada` must sort above a name that merely contains it."""
+    from relate_comms.tools import _name_match_rank
+
+    labels = ["Ada Byron", "Ada"]
+    ordered = sorted(labels, key=lambda name: _name_match_rank(name, "ada") or 0)
+    assert ordered[0] == "Ada"

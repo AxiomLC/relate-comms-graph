@@ -34,7 +34,7 @@ import sys
 import time
 from typing import Any
 
-from relate_comms import paths, tools
+from relate_comms import models, paths, tools
 from relate_comms.tools import _FLAT_TO_SLOT, _SLOT_NAMES
 
 OLLAMA = "http://127.0.0.1:11434"
@@ -58,86 +58,82 @@ OLLAMA = "http://127.0.0.1:11434"
 # containing exact words") fits the phrasing better still. A label that disagrees with the
 # enum is a benchmark error, not a model error — read the enum before calling a miss a miss.
 CASES: tuple[dict[str, Any], ...] = (
+    # --- who_topic_h : 1a / 4b / 4d
     {
-        "template": "hybrid_entities",
-        "slot": "query",
-        "prompt": "what sort of things do I talk about buying or drinking?",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_entities",
+        "template": "who_topic_h", "slot": "topic",
+        "prompt": "who do I talk to about money?",
+        "expect_tool": "run_cypher_template", "expect_template": "who_topic_h",
     },
     {
-        "template": "hybrid_entities",
-        "slot": "query",
-        "prompt": "any companies or brands that keep coming up in my messages?",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_entities",
+        "template": "who_topic_h", "slot": "topic",
+        "prompt": "who did I talk to about holidays last year?",
+        "expect_tool": "run_cypher_template", "expect_template": "who_topic_h",
+    },
+    # --- entity_topic_h : 2b / 2c / 2e / 4a
+    {
+        "template": "entity_topic_h", "slot": "topic",
+        "prompt": "what companies or brands keep coming up in my messages?",
+        "expect_tool": "run_cypher_template", "expect_template": "entity_topic_h",
     },
     {
-        "template": "hybrid_with_subject",
-        "slot": "query",
-        "prompt": "anything about getting my car fixed?",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_with_subject",
+        "template": "entity_topic_h", "slot": "topic",
+        "prompt": "which products do I mention most when talking to Milton?",
+        "expect_tool": "run_cypher_template", "expect_template": "entity_topic_h",
+    },
+    # --- messages_topic_h : 3a
+    {
+        "template": "messages_topic_h", "slot": "topic",
+        "prompt": "where is that message about getting my car fixed?",
+        "expect_tool": "run_cypher_template", "expect_template": "messages_topic_h",
     },
     {
-        "template": "hybrid_with_subject",
-        "slot": "query",
-        "prompt": "did I ever mention an invoice that needed chasing?",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_with_subject",
+        "template": "messages_topic_h", "slot": "topic",
+        "prompt": "find the chat about the european database",
+        "expect_tool": "run_cypher_template", "expect_template": "messages_topic_h",
     },
+    # --- merged_people : 1b / 3b
     {
-        "template": "merged_nodes_near_entity",
-        "slot": "name",
-        "prompt": "which merged nodes show up near Coke?",
-        "expect_tool": "run_cypher_template", "expect_template": "merged_nodes_near_entity",
+        "template": "merged_people", "slot": "min_platforms",
+        "prompt": "who do I reach on more than one platform?",
+        "extra": {"min_platforms": 2},
+        "expect_tool": "run_cypher_template", "expect_template": "merged_people",
     },
+    # --- entity_alongside : 2d
     {
-        "template": "hybrid_messages",
-        "slot": "query",
-        "prompt": "find messages about vehicles and servicing",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_messages",
+        "template": "entity_alongside", "slot": "person_a",
+        "prompt": "which company comes up with both Milton and Jacqueline?",
+        "extra": {"person_a": "Milton", "person_b": "Jacqueline"},
+        "expect_tool": "run_cypher_template", "expect_template": "entity_alongside",
     },
+    # --- silent_people : 4c / combo-6
     {
-        # **The combo-6 demo.** Two slots, so this is the hardest call in the set: the model
-        # must fill a free-text topic *and* a date. The date is the part a 4B most often drops,
-        # and dropping it is a refusal (`slot 'since' needs a date`), not a wrong answer —
-        # which is the behaviour worth recording.
-        "template": "drifted_contacts",
-        "slot": "query",
+        "template": "silent_people", "slot": "topic",
         "prompt": "who did I used to talk to about money but don't any more?",
         "extra": {"since": "2026-06-01"},
-        "expect_tool": "run_cypher_template", "expect_template": "drifted_contacts",
+        "expect_tool": "run_cypher_template", "expect_template": "silent_people",
     },
-    # **The three non-template answers, and why they exist.** A bench that only asks template
-    # questions cannot catch the opposite failure: a model that answers *everything* with
-    # `hybrid_entities`, which looks like a perfect score on template prompts alone.
+    # --- bridged_threads_h : the two-hop bridge, one hit and one honest miss
     {
-        "template": "hybrid_with_subject",
-        "slot": "query",
+        "template": "bridged_threads_h", "slot": "entity",
+        "prompt": "did I mention Detroit in a chat that also covers a contract review?",
+        "extra": {"entity": "Detroit", "topic": "contract review"},
+        "expect_tool": "run_cypher_template", "expect_template": "bridged_threads_h",
+    },
+    # **The miss is scored, not skipped.** "sourdough baking" trips the 0.75 vector gate, so the
+    # honest answer is 0 rows — a template that returned junk here would be visible.
+    {
+        "template": "bridged_threads_h", "slot": "entity",
+        "prompt": "did I mention Detroit in a chat about sourdough baking?",
+        "extra": {"entity": "Detroit", "topic": "sourdough baking"},
+        "expect_tool": "run_cypher_template", "expect_template": "bridged_threads_h",
+    },
+    # --- non-template answers: a bench that only asks template questions cannot catch a
+    # model that answers everything with a template.
+    {
+        "template": "", "slot": "",
         "prompt": "what does this app actually do?",
         "expect_tool": "kb", "expect_template": None,
     },
-    {
-        "template": "hybrid_messages",
-        "slot": "query",
-        "prompt": "show me every message mentioning Boberry",
-        "expect_tool": "run_cypher_template", "expect_template": "search_body",
-    },
-
-    # **Written the way a person types: lowercase, no punctuation, no enum vocabulary.** The
-    # tidy sentences above leak the enum's own words ("mention", "messages about") — a real
-    # user says "whos gone quiet on me" and expects it to work.
-    {
-        "template": "drifted_contacts", "slot": "query",
-        "prompt": "whos gone quiet on me",
-        "extra": {"since": "2026-06-01"},
-        "expect_tool": "run_cypher_template", "expect_template": "drifted_contacts",
-    },
-    {
-        "template": "hybrid_with_subject", "slot": "query",
-        "prompt": "any chance i owe anyone money",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_with_subject",
-    },
-
-    # **One question with no template answer at all.** Catches a model that answers every
-    # prompt with a template; the honest reply here is `kb`.
     {
         "template": "", "slot": "",
         "prompt": "is my data sent anywhere?",
@@ -146,119 +142,76 @@ CASES: tuple[dict[str, Any], ...] = (
 )
 
 
-# **The wide set — opt-in with `--wide`, not run by default.** These cover the remaining 15
-# template ids and four messy prompts. Worth running after a description change, per
-# template (`--only find_person`), but not on every pass: two dozen calls at any speed is a
-# person waiting, and the nine above already caught the only failure this bench has found.
-#
-# **Every remaining template gets a case, so a template no model can reach is visible.** The
-# narrow set covered 5 of 20 ids; one absent from the denominator cannot fail. One case each
-# cannot tell "picks it 50% of the time" from "never", but it does prove the id is reachable
-# from English, which is the question.
+# **The wide set — opt-in with `--wide`.** Every one of the six templates gets a handful of
+# messily-typed prompts, so a template no model can reach is visible, and a model that only
+# matches the enum's own words fails. Lowercase, no punctuation, no enum vocabulary — the
+# shape a person actually sends into a chat box.
 WIDE_CASES: tuple[dict[str, Any], ...] = (
+    # who_topic_h
     {
-        "template": "find_person", "slot": "person",
-        "prompt": "everything I've got with Jacqueline Pace",
-        "expect_tool": "run_cypher_template", "expect_template": "find_person",
+        "template": "who_topic_h", "slot": "topic",
+        "prompt": "who am i talkin bout money to",
+        "expect_tool": "run_cypher_template", "expect_template": "who_topic_h",
     },
     {
-        "template": "find_entity", "slot": "entity",
-        "prompt": "what do my messages say about Deutsche Bank?",
-        "expect_tool": "run_cypher_template", "expect_template": "find_entity",
+        "template": "who_topic_h", "slot": "topic",
+        "prompt": "whos been askin me about the holiday",
+        "expect_tool": "run_cypher_template", "expect_template": "who_topic_h",
+    },
+    # entity_topic_h
+    {
+        "template": "entity_topic_h", "slot": "topic",
+        "prompt": "what brands come up when i talk about cars",
+        "expect_tool": "run_cypher_template", "expect_template": "entity_topic_h",
     },
     {
-        "template": "threads_with_person", "slot": "person",
-        "prompt": "which chats did I have with Milton?",
-        "expect_tool": "run_cypher_template", "expect_template": "threads_with_person",
+        "template": "entity_topic_h", "slot": "topic",
+        "prompt": "any shops or places mentioned about holidays",
+        "expect_tool": "run_cypher_template", "expect_template": "entity_topic_h",
+    },
+    # messages_topic_h
+    {
+        "template": "messages_topic_h", "slot": "topic",
+        "prompt": "stuff about my car",
+        "expect_tool": "run_cypher_template", "expect_template": "messages_topic_h",
     },
     {
-        "template": "messages_with_person", "slot": "person",
-        "prompt": "recent messages from Miguel Mitchell",
-        "expect_tool": "run_cypher_template", "expect_template": "messages_with_person",
+        "template": "messages_topic_h", "slot": "topic",
+        "prompt": "wheres the bit about the database",
+        "expect_tool": "run_cypher_template", "expect_template": "messages_topic_h",
     },
+    # merged_people
     {
-        "template": "messages_between", "slot": "person",
-        "prompt": "what did I say to Mary Olver last summer?",
-        "expect_tool": "run_cypher_template", "expect_template": "messages_between",
+        "template": "merged_people", "slot": "min_platforms",
+        "prompt": "who do i have on more than one app",
+        "extra": {"min_platforms": 2},
+        "expect_tool": "run_cypher_template", "expect_template": "merged_people",
     },
+    # entity_alongside
     {
-        "template": "thread_detail", "slot": "thread",
-        "prompt": "open up that conversation about the n8n hackathon",
-        "expect_tool": "run_cypher_template", "expect_template": "thread_detail",
+        "template": "entity_alongside", "slot": "person_a",
+        "prompt": "what company do milton and jacqueline both mention",
+        "extra": {"person_a": "Milton", "person_b": "Jacqueline"},
+        "expect_tool": "run_cypher_template", "expect_template": "entity_alongside",
     },
+    # silent_people
     {
-        "template": "thread_entities", "slot": "thread",
-        "prompt": "what subjects came up in the hackathon thread?",
-        "expect_tool": "run_cypher_template", "expect_template": "thread_entities",
-    },
-    {
-        "template": "person_entities", "slot": "person",
-        "prompt": "what does Milton actually talk to me about?",
-        "expect_tool": "run_cypher_template", "expect_template": "person_entities",
-    },
-    {
-        "template": "unanswered_threads", "slot": "",
-        "prompt": "who's waiting on a reply from me?",
-        "expect_tool": "run_cypher_template", "expect_template": "unanswered_threads",
-    },
-    {
-        "template": "entity_mentions", "slot": "entity",
-        "prompt": "every time Coke comes up",
-        "expect_tool": "run_cypher_template", "expect_template": "entity_mentions",
-    },
-    {
-        "template": "entities_alongside", "slot": "entity",
-        "prompt": "what else gets mentioned whenever Coke does?",
-        "expect_tool": "run_cypher_template", "expect_template": "entities_alongside",
-    },
-    {
-        "template": "bridge_entities", "slot": "platform_a",
-        "prompt": "which people or companies do I have on both Telegram and WhatsApp?",
-        "expect_tool": "run_cypher_template", "expect_template": "bridge_entities",
-    },
-    {
-        "template": "merged_correspondents", "slot": "person",
-        "prompt": "who do I reach on more than one platform?",
-        "expect_tool": "run_cypher_template", "expect_template": "merged_correspondents",
-    },
-    {
-        "template": "attachment_threads", "slot": "",
-        "prompt": "any conversations where someone sent me a file?",
-        "expect_tool": "run_cypher_template", "expect_template": "attachment_threads",
-    },
-
-    # ---------------------------------------------- prompts written the way people type
-    # **Lowercase, unpunctuated, ungrammatical.** The narrow set is all tidy sentences with a
-    # capital and a question mark, which no real user types into a chat box. These are the
-    # shape a person actually sends — and the enum's own vocabulary is deliberately absent
-    # from them, so a model matching on words rather than meaning fails here.
-    {
-        "template": "drifted_contacts", "slot": "query",
+        "template": "silent_people", "slot": "topic",
         "prompt": "who did i talk to bout money n stopped",
         "extra": {"since": "2026-06-01"},
-        "expect_tool": "run_cypher_template", "expect_template": "drifted_contacts",
+        "expect_tool": "run_cypher_template", "expect_template": "silent_people",
     },
     {
-        "template": "hybrid_with_subject", "slot": "query",
-        "prompt": "any chance i owe anyone money",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_with_subject",
-    },
-    {
-        "template": "drifted_contacts", "slot": "query",
+        "template": "silent_people", "slot": "topic",
         "prompt": "whos gone quiet on me",
         "extra": {"since": "2026-06-01"},
-        "expect_tool": "run_cypher_template", "expect_template": "drifted_contacts",
-    },
-    {
-        "template": "hybrid_messages", "slot": "query",
-        "prompt": "stuff about my car",
-        "expect_tool": "run_cypher_template", "expect_template": "hybrid_messages",
+        "expect_tool": "run_cypher_template", "expect_template": "silent_people",
     },
 
     # ------------------------------------------ questions NO template answers, on purpose
     # **A model that always picks a template scores well on template prompts.** These ask
-    # for something one template cannot do, so `kb` is the honest answer. Labelling them
-    # `None` makes "picks a template anyway" a miss.
+    # for something no template does, so `kb` is the honest answer. Labelling them `None` makes
+    # "picks a template anyway" a miss.
     {
         "template": "", "slot": "",
         "prompt": "how many people do I know in total?",
@@ -333,7 +286,7 @@ def _call_model(model: str, template: str, prompt: str) -> dict[str, Any]:
                   # `num_predict`, and the model unloading between calls); the app sends all
                   # of it, so a bench that does not is not measuring the app.
                   "think": models.THINK, "keep_alive": models.KEEP_ALIVE,
-                  "options": models.OPTIONS},
+                  "options": _BENCH_OPTIONS},
             timeout=180.0,
         )
         response.raise_for_status()
@@ -515,7 +468,7 @@ def _choose(model: str, prompt: str) -> dict[str, Any]:
             f"{OLLAMA}/api/chat",
             json={"model": model, "messages": messages, "tools": _chat_schemas(),
                   "stream": False, "think": models.THINK,
-                  "keep_alive": models.KEEP_ALIVE, "options": models.OPTIONS},
+                  "keep_alive": models.KEEP_ALIVE, "options": _BENCH_OPTIONS},
             timeout=180.0,
         )
         response.raise_for_status()
@@ -542,11 +495,26 @@ def _choose(model: str, prompt: str) -> dict[str, Any]:
 
     # The template id, from either the flat or the labelled-enum form. `None` for any
     # tool that is not `run_cypher_template`, so the trial records a *tool* choice.
-    raw = str(args.get("template") or "").split(":")[0].split("(")[0].strip()
+    # **Description-first labels** (`SCRATCH-template-scheme` §5) put the id *after* the last
+    # `:`, so this parses the same way `tools.call()` does — take the segment after the last
+    # colon, then strip `(slots)`. The old `split(":")[0]` read the description as the id and
+    # scored four correct picks as misses on the first description-first run (2026-12-03).
+    _raw = str(args.get("template") or "").strip()
+    if ":" in _raw:
+        _raw = _raw.rsplit(":", 1)[1]
+    raw = _raw.split("(", 1)[0].strip()
     return {
         "called": True, "name": fn.get("name"), "args": args,
         "template": raw or None, "ms": ms,
     }
+
+
+# **A selection turn needs ~54 tokens, so the bench caps it.** `models.OPTIONS` allows
+# `num_predict: 2048` because the *app's answer* pass may write a paragraph. Here a prose answer
+# is already a failure, and letting it run to 2,048 tokens is the whole reason a bad run takes
+# 12+ minutes (measured 2026-12-03: two messy prompts answered in prose dominated a wide run).
+# 320 is enough for one tool call and its arguments; a model that wants more has already lost.
+_BENCH_OPTIONS = {**models.OPTIONS, "num_predict": 320}
 
 
 def _choose_trial(model: str, case: dict[str, Any]) -> dict[str, Any]:

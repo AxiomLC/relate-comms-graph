@@ -265,13 +265,13 @@ being Relate — the dependency is one module.
 | concern | where it lives | size |
 |---|---|---|
 | `connect()`, `cursor()`, `execute()`, `fetchall()` | `relate_comms/writer.py`, `tools.py` | the whole surface is ~10 call sites |
-| `MATCH ... WHERE ... RETURN` with parameters | every tool and all 20 templates | Cypher; Neo4j reads it unchanged |
+| `MATCH ... WHERE ... RETURN` with parameters | every tool and all 7 templates | Cypher; Neo4j reads it unchanged |
 | `CREATE FULLTEXT INDEX` + `SEARCH ... SCORE` | `tools.ensure_fulltext_index` | **Relate-specific** — Neo4j uses full-text index procedures |
 | `CREATE VECTOR INDEX` + `queryNodes` | `tools.ensure_vector_index` | **Relate-specific** — Neo4j has `db.index.vector.queryNodes` with a different signature |
 | `UNWIND` batched writes | `writer.py` | portable |
 
 **The two search indexes are the only real work.** Everything else is Cypher that Neo4j
-accepts as written. See `TECHREADME.md` §9 for the verified Relate API surface.
+accepts as written. See `ARCHITECTURE.md` §9 for the verified Relate API surface.
 
 > **The store is one file.** Copy `store/graph.rl` to back up an entire graph; there is no
 > server, no credentials, and nothing to export.

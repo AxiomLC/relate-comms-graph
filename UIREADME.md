@@ -4,7 +4,7 @@
 the traps that cost a day each. Not a log, not a plan — only what has been built, seen in a
 browser, and would cost real time to rediscover.
 
-Backend reference: [`TECHREADME.md`](TECHREADME.md). What is next: [`HANDOVER.md`](HANDOVER.md).
+Backend reference: [`ARCHITECTURE.md`](ARCHITECTURE.md). Search and data reference: [`SEARCH.md`](SEARCH.md).
 
 ---
 
@@ -387,7 +387,7 @@ follows `theme.js`. No version constant, no manual clearing.
 the browser cannot see an edit until esbuild runs. `npm run watch` does it on save;
 otherwise `npm run build`. `start.bat` rebuilds on every launch.
 
-Full checklist: [`TECHREADME.md`](TECHREADME.md) §7.
+Full checklist: [`ARCHITECTURE.md`](ARCHITECTURE.md) §7.
 | `app/ui/src/config/nodeTypes.js` | `NODE_TYPES` (the single declaration of a kind), platform colours, `PLATFORM_ICONS`, `PERSON_ICONS`, `nodeIcon()`. |
 | `app/ui/src/components/GraphCanvas.jsx` | `buildStylesheet()`, the elements memo, `placeBagsOnRing()`. |
 | `app/static/icons/` | One SVG per platform colour, plus `person-merged.svg`. |

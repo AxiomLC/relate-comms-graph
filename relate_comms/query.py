@@ -56,8 +56,12 @@ _KINDS = {"person", "entity", "thread", "date", "platform", "number", "text"}
 # says otherwise. So the model fills `query` (one string) and this expands it into `$vec`.
 _RUNNER_SLOTS = frozenset({"vec"})
 
+# **Slots that may be omitted or empty.** Only dates — see the `from`/`to` note in
+# `run_cypher_template`. A name, a topic or a thread identifies the question; a date narrows it.
+_OPTIONAL_KINDS = frozenset({"date"})
+
 # Slots the runner derives and therefore does not report back in `slots`.
-_RUNNER_BOUND = frozenset({"vec", "window"})
+_RUNNER_BOUND = frozenset({"vec", "window", "floor"})
 
 
 class _NeedsEmbedding(TemplateError):
@@ -143,7 +147,20 @@ def run_cypher_template(
             f"template {template!r} has no slot {unknown[0]!r}. "
             f"It takes: {', '.join(sorted(declared)) or 'no slots'}"
         )
-    missing = sorted(set(declared) - set(supplied))
+    # **A slot is optional if it is a date or the template lists it in `optional`.** Dates are
+    # filters by nature; a `person` is usually an identity but is a filter on `entity_topic_h`.
+    # An optional slot binds `""` when absent, and the template's own Cypher treats `""` as
+    # "no filter". Every other slot stays required.
+    optional = set(found.get("optional") or ()) | _OPTIONAL_KINDS
+    for slot, kind in declared.items():
+        if kind in optional and not str(supplied.get(slot) or "").strip():
+            supplied[slot] = ""
+    missing = sorted(
+        slot for slot, kind in declared.items()
+        if slot not in supplied or (
+            not str(supplied.get(slot) or "").strip() and kind not in optional
+        )
+    )
     if missing:
         raise TemplateError(
             f"template {template!r} needs {missing[0]!r} "
@@ -152,14 +169,34 @@ def run_cypher_template(
 
     bound: dict[str, Any] = {}
     for slot, kind in declared.items():
-        bound[slot] = _coerce(slot, kind, supplied[slot])
+        bound[slot] = _coerce(slot, kind, supplied.get(slot))
 
     # **`$vec` from the model's own words.** Only for a template that names it, so nothing
     # else pays an embed call. The empty-store case is reported as a refusal rather than
     # allowed through: `SEARCH` on an empty vector index returns nothing and says nothing,
     # which is the 0-rows-with-no-error trap a template exists to prevent.
     if "$vec" in found["cypher"]:
-        bound["vec"] = _embed_query(bound.get("query", ""))
+        # **The text to embed is whichever `text` slot the template declared**, because the
+        # slot was renamed `query` → `topic` (SCRATCH §3) and this line was still reading
+        # `query`, so every hybrid template embedded an empty string — a real 768-vector of
+        # nothing, which returns arbitrary nearest messages and no error. Found 2026-12-03 by
+        # spying on `_embed_query`. Fall back to `query` only for a stale caller.
+        text_slot = next(
+            (s for s, k in declared.items() if k == "text" and bound.get(s)),
+            None,
+        )
+        embed_text = bound.get(text_slot, "") if text_slot else bound.get("query", "")
+        bound["vec"] = _embed_query(embed_text)
+
+    # **`$floor`: the vector-relevance gate (`templates.VECTOR_FLOOR`).** A `SEARCH` returns a
+    # score with no relevance floor, so an ungated vector leg feeds the hop junk seeds. The
+    # runner binds the tuned 0.75; the template's own `WHERE s >= $floor` applies it. A caller
+    # that passed `floor` explicitly wins, so the gate is tunable per query without editing code.
+    if "$floor" in found["cypher"]:
+        try:
+            bound["floor"] = float(supplied.get("floor", tpl.VECTOR_FLOOR))
+        except (TypeError, ValueError):
+            bound["floor"] = tpl.VECTOR_FLOOR
 
     bound["limit"] = max(1, min(int(limit or tpl.TOP_N), tpl.TOP_N))
 
@@ -205,7 +242,63 @@ def run_cypher_template(
     # what it passed should not receive 12,000 characters of embedding. Measured 2026-12-02 — it
     # dominated the trace and the tool result.
     shown = {k: v for k, v in bound.items() if k not in _RUNNER_BOUND}
-    return {**result, "template": template, "slots": shown}
+    # **Template rows are normalised to the hit shape.** A search row carries `type`, `snippet`,
+    # `match` and `score`; a template's raw Cypher row carries whatever its author selected
+    # (`entity`, `person`, `body`). Both must reach the Viewer and the model as one thing
+    # (`SCRATCH-template-scheme` §1), so each row gets those four fields added if missing, and
+    # `sections` is recomputed over the normalised rows rather than the raw columns.
+    rows = [_project_template_row(r) for r in (result.get("rows") or [])]
+    return {
+        **result,
+        "rows": rows,
+        "sections": _template_sections(rows),
+        "template": template,
+        "slots": shown,
+    }
+
+
+def _project_template_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Add the search-row fields a template row lacks, without removing any it has.
+
+    The name a row displays is `entity` / `person` / `merged` / `alongside` / `title` / `name`,
+    in that order — whichever the template selected — and its snippet is that name, or the
+    message `body` when the row is a message. `match` marks the section; `score` is `None`
+    because a template ranks by its own `ORDER BY`, not by the index.
+    """
+    if not isinstance(row, dict):
+        return row
+    name = next(
+        (row[k] for k in ("entity", "person", "merged", "alongside", "title", "name")
+         if row.get(k)),
+        None,
+    )
+    out = dict(row)
+    out.setdefault("label", name)
+    if "snippet" not in out:
+        out["snippet"] = row.get("body") or name or ""
+    out.setdefault("match", "body" if row.get("body") else "node")
+    out.setdefault("score", None)
+    if "type" not in out:
+        if row.get("body"):
+            out["type"] = "Message"
+        elif row.get("kind"):
+            out["type"] = row["kind"]
+        elif "person" in row or row.get("key", "").startswith("person:"):
+            out["type"] = "Correspondent"
+        elif row.get("thread_key"):
+            out["type"] = "Thread"
+    return out
+
+
+def _template_sections(
+    rows: Sequence[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Split normalised template rows by `match`, same rule `tools._sections` uses."""
+    nodes: list[dict[str, Any]] = []
+    messages: list[dict[str, Any]] = []
+    for row in rows:
+        (messages if row.get("match") == "body" else nodes).append(row)
+    return {"nodes": nodes, "messages": messages}
 
 
 # How close two thread titles have to be before one is taken as the other. Measured
@@ -515,6 +608,10 @@ def _embed_query(text: str) -> list[float]:
 
 def _coerce(slot: str, kind: str, value: Any) -> Any:
     """Turn one supplied value into what the query expects, or raise a readable error."""
+    # **Empty is legal here** — the caller already decided this slot is optional and blank, so a
+    # `person`/`entity` filter is "anyone"/"anything". It binds `""` and the Cypher skips it.
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
     if kind == "person":
         cleaned = tpl.normalise_entity(value)
         if cleaned is None:
@@ -547,6 +644,9 @@ def _coerce(slot: str, kind: str, value: Any) -> Any:
 
     if kind == "date":
         text = str(value or "").strip()
+        # **Empty is allowed** (optional date slot); `""` binds and the Cypher skips the bound.
+        if not text:
+            return ""
         if not _ISO_DATE.match(text):
             raise TemplateError(
                 f"slot {slot!r} needs a date as YYYY-MM-DD, got {text!r}"

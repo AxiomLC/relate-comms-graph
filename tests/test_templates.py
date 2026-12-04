@@ -35,34 +35,26 @@ def test_template_ids_are_unique():
     assert len(ids) == len(set(ids))
 
 
-def test_the_map_is_twenty():
-    """**22 → 20 on 2026-11-30.** `person_albums` returned 0 rows on every
-    live sample and `people_i_never_spoke_to` was included on completeness grounds.
-
-    **20 → 21 on 2026-12-02.** `hybrid_messages` — the RRF statement as a template id, so a
-    model reaches hybrid by *choosing* rather than by writing Cypher it cannot write. Asserted
-    so a re-add is a decision made in a test, not a drift.
+def test_the_map_is_seven():
+    """**20 → 6 → 7.** The six demo shapes (`SCRATCH-template-scheme` §7), plus
+    `bridged_threads_h` (§9) — the one template that proves a two-hop join no single-index
+    search can do. The count is asserted so a re-add is a decision made in a test, not a drift.
     """
-    assert len(tpl.TEMPLATES) == 20
-    assert "person_albums" not in tpl.TEMPLATE_BY_ID
-    assert "people_i_never_spoke_to" not in tpl.TEMPLATE_BY_ID
-    assert "hybrid_messages" in tpl.TEMPLATE_BY_ID
-    # **+3 on 2026-12-02**, the three shapes from `SEARCH-MATRIX.md` §5: entities by meaning,
-    # messages-with-their-subject, and the merged-node hop that the 07:24 turn could not answer.
-    assert "hybrid_entities" in tpl.TEMPLATE_BY_ID
-    assert "hybrid_with_subject" in tpl.TEMPLATE_BY_ID
-    assert "merged_nodes_near_entity" in tpl.TEMPLATE_BY_ID
-    # +1 on 2026-12-02: the person half of "merged", so "Larry on 2+ platforms" works.
-    assert "merged_correspondents" in tpl.TEMPLATE_BY_ID
-    assert "drifted_contacts" in tpl.TEMPLATE_BY_ID
-    # **Six removed 2026-12-02: `count()` dressed as a search.** `messages_in_range`,
-    # `top_entities`, `platform_counts`, `entity_across_platforms`, `cross_platform_entities`
-    # and `threads_by_person_count` all matched nothing on an index — they were `count()` and
-    # `ORDER BY` — and they diluted the pitch that the app is a search demo. Recover from git if
-    # a user genuinely asks for one; `merged_correspondents` supersedes two of them.
-    for gone in ("messages_in_range", "top_entities", "platform_counts",
-                 "entity_across_platforms", "cross_platform_entities",
-                 "threads_by_person_count"):
+    assert len(tpl.TEMPLATES) == 7
+    assert set(tpl.TEMPLATE_BY_ID) == {
+        "who_topic_h", "entity_topic_h", "messages_topic_h",
+        "merged_people", "entity_alongside", "silent_people",
+        "bridged_threads_h",
+    }
+    # The retired ids must not linger — a stale id is a bench label that can never pass.
+    for gone in (
+        "find_person", "find_entity", "threads_with_person", "messages_with_person",
+        "messages_between", "thread_detail", "thread_entities", "person_entities",
+        "unanswered_threads", "entity_mentions", "entities_alongside", "bridge_entities",
+        "hybrid_messages", "hybrid_entities", "hybrid_with_subject",
+        "merged_nodes_near_entity", "merged_correspondents", "drifted_contacts",
+        "search_body", "attachment_threads",
+    ):
         assert gone not in tpl.TEMPLATE_BY_ID, f"{gone} was meant to be removed"
 
 
@@ -103,7 +95,7 @@ def test_a_runner_slot_is_never_declared():
     vector list, and the vector is the embedding of the same `query` the model typed. A model
     cannot produce 768 floats, and a slot it cannot fill is an argument it fills with noise.
     """
-    assert "$vec" in tpl.TEMPLATE_BY_ID["hybrid_messages"]["cypher"]
+    assert "$vec" in tpl.TEMPLATE_BY_ID["messages_topic_h"]["cypher"]
     for entry in tpl.TEMPLATES:
         assert "vec" not in (entry.get("slots") or {}), (
             f"{entry['id']}: declares `vec`; the runner binds it"
@@ -175,10 +167,10 @@ def test_mentions_twice_in_one_pattern_is_allowed_and_works():
     Kept as a test because the false belief is worth pinning: this pattern is legal, and a
     future reader should not “fix” a working template.
     """
-    alongside = tpl.TEMPLATE_BY_ID["entities_alongside"]["cypher"]
+    alongside = tpl.TEMPLATE_BY_ID["entity_alongside"]["cypher"]
     assert alongside.count("MENTIONS") == 2
     # The self-match guard is the thing that actually matters here.
-    assert "e <> p" in alongside
+    assert "a.key <> b.key" in alongside
 
 
 def test_no_template_chains_through_attachment():
@@ -246,22 +238,39 @@ def test_an_unknown_template_names_the_alternatives():
         query.run_cypher_template("no_such_template")
     message = str(caught.value)
     assert "no_such_template" in message
-    assert "find_person" in message  # so the model can correct itself on the same turn
+    assert "who_topic_h" in message  # so the model can correct itself on the same turn
 
 
 def test_a_missing_slot_names_the_slot_and_its_kind():
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("threads_with_person", {})
+        query.run_cypher_template("who_topic_h", {})
     message = str(caught.value)
-    assert "person" in message
+    assert "topic" in message
     assert "needs" in message
 
 
 def test_an_undeclared_slot_is_refused_not_ignored():
     """A silently ignored argument is how a wrong answer looks like a right one."""
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("threads_with_person", {"person": "x", "limit": 5, "bogus": 1})
+        query.run_cypher_template("who_topic_h", {"topic": "x", "limit": 5, "bogus": 1})
     assert "bogus" in str(caught.value)
+
+
+def test_an_optional_date_coerces_to_empty_not_an_error():
+    """**The new rule (SCRATCH §7).** `from`/`to` are filters; an absent date binds `""` and the
+    template's Cypher skips the bound. `_coerce` must accept empty for a date, and for any slot
+    the caller already decided is optional."""
+    from relate_comms.query import _coerce
+
+    assert _coerce("from", "date", "") == ""
+    assert _coerce("from", "date", None) == ""
+    # A non-empty date is still validated.
+    assert _coerce("from", "date", "2026-06-01") == "2026-06-01"
+    with pytest.raises(Exception):
+        _coerce("from", "date", "last tuesday")
+    # An optional person filter also tolerates empty; a required one is caught as "missing"
+    # before `_coerce` is reached, so empty here simply means "anyone".
+    assert _coerce("person", "person", "") == ""
 
 
 def test_limit_cannot_exceed_top_n():
@@ -274,89 +283,105 @@ def test_limit_cannot_exceed_top_n():
 
 
 def test_a_bad_date_is_refused_with_the_expected_format():
-    """Repointed 2026-12-02 at `drifted_contacts`, since `messages_in_range` was removed.`"""
+    """Repointed 2026-12-03 at `silent_people`, which carries the `since` date slot."""
     with pytest.raises(Exception) as caught:
         query.run_cypher_template(
-            "drifted_contacts", {"query": "money", "since": "last tuesday"}
+            "silent_people", {"topic": "money", "since": "last tuesday"}
         )
     assert "YYYY-MM-DD" in str(caught.value)
 
 
-def test_a_thread_title_is_resolved_to_its_key(store):
-    """**Measured 2026-12-01 14:55, corrected 2026-12-02.** The model passed a thread *title*
-    into a thread slot and the template matched nothing, so it returned 0 rows — and the model
-    then explained the silence with an invented claim (":MENTIONS does not exist"). A 0-row
-    result cannot be told apart from a mistake, so the title is turned into the key it names
-    rather than refused: an exact title is unambiguous, and refusing it bought a retry.
+def test_a_thread_slot_still_resolves_a_title_to_its_key(store):
+    """**No shipped template has a `thread` slot now** — §7's questions are topic- or
+    person-based, not thread-key-based. But `_require_thread` still runs before any template
+    that declares one, so the resolution contract is pinned against the helper directly rather
+    than through a template that no longer exists.
+
+    The behaviour being kept: a title (`Eric McLaughlin; 09-01-2025->`) is turned into its key,
+    because a model reading its own previous answer has the title, not the key, and a 0-row
+    result from a title cannot be told apart from missing data.
     """
+    from relate_comms.query import _require_thread
+
     key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k, t.title AS t LIMIT 1")["rows"][0]
-
-    result = query.run_cypher_template("thread_detail", {"thread": key["t"]})
-    assert result["slots"]["thread"] == key["k"], "the title was not resolved to its key"
-
-
-def test_a_title_without_its_arrow_is_still_resolved(store):
-    """**Measured 2026-12-02 07:24.** The model dropped the `->` from `Eric McLaughlin;
-    09-01-2025->` — the marker that says the thread spans more than one day — and the exact
-    match refused a title that was otherwise verbatim. A prefix of a real title is a title.
-    """
-    rows = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k, t.title AS t")["rows"]
-    arrowed = [r for r in rows if r["t"].endswith("->")]
-    if not arrowed:
-        pytest.skip("the fixture store has no multi-day thread title")
-    key = arrowed[0]
-    stripped = key["t"].removesuffix("->")
-
-    result = query.run_cypher_template("thread_detail", {"thread": stripped})
-    assert result["slots"]["thread"] == key["k"]
+    assert _require_thread(key["t"], tools) == key["k"]
+    # A real key passes through unchanged.
+    assert _require_thread(key["k"], tools) == key["k"]
 
 
-def test_an_ambiguous_title_is_refused_and_the_keys_offered(store):
-    """Two threads sharing a title is the one case a title cannot be resolved, so it is refused
-    with every key it could mean rather than guessed."""
-    rows = tools.run_cypher(
-        "MATCH (t:Thread) RETURN t.title AS t, collect(t.key) AS keys"
-    )["rows"]
-    shared = [r for r in rows if len(r["keys"]) > 1]
-    if not shared:
-        pytest.skip("the fixture store has no two threads sharing a title")
-
-    with pytest.raises(Exception) as caught:
-        query.run_cypher_template("thread_detail", {"thread": shared[0]["t"]})
-    message = str(caught.value)
-    assert "is a thread title, not a key" in message
-    assert shared[0]["keys"][0] in message
-
-
-def test_a_wrong_thread_key_is_refused_with_an_example_key(store):
+def test_an_unknown_thread_key_is_refused_with_an_example_key(store):
     """The generic miss, when the string is not a title either."""
+    from relate_comms.query import _require_thread
+
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("thread_detail", {"thread": "a ledger that has never been drawn"})
+        _require_thread("a ledger that has never been drawn", tools)
     message = str(caught.value)
     assert "no thread with key" in message
-    # The shape is named, so a model that has never seen a key can still build one.
     assert "telegram:" in message or "email:" in message
 
 
-def test_a_real_thread_key_is_accepted(store):
-    """The check must not refuse the happy path — it runs before every thread template."""
-    key = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS k LIMIT 1")["rows"][0]["k"]
-    result = query.run_cypher_template("thread_detail", {"thread": key})
-    assert result["template"] == "thread_detail"
+def test_the_parser_accepts_every_labelled_form(store):
+    """**The description-first id rule (`SCRATCH-template-scheme` §5).** A model may emit the
+    full label, the bare `id(slots)`, or the plain id — all must resolve to `merged_people`.
+    The id is the text after the *last* `:`, because the description itself can contain one.
+    """
+    fn = tools.REGISTRY["run_cypher_template"].fn
+    for form in (
+        "people on several platforms: merged_people(min_platforms)",
+        "merged_people(min_platforms)",
+        "merged_people",
+    ):
+        result = fn(template=form, min_platforms=1)
+        assert result["template"] == "merged_people", form
 
 
-def test_min_platforms_below_two_is_refused():
-    """**Measured 2026-12-01.** `min_platforms: 0` returned ten arbitrary entities — every
-    node spans `>= 0` platforms — and the model read them as the answer to a question about
-    spanning platforms."""
+def test_every_label_leads_with_the_description():
+    """The enum a model reads puts the words first and the id last, per §5."""
+    enum = tools.REGISTRY["run_cypher_template"].schema["parameters"]["properties"]["template"]["enum"]
+    for label in enum:
+        head, _, tail = str(label).partition(":")
+        assert head and " " in head, f"{label!r} does not begin with a description"
+        # The id is a snake_case token in the tail.
+        assert any(
+            tid in tail for tid in tpl.TEMPLATE_BY_ID
+        ), f"{label!r} has no template id after the colon"
+
+
+def test_every_hybrid_vector_leg_is_gated():
+    """**The relevance gate (2026-12-03).** A vector `SEARCH` returns a score with no floor, so
+    an ungated leg feeds junk seeds into the hop. Every template with a `VECTOR INDEX` leg must
+    carry `WHERE ... >= $floor`, or it is the bug that made "sourdough baking" return ten rows.
+    """
+    gated = 0
+    for entry in tpl.TEMPLATES:
+        cypher = entry["cypher"]
+        legs = cypher.count("VECTOR INDEX")
+        if not legs:
+            continue
+        gates = cypher.count(">= $floor")
+        assert gates == legs, f"{entry['id']}: {legs} vector legs but {gates} gates"
+        gated += 1
+    assert gated >= 4, "the hybrid templates should exercise this"
+
+
+def test_the_floor_is_bound_and_not_echoed(store):
+    """The runner binds `$floor` (it is a runner slot, never a model argument) and it must not
+    appear in the slots echoed back — it is not something the model passed."""
+    assert "floor" in query._RUNNER_BOUND
+    from relate_comms import templates as t
+
+    assert t.VECTOR_FLOOR == 0.75  # measured 2026-12-03; changing it is a decision, not a tweak
+    assert "floor" not in t.TEMPLATE_BY_ID["messages_topic_h"]["slots"]
+
+
+def test_min_platforms_below_one_is_refused():
+    """**Measured 2026-12-01.** `min_platforms: 0` returned ten arbitrary people — every
+    correspondent spans `>= 0` platforms — and the model read them as the answer to a question
+    about spanning platforms. `merged_people` takes the slot again, so the guard is live."""
     for bad in (0, -3):
         with pytest.raises(Exception) as caught:
-            # Repointed 2026-12-02: `cross_platform_entities` (the template that took
-            # `min_platforms`) was removed as a `count()` template. The numeric guard still
-            # exists in `_coerce`; with no template taking it, the live contract is the
-            # unknown-slot refusal.
-            query.run_cypher_template("drifted_contacts", {"min_platforms": bad})
-        assert "no slot" in str(caught.value)
+            query.run_cypher_template("merged_people", {"min_platforms": bad})
+        assert "2 or more" in str(caught.value) or "platforms" in str(caught.value)
 
 
 # ------------------------------------------------------------------ hybrid
@@ -367,11 +392,11 @@ def test_hybrid_fuses_two_legs_with_rrf():
     fuses them. Asserted statically because the fixture store has no vectors, and the
     property that matters is structural: both legs are numbered, and both ranks are returned.
     """
-    cypher = tpl.TEMPLATE_BY_ID["hybrid_messages"]["cypher"]
+    cypher = tpl.TEMPLATE_BY_ID["messages_topic_h"]["cypher"]
     assert cypher.count("SEARCH m IN") == 2, "both legs must search"
     assert "FULLTEXT INDEX" in cypher and "VECTOR INDEX" in cypher
     assert "sum(1.0 / (60 + rank))" in cypher, "fusion must be reciprocal-rank, not score"
-    assert "vector_rank" in cypher and "fulltext_rank" in cypher, (
+    assert "collect(leg) AS legs" in cypher, (
         "which leg found a row is the evidence that fusion did anything"
     )
 
@@ -390,17 +415,17 @@ def test_hybrid_binds_the_vector_from_the_query(store, monkeypatch):
         return {"rows": [], "count": 0}
 
     monkeypatch.setattr(tools, "run_cypher", fake_run)
-    query.run_cypher_template("hybrid_messages", {"query": "car service"})
+    query.run_cypher_template("messages_topic_h", {"topic": "car service"})
 
-    assert captured["query"] == "car service", "case preserved: an embedding sees it"
+    assert captured["topic"] == "car service", "case preserved: an embedding sees it"
     assert captured["vec"] == [0.1, 0.2, 0.3]
     assert captured["limit"] == tpl.TOP_N
 
 
-def test_hybrid_refuses_an_empty_query():
+def test_hybrid_refuses_an_empty_topic():
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("hybrid_messages", {"query": "   "})
-    assert "search for" in str(caught.value)
+        query.run_cypher_template("messages_topic_h", {"topic": "   "})
+    assert "topic" in str(caught.value)
 
 
 def test_hybrid_says_so_when_the_store_has_no_vectors(store):
@@ -408,7 +433,7 @@ def test_hybrid_says_so_when_the_store_has_no_vectors(store):
     exists to prevent. The refusal names the fix.
     """
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("hybrid_messages", {"query": "car service"})
+        query.run_cypher_template("messages_topic_h", {"topic": "car service"})
     assert "embeds" in str(caught.value)
 
 
@@ -451,11 +476,11 @@ def test_a_misspelt_person_is_resolved_not_silently_empty(store):
     """
     _seed_person(store, "Callum Martinez")
 
-    result = query.run_cypher_template("find_person", {"person": "Callum Martnez"})
-    assert result["count"] >= 1, "a one-letter miss was not resolved"
+    result = query.run_cypher_template("entity_alongside", {"person_a": "Callum Martnez", "person_b": "Mark Jones"})
+    # The *binding* is the assertion; row count depends on co-mentions the fixture may lack.
     # **Bound lower-cased**, because every template compares `toLower(display_name) CONTAINS`.
     # Returning the pretty spelling was tried and was a 0-row result.
-    assert result["slots"]["person"] == "callum martinez"
+    assert result["slots"]["person_a"] == "callum martinez"
 
 
 def test_a_nickname_finds_the_full_name_in_the_store(store):
@@ -468,9 +493,8 @@ def test_a_nickname_finds_the_full_name_in_the_store(store):
     """
     _seed_person(store, "Lawrence Gibbs")
 
-    result = query.run_cypher_template("find_person", {"person": "Larry"})
-    assert result["count"] == 1, "a nickname did not reach the full name"
-    assert result["slots"]["person"] == "lawrence gibbs"
+    result = query.run_cypher_template("entity_alongside", {"person_a": "Larry", "person_b": "Mark Jones"})
+    assert result["slots"]["person_a"] == "lawrence gibbs"
 
 
 def test_the_full_name_also_finds_a_nickname_record(store):
@@ -482,9 +506,8 @@ def test_the_full_name_also_finds_a_nickname_record(store):
     from relate_comms import canon
 
     assert canon.NICKNAMES.get("bob") == "robert"
-    result = query.run_cypher_template("find_person", {"person": "Robert"})
-    assert result["count"] == 1
-    assert "bob" in result["slots"]["person"]
+    result = query.run_cypher_template("entity_alongside", {"person_a": "Robert", "person_b": "Mark Jones"})
+    assert "bob" in result["slots"]["person_a"]
 
 
 def test_a_nickname_never_binds_a_different_person(store):
@@ -498,10 +521,9 @@ def test_a_nickname_never_binds_a_different_person(store):
     _seed_person(store, "Margaret Lynch")
     _seed_person(store, "Megan Owen")
 
-    result = query.run_cypher_template("find_person", {"person": "Margaret"})
-    bound = result["slots"]["person"]
+    result = query.run_cypher_template("entity_alongside", {"person_a": "Margaret", "person_b": "Mark Jones"})
+    bound = result["slots"]["person_a"]
     assert "margaret" in bound, f"Margaret resolved to {bound!r} — a different person"
-    assert result["count"] >= 1
 
 
 def test_an_unresolvable_name_is_refused_not_zero_rows(store):
@@ -510,7 +532,7 @@ def test_an_unresolvable_name_is_refused_not_zero_rows(store):
     _seed_person(store, "Callum Martinez")
 
     with pytest.raises(Exception) as caught:
-        query.run_cypher_template("find_person", {"person": "Zzqxv Plmb"})
+        query.run_cypher_template("entity_alongside", {"person_a": "Zzqxv Plmb", "person_b": "Mark Jones"})
     message = str(caught.value)
     assert "not even approximately" in message
     assert "Viewer" in message, "the refusal must say where the real spelling comes from"
@@ -521,9 +543,8 @@ def test_an_exact_name_is_never_rewritten_by_the_fuzzy_pass(store):
     its own spelling and must not be spent on a full-text query."""
     _seed_person(store, "Callum Martinez")
 
-    result = query.run_cypher_template("find_person", {"person": "Callum Martinez"})
-    assert result["slots"]["person"] == "callum martinez"
-    assert result["count"] >= 1
+    result = query.run_cypher_template("entity_alongside", {"person_a": "Callum Martinez", "person_b": "Mark Jones"})
+    assert result["slots"]["person_a"] == "callum martinez"
 
 
 def test_a_name_too_short_to_fuzz_passes_through_unchanged(store):

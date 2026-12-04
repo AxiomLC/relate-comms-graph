@@ -156,17 +156,18 @@ message, not the thread. It may mention an entity or carry an Attachment.
 USER VOCABULARY — these are DIRECT KEYS for run_cypher_template slots:
 "sender"/"who"/"contact"/"correspondent" -> the `person` slot. Chat/conversation -> Thread.
 "company"/"brand"/"place"/"group"/"thing"/"tool"/"possession" -> the `entity` slot.
-"msg"/"text"/"reply"/"email"/"what was said" -> Message, matched by a `query` slot.
+"msg"/"text"/"reply"/"email"/"what was said" -> Message, matched by a `topic` slot.
 photo/file/document = Attachment. app/channel = a platform (email, sms, telegram...).
 WHICH TOOL:
-- app ("how to ___?", settings, start) = kb, called bare for the topic list.
-- a person — who is X, find X, did I talk to X, any name (nickname, first name) =
-  run_cypher_template find_person, then threads_with_person. Not search_fulltext: it needs the
-  literal string, so a miss reads as missing data.
-- a word known to be IN a message — a phrase, topic or brand = search_fulltext.
-- meaning, words unknown = search_vector; read the `score` band.
-- wording plus meaning, or unsure = hybrid_messages (`query`) — fuses both.
-- count/relation/entity/when = run_cypher_template (the hop tool).
+- app ("how to ___?", settings) = kb, bare for the topic list.
+- who talks about a subject = who_topic_h (`topic`).
+- what brands/places come up about a subject = entity_topic_h (`topic`, `person`).
+- the messages about a subject = messages_topic_h (`topic`).
+- people on several platforms = merged_people (`min_platforms`).
+- an entity two people both mention = entity_alongside (`person_a`, `person_b`).
+- who stopped discussing a subject = silent_people (`topic`, `since`).
+- a word you know is IN a message = search_fulltext. Meaning, words unknown = search_vector.
+- nothing above fits = say so; do not approximate.
 HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the Viewer;
 do not repeat them in prose.
 RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, pass each slot as its own argument, do
@@ -867,9 +868,39 @@ def _for_model(name: str, result: Any) -> str:
     # tool was called with — ~12,000 chars of numbers that cost the budget and say nothing.
     # Measured: without this the projection was still 1,669 against a 1,200 budget.
     if isinstance(result, dict):
-        slim = {k: v for k, v in result.items() if k != "params"}
+        slick = {k: v for k, v in result.items() if k != "params"}
+        # **Project from the sections, never from a pre-split flat list.** The model is handed
+        # `nodes` and `messages` as separate lists so it sees what the Viewer shows
+        # (`SCRATCH-template-scheme` §1), and each list is trimmed to fit. A message-only
+        # return simply has an empty `nodes` list; a node-heavy one has the opposite.
+        if isinstance(slick.get("sections"), dict):
+            sec = slick["sections"]
+            nodes = [r for r in (sec.get("nodes") or []) if isinstance(r, dict)]
+            messages = [r for r in (sec.get("messages") or []) if isinstance(r, dict)]
+            base = {k: v for k, v in slick.items() if k != "sections"}
+            base["count"] = {"nodes": len(nodes), "messages": len(messages)}
+            # Trim messages first: they are the bulky rows and the evidence the model cites.
+            for keep in (len(messages), 6, 5, 4, 3):
+                if keep > len(messages):
+                    continue
+                projected = {
+                    **base,
+                    "sections": {
+                        "nodes": [_project_row(r) for r in nodes],
+                        "messages": [_project_row(r) for r in messages[:keep]],
+                    },
+                }
+                if keep < len(messages):
+                    projected["shown"] = {"nodes": len(nodes), "messages": keep}
+                    projected["note"] = (
+                        f"showing all {len(nodes)} nodes and the top {keep} of "
+                        f"{len(messages)} messages; the rest rank lower."
+                    )
+                projected_text = json.dumps(projected, ensure_ascii=False, default=str)
+                if len(projected_text) <= MAX_TOOL_CHARS:
+                    return projected_text
         for key in ("hits", "rows"):
-            value = slim.get(key)
+            value = slick.get(key)
             if isinstance(value, list) and value:
                 # **Trim rows before cutting fields.** Measured on `search_vector`: a projected
                 # row is ~270 chars (the `msg` key and the thread title dominate), so 9 rows are
@@ -878,7 +909,7 @@ def _for_model(name: str, result: Any) -> str:
                 for keep in (len(value), 6, 5, 4, 3):
                     if keep > len(value):
                         continue
-                    projected = {**slim, key: [_project_row(r) for r in value[:keep]]}
+                    projected = {**slick, key: [_project_row(r) for r in value[:keep]]}
                     if keep < len(value):
                         projected["shown"] = keep
                         projected["note"] = (

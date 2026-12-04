@@ -1112,8 +1112,23 @@ def _node_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
     by its name, which is what a user typing a word actually means.
 
     The three kinds are deliberately equal: a Thread, a Correspondent and an entity are all
-    top-level nodes, and none outranks another here. Ordering is by first appearance, so
-    the caller decides what to show before the messages.
+    top-level nodes, and none outranks another here.
+
+    **Two precision steps, both here and not in the query** (`SCRATCH-template-scheme` §2):
+
+    1. **Word boundary.** The Cypher still matches on `CONTAINS` — it is the only thing
+       1.5.0 offers — but a row is kept only if the needle also matches as *whole words*.
+       Measured 2026-12-02: `search_vector("car")` put `Caroline Savage`, `North Carolina`
+       and `Cartier Santos` at the top of every result list, because "car" is a substring of
+       all three. `Almeida` still matches `Larry Almeida RN`, because there it *is* a whole
+       word. A name stays findable by a fragment only when that fragment is a real token.
+    2. **Exact-first ordering.** A node whose whole name equals the needle sorts above a
+       node that merely contains one of the words, so a node actually called `Car` wins over
+       `Caroline Savage` instead of tying with it.
+
+    Both are Python-side over the fetched rows: at this store's sizes the extra fetch is
+    nothing, and keeping the boundary rule out of Cypher is what stops a `\b` that Relate
+    does not have from becoming a silent 0 rows.
 
     `type` is set on every row because `ResultRow` opens a row without a `thread_key` as a
     *Message* — a Correspondent row would open the wrong pane without it.
@@ -1135,6 +1150,19 @@ def _node_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
         "LIMIT 20",
         params,
     )
+    kept = [row for row in rows if _name_match_rank(row.get("label"), needle) is not None]
+    if not kept and rows:
+        # **Fallback: fragments only when the strict pass found nothing.** A whole-word miss
+        # is the common case (`Iversn`, a half-typed surname), and returning nothing there is
+        # worse than returning the fragments the store does hold. It cannot resurface the junk
+        # this rule exists to remove, because it only runs when the strict pass is empty —
+        # `car` still returns `Caroline Savage` only if no real `car` node exists. Unranked
+        # (there is no rank to compare), so it keeps the query's own order.
+        kept = list(rows)
+    else:
+        # Exact (rank 0) before whole-word-contains (rank 1); stable within a rank keeps the
+        # query's own order, which is what the caller already relied on.
+        kept.sort(key=lambda row: _name_match_rank(row.get("label"), needle) or 0)
     return [
         {
             "key": row["key"],
@@ -1153,8 +1181,37 @@ def _node_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
             "match": "node",
             "score": None,
         }
-        for row in rows
+        for row in kept
     ]
+
+
+def _name_match_rank(label: Any, needle: str) -> int | None:
+    """`0` exact, `1` whole-word contains, `None` fragment — the node-precision rule.
+
+    `car` scores 1 against `Car Repair` and `None` against `Caroline Savage`, which is the
+    whole point. `almeida` scores 1 against `Larry Almeida RN` and 0 against `Almeida`.
+
+    A short needle is matched as a token, never as inside a token: an empty or whitespace
+    needle returns `None` rather than matching every node with two spaces in its name.
+    """
+    if label is None or not needle:
+        return None
+    text = str(label).strip().lower()
+    q = str(needle).strip().lower()
+    if not q:
+        return None
+    if text == q:
+        return 0
+    # Split on anything that is not a letter/digit, so `Larry Almeida RN`, `Coke Ltd.` and
+    # `car-service` all tokenise the way a person reads them.
+    tokens = re.split(r"[^\w]+", text)
+    if q in tokens:
+        return 1
+    # A needle spanning words (`north carolina`) still counts when the whole phrase is present
+    # at word boundaries — otherwise a place name with a space would become unfindable.
+    if " " in q and re.search(rf"(?:^|\W){re.escape(q)}(?:\W|$)", text):
+        return 1
+    return None
 
 
 def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1169,6 +1226,11 @@ def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
     Returned as **thread** rows, not message rows, because "find this person" means
     "show me the conversations", and the Viewer already opens a Thread from a row
     with a `thread_key`.
+
+    **Same word-boundary rule as `_node_matches`.** This feeds the same `sections.nodes`, so
+    the reason a node is rejected must be the same in both places: `meg` must not match
+    `Megan Owen` (HANDOVER pick-up note 4 — substring alone once resolved `Margaret` to the
+    wrong person), while `almeida` must still match `Larry Almeida RN`.
     """
     clauses = ["toLower(c.display_name) CONTAINS toLower($q)"]
     platform_clause = _platform_clause("c", params)
@@ -1186,6 +1248,15 @@ def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
         "ORDER BY ts_utc DESC",
         params,
     )
+    original = rows
+    rows = [
+        row for row in rows
+        if _name_match_rank(row.get("sender_name"), needle) is not None
+    ]
+    if not rows and original:
+        # Same fallback as `_node_matches`: fragments only when the whole-word pass is empty.
+        rows = list(original)
+    rows.sort(key=lambda row: _name_match_rank(row.get("sender_name"), needle) or 0)
     return [
         {
             "key": row["key"],
@@ -1252,6 +1323,94 @@ def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]
         for row in rows
         if row.get("key")
     }
+
+
+def _sections(hits: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Split a search's flat, already-ordered hits into `{nodes, messages}`.
+
+    **The uniform shape** (`SCRATCH-template-scheme` §1): every producer returns the same two
+    sections, and the Viewer / chat / MCP all read them. The split is on `match` — `"body"`
+    is a message, anything else (`"node"`, `"name"`, a template row) is a node.
+
+    Order is preserved *within* each section, and the two sections hold exactly the input's
+    rows — nothing added, nothing dropped — so a caller holding the old flat `hits` and a
+    caller reading the sections see the same rows. **The sections are grouped, not interleaved:**
+    `nodes` then `messages` is the ordering, as `sorted` by kind, not the input's flat order.
+    The searches already build `hits` as nodes-then-messages, so for them the two agree; the
+    grouping is stated so a future producer's interleaved rows are not expected to survive.
+    """
+    nodes: list[dict[str, Any]] = []
+    messages: list[dict[str, Any]] = []
+    for hit in hits:
+        (messages if hit.get("match") == "body" else nodes).append(hit)
+    return {"nodes": nodes, "messages": messages}
+
+
+def result_sections(result: Any) -> dict[str, list[dict[str, Any]]]:
+    """The `{nodes, messages}` of any tool result, preferring `sections`.
+
+    **One reader for every surface.** A result that already carries `sections` (all four
+    producers do now) returns it as-is; an older or third-party result with only a flat
+    `hits`/`rows` is split on the spot, so a caller migrating to `sections` keeps working
+    against anything. This is the function the Viewer, the chat and MCP should call instead of
+    reaching for `hits`/`rows` — it is how "all LLMs see what the Viewer sees" is guaranteed
+    rather than re-derived in three places.
+    """
+    if not isinstance(result, dict):
+        return {"nodes": [], "messages": []}
+    sections = result.get("sections")
+    if isinstance(sections, dict):
+        nodes = sections.get("nodes")
+        messages = sections.get("messages")
+        return {
+            "nodes": [r for r in nodes if isinstance(r, dict)] if isinstance(nodes, list) else [],
+            "messages": (
+                [r for r in messages if isinstance(r, dict)]
+                if isinstance(messages, list) else []
+            ),
+        }
+    for field in ("hits", "rows"):
+        value = result.get(field)
+        if isinstance(value, list):
+            return _cypher_sections([r for r in value if isinstance(r, dict)])
+    return {"nodes": [], "messages": []}
+
+
+def _cypher_sections(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Split arbitrary Cypher rows into `{nodes, messages}` by what each row *is*.
+
+    **A Cypher author chooses the columns**, so there is no `match` field to read (the searches
+    set one; a template or a hand-written statement does not). The split is therefore by identity
+    and shape, in this order:
+
+    1. **A message row** — it carries `message_id`/`msg`, or a `body` alongside a `key`. These
+       open a message inside a thread; they are the evidence, not the node.
+    2. **A node row** — it carries an openable handle (`key`, `id` or `thread_key`) but is not a
+       message. A Thread, a Correspondent, an entity or a merged node all land here.
+    3. **Neither** — a bare aggregate (`count`, `n`, a score) opens nothing, so it goes to
+       `messages` as a row that cannot be opened. That keeps every input row present exactly
+       once (`nodes + messages` is the same set as `rows`), which is the contract the counts
+       rely on.
+
+    Anything unrecognised is a dead row, and a dead row in `messages` is visible; a dead row
+    dropped silently is not.
+    """
+    nodes: list[dict[str, Any]] = []
+    messages: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            messages.append(row)  # type: ignore[arg-type]
+            continue
+        is_message = bool(row.get("message_id") or row.get("msg")) or (
+            bool(row.get("body")) and bool(row.get("key"))
+        )
+        if is_message:
+            messages.append(row)
+        elif row.get("key") or row.get("id") or row.get("thread_key"):
+            nodes.append(row)
+        else:
+            messages.append(row)
+    return {"nodes": nodes, "messages": messages}
 
 
 def search_fulltext(
@@ -1338,10 +1497,16 @@ def search_fulltext(
     ordered.extend(h for h in body_hits if h["thread_key"] not in seen)
     hits = ordered
 
+    shown = hits[:limit]
     return {
         "query": needle,
         "mode": "fulltext",
-        "hits": hits[:limit],
+        # **`hits` stays, unchanged, as the flat ordered list.** `sections` is the same list
+        # split into nodes and messages — the uniform shape (`SCRATCH-template-scheme` §1) —
+        # added alongside so every existing reader (Viewer, MCP, trace) keeps working while
+        # they migrate one at a time. `sections.nodes + sections.messages == hits`.
+        "hits": shown,
+        "sections": _sections(shown),
         "count": len(body_hits),
         "node_count": len({h.get("key") for h in node_hits if h.get("key")}),
         "name_matches": len(name_hits),
@@ -2221,10 +2386,13 @@ def search_vector(
 
     node_count = len({h.get("key") for h in node_hits if h.get("key")})
 
+    shown = hits[:limit]
     return {
         "query": needle,
         "mode": "vector",
-        "hits": hits[:limit],
+        # `hits` unchanged, `sections` added beside it — see `search_fulltext`.
+        "hits": shown,
+        "sections": _sections(shown),
         # **`count` stays the message count.** The UI and the chat both show it as "rows";
         # a 4B reading "40" when most rows are nodes would answer the wrong question.
         # **`count` is what the user can see**, not what the index fetched. It was
@@ -2546,11 +2714,17 @@ def run_cypher(
             raise ToolError(f"cypher failed: {type(exc).__name__}: {exc}") from exc
 
     truncated = len(rows) > limit
+    shown = rows[:limit]
     result: dict[str, Any] = {
         "query": text,
         "params": params or {},
         "columns": columns,
-        "rows": rows[:limit],
+        # **`rows` stays flat and unchanged**; `sections` is the same rows split into
+        # `{nodes, messages}` — the one shape every producer returns now
+        # (`SCRATCH-template-scheme` §1). A Cypher author picks the columns, so the split is
+        # by *identity*, not by a `match` field: see `_cypher_sections`.
+        "rows": shown,
+        "sections": _cypher_sections(shown),
         "count": min(len(rows), limit),
         "limit": limit,
         "truncated": truncated,
@@ -3007,7 +3181,9 @@ def _run_cypher_template_registered():
     def _label(entry):
         slots = sorted((entry.get("slots") or {}).keys())
         suffix = f"({', '.join(slots)})" if slots else "()"
-        return f"{entry['id']}{suffix}: {entry['about']}"
+        # **Description first, id last** (owner's call, `SCRATCH-template-scheme` §5). A 4b
+        # keys on the words it can read; the id is the machine token at the end.
+        return f"{entry['about']}: {entry['id']}{suffix}"
 
     # **Every slot name in the whole template set, module-wide.** Flat arguments need it in two
     # places: the signature (to advertise them) and `_non_slot` (to stop a slot being passed
@@ -3020,12 +3196,27 @@ def _run_cypher_template_registered():
     _ALL_SLOTS = _SLOT_NAMES
 
     def call(template, params=None, **kwargs):
-        # Accept the labelled form the schema advertises (`id(slots): about`), the bare
-        # `id(slots)`, and the plain id — a model that drops any suffix is not punished.
+        # **Three forms a model may emit, all accepted** (`SCRATCH-template-scheme` §5):
+        #   - `who talks about a topic: who_topic_h(topic, from, to)` — description first
+        #   - `who_topic_h(topic, from, to)` — the bare labelled id
+        #   - `who_topic_h` — the plain id
+        # When a `:` is present the id is the text **after the last `:`**, because the
+        # description may itself contain a colon and ids never do. Then `(slots)` is stripped.
         name = str(template or "").strip()
-        for sep in (":", "("):
-            if sep in name:
-                name = name.split(sep, 1)[0].strip()
+        if ":" in name:
+            name = name.rsplit(":", 1)[1].strip()
+        if "(" in name:
+            name = name.split("(", 1)[0].strip()
+        # **Fallback for a model that garbles the form** — the id is somewhere in the string.
+        # Try the head (`id(slots): about`), then any `:`-segment, so a doubled colon or a
+        # trailing note still resolves rather than refusing.
+        if name not in tpl_module.TEMPLATE_BY_ID:
+            parts = [str(template or "").split("(", 1)[0].strip()]
+            parts += [seg.split("(", 1)[0].strip() for seg in str(template or "").split(":")]
+            for candidate in parts:
+                if candidate in tpl_module.TEMPLATE_BY_ID:
+                    name = candidate
+                    break
         # **Flat slots are repacked here.** The schema advertises every slot as a sibling of
         # `template` (`query=…`, `person=…`) because a 4B cannot reliably emit a nested object;
         # measured 2026-12-02 it sent `{"name=find_messages_vehicles": "", …}` instead of

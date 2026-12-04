@@ -152,14 +152,17 @@ def test_the_template_tool_is_on_the_mcp_surface():
     """**Found by `tools/mcp_eval.py`, not by a unit test.** `run_cypher_template` was on the
     chat's surface and missing from `_READ_TOOLS`, so an MCP client could write any Cypher it
     could imagine (`run_cypher`) but could not use the one pre-written, probed query the repo
-    ships — `hybrid_messages`. The eval reported `run_cypher_template is not bound`.
+    ships — then `hybrid_messages`, now `messages_topic_h`. The eval reported
+    `run_cypher_template is not bound`.
     """
     assert "run_cypher_template" in server._READ_TOOLS
     bound = _tools(server.build("read"))
     assert "run_cypher_template" in bound
     enum = (bound["run_cypher_template"].parameters["properties"]["template"])["enum"]
-    assert any(str(label).startswith("hybrid_messages") for label in enum), (
-        "hybrid_messages is not offered to a model, so it can never be chosen"
+    # **Description first, id last** (`SCRATCH-template-scheme` §5), so the check is that the id
+    # *appears* in a label, not that it leads.
+    assert any("messages_topic_h" in str(label) for label in enum), (
+        "messages_topic_h is not offered to a model, so it can never be chosen"
     )
 
 

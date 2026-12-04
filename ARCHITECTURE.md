@@ -1,9 +1,9 @@
-# TECHREADME.md
+# ARCHITECTURE.md
 
 Condensed technical reference. Written for an AI picking this up cold: module map, key
 functions, commands, and the constraints that are not obvious from the code.
 
-Human-facing overview: [`README.md`](README.md). What is next: [`HANDOVER.md`](HANDOVER.md).
+Human-facing overview: [`README.md`](README.md). Search and data reference: [`SEARCH.md`](SEARCH.md).
 
 ---
 
@@ -122,7 +122,7 @@ compiled into the bundle.
 
 ## 3. Schema and the tool layer
 
-**Moved to [`SCHEMA.md`](SCHEMA.md)** — the store's data model (every node and edge type,
+**Moved to [`SEARCH.md`](SEARCH.md)** — the store's data model (every node and edge type,
 the property rules, the locked thread-title format) and the 22-tool registry with its three
 bindings.
 
@@ -407,7 +407,7 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | **The model used raw Cypher when a template would do** | ⚠️ `models.CYPHER_MODELS` is a **caution calibrated on one local box**, not a design limit. Remove a model from it if it proves able here, or add one after measuring. Unknown models are trusted, so a dev's own model already gets the tool. |
 | **A tool returned 20 hits but the model only saw 3** | `calls[].fed_chars` vs `calls[].n`. `_for_model` shrinks anything over `MAX_TOOL_CHARS` (2,500) to a summary with three samples; `fed_truncated: true` says so. |
 | **The answer pass exceeds `num_ctx`** | `answer_chars` near 8,192. Ollama truncates from the front, so the **system prompt is what disappears** — the model then hallucinates the schema. The budget is asserted in `tests/test_chat.py::test_the_answer_pass_fits_the_context_window`; if that fails, lower `MAX_TOOL_CHARS` or `theme.chat.history.maxChars`, not the prompt. |
-| Chat is very slow | `think: false` not applied, or `num_predict` unset. `archive_docs/Ollama.md` §1. |
+| Chat is very slow | `think: false` not applied, or `num_predict` unset. `more_docs/Ollama.md` §1. |
 | Port 8100 "already in use" | `netstat -ano \| findstr :8100`, then `taskkill /PID <pid> /F`. |
 | Ingest reports 0 messages but exits 0 | `verify_ingest` is the check that matters. |
 | **`storage locked`** | Another surface holds the store. `tools._connect()` retries ~2.75 s; a long ingest is the case it cannot clear. `GET /api/jobs` says whether one is running. |
@@ -416,6 +416,49 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | **A re-export changed nothing** | The spool replaced the file but the delta found no new messages — check the window, not the file. |
 | **The app refuses to start** | The boot self-check found a critical failure and said which. `python scripts/selfcheck.py` prints all nine. |
 | **Every semantic result is the same message** | Media placeholders were embedded before the `media-placeholder` screen existed. `embed_messages` only touches `m.emb IS NULL`, so clear the bad vectors (`SET m.emb = null`) before re-embedding. |
+
+### Reading a chat session (logs, tool use, shown results)
+
+The chat writes one JSON line per turn to `store/profile/chat.activity.jsonl` (self-pruning at
+200). Three ways to read it:
+
+```bash
+curl -s localhost:8100/api/chat/trace            # the last turns, as the server sees them
+python -c "from app import chat_trace; import json; [print(json.dumps(t)[:400]) for t in chat_trace.read(limit=5)]"
+```
+
+Each turn carries, per call: the tool `name`, its `args`, `n` (rows returned), `top_score`,
+`fed_chars` (what the model actually saw, after `MAX_TOOL_CHARS` shrink), `ms`, `ok`/`refused`;
+and per turn: `reply`, `answer_chars`, `decision_ms` vs `answer_ms`, and `viewer`
+(`row`, `count`, `keys`, `openable` — whether the results pane was pushed). `summary()` gives
+medians. **In the UI, the same tool calls show as a pill above the answer** (tool name + args);
+the Viewer's results pane is what `chat_viewer.py` mirrors server-side.
+
+## 8b. Human-to-agent quick reference
+
+A dev talks to their IDE agent (Zed, Claude Code) in English; what follows is **what that
+should map to**. Give the agent this section and it knows which file, command or test answers
+each ask. Every path and command here is real; the § column is where the detail lives.
+
+| user says | the agent should | where |
+|---|---|---|
+| *"view chat logs — what did the agent do wrong there?"* | read `store/profile/chat.activity.jsonl` or `GET /api/chat/trace`; judge `n` vs `fed_chars` vs `viewer.row`, `decision_ms` vs `answer_ms` | §8 *Reading a chat session* |
+| *"view that ingest — quality-check it"* | call `verify_ingest` (the only real check), then `evidence_counts`; 0 messages with exit 0 is a fail | §6; `relate_comms/ingest.py` |
+| *"are embeds in the graph?"* | call `embed_status` — `missing`, `ready`, `coverage` | §2 `tools.py` |
+| *"test MCP, use ___ query"* | **spawn a sub-agent that does NOT read the repo** — it connects over MCP with the key in `store/profile/mcp.json` and reports what a real agent gets | §11; `tools/mcp_eval.py --seed 7` |
+| *"create a sample world and ingest"* | `python -m sample_writer --seed N` then `python -m relate_comms ingest --which sample`; **ask first**: wipe or delta (`append`), and which seed | §7; `sample_writer/README.md` |
+| *"wipe the graph / re-ingest clean"* | `truncate_store` (destructive, needs `confirm`), keeping `identity.json`; or Delete-spool vs Truncate per §5 | §5; SETUP §5 |
+| *"tweak an extraction leg and run its test"* | edit `relate_comms/adapters/<name>.py`; run `pytest tests/test_<name>*.py -q`; fixtures in `tests/fixtures/` | §13; `tests/README.md` |
+| *"tweak these Cypher templates and test"* | edit `relate_comms/templates.py`; `pytest tests/test_templates.py -q`; then `python -m tools.llm_template_bench --choose --only <id>` | §13; `SEARCH.md` §3–4 |
+| *"is the search behaving?"* | `python -m tools.search_bench --seed 7` (Viewer rows) and `python -m tools.mcp_eval --seed 7` (what a model receives) | §10; `tools/` |
+| *"wire in my other Ollama model for the UI"* | edit `MODELS` in `relate_comms/models.py` (also drives the chat dropdown); `CYPHER_MODELS` gates the raw-Cypher pin | SETUP §3 |
+| *"the canvas / a glow / a theme value is wrong"* | check `theme.js` vs `GraphCanvas.jsx`; **rebuild** (`npm run build`), hard-refresh | UIREADME §1, §10; §7 above |
+| *"why is the store locked / a job stuck?"* | `GET /api/jobs`; `storage locked` is another surface holding the file | §8 |
+
+**The one rule for delegating:** an ask that ends in *"…and report what it got"* (MCP, search
+results) should go to a **fresh sub-agent with no repo access**, using the MCP key — its report is
+the only honest measure of what a real client sees. An ask that ends in *"…and fix it"* stays in
+the main thread with the repo open.
 
 ## 9. Relate / Neo4j
 
@@ -450,7 +493,7 @@ Links: [Relate](https://relate.neo4j.com/) · [openCypher](https://opencypher.or
 
 | Tool | Where | Note |
 |---|---|---|
-| Ollama | `127.0.0.1:11434` | Local models; the list and defaults live in `relate_comms/models.py`. **`think: false` is a 28× speedup where the model honours it.** Model choice is machine-specific — see `archive_docs/Ollama.md` §7. |
+| Ollama | `127.0.0.1:11434` | Local models; the list and defaults live in `relate_comms/models.py`. **`think: false` is a 28× speedup where the model honours it.** Model choice is machine-specific — see `more_docs/Ollama.md` §7. |
 | Python | 3.11+ | `pip install -e ".[resolve,app]"` |
 | Node | 22+ | Only for UI builds. `dist/app.js` is committed. |
 | Relate | pip | Embedded; one `.rl` file. |
@@ -587,21 +630,17 @@ current.
 | Doc | What it is |
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, per-platform export steps, chat model, MCP keys, weekly refresh, porting off Relate |
-| [`TECHREADME.md`](TECHREADME.md) | this file — the pipeline, the modules, the invariants |
-| [`SCHEMA.md`](SCHEMA.md) | the store.s data model and the 22-tool registry |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | this file — the pipeline, the modules, the invariants |
+| [`SEARCH.md`](SEARCH.md) | the store's data model, the 22-tool registry, the seven templates, the vector gate |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
-| [`HANDOVER.md`](HANDOVER.md) | what is next, and what just landed |
 
 **Adjacent, current:** [`sample_writer/README.md`](sample_writer/README.md) (every knob and
 the `append` cycle) · [`tests/README.md`](tests/README.md) (payloads, wiring a new format) ·
-[`archive_docs/MssgDownloadInstructs.md`](archive_docs/MssgDownloadInstructs.md) (how the
-Owner gets their socials) · [`archive_docs/Ollama.md`](archive_docs/Ollama.md) (models and
-settings).
+[`more_docs/MssgDownloadInstructs.md`](more_docs/MssgDownloadInstructs.md) (how the Owner gets
+their socials) · [`more_docs/Ollama.md`](more_docs/Ollama.md) (models and settings).
 
-**Archive — history, not current.** `archive_docs/` holds design records kept so old links
-resolve: `UNDESIRABLES.md` (the generator spec the sample world is coded against),
-`locking_in_node_extraction.md` (how extraction was settled), `detacheable_graph.md` (the
-portable-module study). **Do not treat anything there as describing the app today.**
+**Archive — history, not current.** `more_docs/` holds design records kept so old links
+resolve (e.g. `detacheable_graph.md`). **Do not treat anything there as describing the app today.**
 
 
 ## 13. Test index — what each file guards
@@ -620,7 +659,7 @@ is a map.
 | `test_chat.py` | 49 | routing, the one-round contract, the prompt budget and its every claim, `SHOW:` handling, pin fallback, `run_cypher` gating |
 | `test_chat_trace.py` | 24 | the trace schema, and the **Python mirror of the browser's `collectHits`** |
 | `test_tools.py` | 46 | registry, cypher guard surface, `graph_slice`, `_node_matches`, write gating |
-| `test_templates.py` | 26 | all 20 templates run; no template regresses to a known mistake; thread-key check |
+| `test_templates.py` | 26 | all 7 templates run; no template regresses to a known mistake; thread-key check |
 | `test_search.py` | 14 | BM25, name matching, `screen_body` |
 | `test_search_nodes.py` | 4 | **node rows first, in both modes**, and the `type` a row needs to open |
 | `test_search_bench.py` | 4 | the bench reports the Viewer's rule, not its own |
