@@ -311,12 +311,13 @@ ORG_DICTIONARY: tuple[str, ...] = (
     "Anthropic Developer Discord", "Neo4j Community Forum", "Bay Area Robotics Meetup",
     "North Dakota Dev Group", "Bismarck Chamber", "Northwind Supplies",
     "Talent Partners", "Sox Tickets", "North Dakota DOT", "Department of Transport",
-    # **`ABC Corp` is here because it is the sample world's fixed cast member.** It is
-    # named in `TOPIC_WORDS["abc"]` and is a `Person` in `_populate`, so it appears in
-    # every generated world — and it is the one org name that is not a real company, so
-    # the model has no training-data prior for it. Measured 2026-12-02: it survives as
-    # `organization:abc` today, but only because the model happened to guess `ORG`.
-    "ABC Corp",
+    # **`Boeing Co` is here because it is the sample world's fixed cast member** (renamed
+    # from `ABC Corp` 2026-12-04). It is named in `TOPIC_WORDS["boeing"]` and is a
+    # `Person` in `_populate`, so it appears in every generated world. The bare
+    # `Boeing` entry above carries the model's prior; this entry carries the org-form
+    # name the writer emits, so a phrase match lands as one Organization rather than
+    # being read as the manufacturer's bare brand token.
+    "Boeing Co",
 )
 
 # Below this many characters a span is noise (`NY` survives, `N` does not). Applied

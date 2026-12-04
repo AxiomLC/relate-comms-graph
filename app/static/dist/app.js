@@ -15318,6 +15318,11 @@
       ),
       open && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "activity-rows", children: entries.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: `activity-row ${entry.status || ""}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "activity-time", children: entry.at instanceof Date ? entry.at.toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false
+          }) : "" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `activity-src ${entry.source}`, children: entry.source }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "activity-text", children: entry.text }),
           entry.ms != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "activity-ms", children: [
@@ -15903,6 +15908,7 @@
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
   var SESSION_KEY = "relate.chat.session";
   var TRANSCRIPT_KEY = "relate.chat.transcript";
+  var MAX_INPUT_LINES = 4;
   var ROW_TOOLS = /* @__PURE__ */ new Set(["run_cypher_template", "run_cypher"]);
   var TOOL_PINS = [
     {
@@ -15968,6 +15974,7 @@
     const [model, setModel] = (0, import_react7.useState)(null);
     const [tool, setTool] = (0, import_react7.useState)("auto");
     const bodyRef = (0, import_react7.useRef)(null);
+    const inputRef = (0, import_react7.useRef)(null);
     (0, import_react7.useEffect)(() => {
       let cancelled = false;
       api.chatHealth().then((result) => {
@@ -15997,6 +16004,18 @@
     (0, import_react7.useEffect)(() => {
       bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
     }, [transcript, busy]);
+    (0, import_react7.useLayoutEffect)(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      const style = window.getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || 0;
+      const paddingY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const borderY = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+      const max = lineHeight * MAX_INPUT_LINES + paddingY + borderY;
+      el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+      el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+    }, [input]);
     const send = (0, import_react7.useCallback)(async () => {
       const text = input.trim();
       if (!text || busy) return;
@@ -16019,12 +16038,16 @@
         for (const call of result.tool_calls || []) {
           onActivity?.({
             source: "chat",
-            text: `${call.name}(${JSON.stringify(call.args || {})})`
+            text: `${call.name}(${JSON.stringify(call.args || {})})`,
+            tool: call.name
           });
         }
         onActivity?.({
           source: "chat",
-          text: `reply \xB7 ${(result.tool_calls || []).length} tool call(s)`,
+          // **The reply row names the tool(s) too.** "reply · 1 tool call(s)" made the
+          // reader open the details to learn what ran; the name is the one fact wanted.
+          text: `reply \xB7 ${(result.tool_calls || []).length ? result.tool_calls.map((c) => c.name).join(", ") : "no tool"}`,
+          tool: result.tool_calls?.[0]?.name,
           ms: performance.now() - started
         });
         setTranscript((prev) => [
@@ -16195,6 +16218,7 @@
         /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
           "textarea",
           {
+            ref: inputRef,
             rows: 1,
             placeholder: disabled ? "Ollama is offline" : "Ask\u2026",
             value: input,
@@ -16233,16 +16257,33 @@
     }
     return [];
   }
+  var ENTITY_NODE_TYPES = /* @__PURE__ */ new Set([
+    "Correspondent",
+    "Person",
+    "Place",
+    "Organization",
+    "Product"
+  ]);
   function openableNode(row) {
     if (!row) return null;
     const platform = row.platform || "";
     const threadKey = row.thread_key || (row.platform && row.chat_id ? `${row.platform}:${row.chat_id}` : null);
+    const key = row.key || row.id || "";
     if (row.kind === "thread" || row.type === "Thread") {
       return {
         kind: "node",
         nodeType: "Thread",
-        id: row.key || row.id,
-        label: row.label || row.title || row.key,
+        id: key,
+        label: row.label || row.title || key,
+        platform
+      };
+    }
+    if (ENTITY_NODE_TYPES.has(row.type) || !threadKey && key.startsWith("person:")) {
+      return {
+        kind: "node",
+        nodeType: row.type || "Correspondent",
+        id: key,
+        label: row.label || row.title || key,
         platform
       };
     }
@@ -17943,7 +17984,7 @@
         }
       ),
       entry?.kind === "node" && entry.nodeType === "Message" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(MessageView, { entry, onOpen }),
-      entry?.kind === "node" && ENTITY_TYPES.has(entry.nodeType) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      entry?.kind === "node" && ENTITY_TYPES.has(entry.nodeType) && entry.nodeType !== "Correspondent" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
         EntityView,
         {
           entry,
@@ -18079,6 +18120,8 @@
       }
     };
     const match = typeof row.score === "number" && row.match === "body" && row.score <= 1 ? Math.round(row.score * 100) : null;
+    const corr = (row.thread_corr || []).join(", ");
+    const who = corr || row.sender_name || "";
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("button", { className: "result-row", onClick: handle, children: [
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "result-snippet", children: snippet }),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "result-meta", children: [
@@ -18087,9 +18130,9 @@
           "% match"
         ] }),
         match != null ? " \xB7 " : "",
-        platformLabel(platform),
+        row.platform_count > 1 ? `${row.platform_count} platforms` : platformLabel(platform),
         row.ts_utc ? ` \xB7 ${formatDateTime(row.ts_utc)}` : "",
-        row.sender_name ? ` \xB7 ${row.sender_name}` : "",
+        who ? ` \xB7 ${who}` : "",
         row.is_self ? " \xB7 you" : ""
       ] })
     ] });
@@ -18426,16 +18469,7 @@
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h1", { className: "viewer-title", children: entry.label }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "viewer-sub", children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill kind", children: "Correspondent" }),
-          platformsOf(entry).map((platform) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-            "span",
-            {
-              className: "pill platform",
-              style: { color: platformColor(platform) },
-              title: `Seen on ${platformLabel(platform)}`,
-              children: platformLabel(platform)
-            },
-            platform
-          )),
+          entry.platform && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill platform", style: { color: platformColor(entry.platform) }, children: platformLabel(entry.platform) }),
           entry.merged && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill merged", children: "Merged" }),
           isPlaceholder(entry.label) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill", children: "placeholder account" })
         ] }),
@@ -18458,7 +18492,8 @@
               /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "result-meta", children: [
                 formatCount(row.n),
                 " messages",
-                row.last_ts ? ` \xB7 last ${formatDate(row.last_ts)}` : ""
+                row.last_ts ? ` \xB7 last ${formatDate(row.last_ts)}` : "",
+                row.platform ? ` \xB7 ${platformLabel(row.platform)}` : ""
               ] })
             ]
           },

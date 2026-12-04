@@ -242,6 +242,19 @@ def run_cypher_template(
     # what it passed should not receive 12,000 characters of embedding. Measured 2026-12-02 — it
     # dominated the trace and the tool result.
     shown = {k: v for k, v in bound.items() if k not in _RUNNER_BOUND}
+    # **A truncated result says so, with the way out.** `TOP_N` is the runner's cap and the
+    # model cannot raise it past 10; when the store had more, the honest answer is "the top
+    # ten of more" — otherwise a model reads rank 11 as absence and reports "no records".
+    # Measured 2026-12-04, the `who_topic_h`("kitchen sauce") turn: the reply said Chad
+    # Greer "is not among the correspondents" while the real row sat just below the cut.
+    # `max_ts`/`count` are already returned by `run_cypher`; `count > len(rows)` is the
+    # store saying "more existed than I returned".
+    returned = len(result.get("rows") or [])
+    if result.get("count") and int(result["count"]) > returned:
+        result["note"] = (
+            f"showing the top {returned} of {result['count']} rows the query matched; "
+            "ask again with a narrower slot, or say 'more' to widen the cut."
+        )
     # **Template rows are normalised to the hit shape.** A search row carries `type`, `snippet`,
     # `match` and `score`; a template's raw Cypher row carries whatever its author selected
     # (`entity`, `person`, `body`). Both must reach the Viewer and the model as one thing
@@ -264,6 +277,17 @@ def _project_template_row(row: dict[str, Any]) -> dict[str, Any]:
     in that order — whichever the template selected — and its snippet is that name, or the
     message `body` when the row is a message. `match` marks the section; `score` is `None`
     because a template ranks by its own `ORDER BY`, not by the index.
+
+    **A node row without one `platform` carries the count of platforms it spans.** Measured
+    2026-12-04 on `who_topic_h`: its rows select `platforms` (the list — the writer's
+    multi-platform rule) and no single `platform`, so the Viewer's meta rendered
+    `platformLabel("")` as "unknown" on every row. A list of one is that platform; a longer
+    list renders as `N platforms`, which is honest and matches the canvas's merged-glyph
+    rule rather than inventing a single string.
+
+    **A person row carries its message count in `about`.** The template ranks by it, but
+    the field name was invisible to the Viewer's meta, which reads `n`. Copied to `n` when
+    present, so a Correspondent row shows "12 messages" like a search row does.
     """
     if not isinstance(row, dict):
         return row
@@ -287,6 +311,23 @@ def _project_template_row(row: dict[str, Any]) -> dict[str, Any]:
             out["type"] = "Correspondent"
         elif row.get("thread_key"):
             out["type"] = "Thread"
+    # **Platform for the meta line.** One platform passes through; several (a merged
+    # row) renders the count, because picking the first would repeat the
+    # first-by-date trap the `platforms` list exists to fix.
+    if "platform" not in out or not out.get("platform"):
+        platforms = row.get("platforms") or []
+        out["platform"] = platforms[0] if len(platforms) == 1 else ""
+        if len(platforms) > 1:
+            out["platform_count"] = len(platforms)
+    # **The rank count the template sorted by.** `about` (messages about the topic) is
+    # what `who_topic_h` ranks on; without it the row shows no count at all.
+    if row.get("about") is not None and "n" not in out:
+        out["n"] = row["about"]
+    # **Sender alias.** A template message row selects `m.sender_name AS sender`; the
+    # search-row field the Viewer and `_for_model` read is `sender_name`, so it is
+    # copied across rather than left where only the raw row could see it.
+    if row.get("sender") and not out.get("sender_name"):
+        out["sender_name"] = row["sender"]
     return out
 
 

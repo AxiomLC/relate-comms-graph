@@ -377,7 +377,11 @@ def test_run_cypher_allows_the_word_create_inside_a_string(store):
 
 def test_run_cypher_truncation_is_reported(store):
     result = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS key", limit=1)
-    assert result["count"] == 1
+    # **`count` is the matched total, `returned` what this result carries.** The split
+    # exists so the template runner can say "top 10 of 14": with one number doing both
+    # jobs, a truncated result was indistinguishable from a small one.
+    assert result["count"] == 3
+    assert result["returned"] == 1
     assert result["truncated"] is True
 
 
@@ -429,6 +433,45 @@ def test_a_count_query_returning_zero_still_gets_the_note(store):
 
     assert result["count"] == 1
     assert "note" not in result  # one row came back; the 0 is in the data
+
+
+# ------------------------------------------------------------------ embed_query
+
+def test_embed_query_returns_a_vector_without_touching_the_store(monkeypatch):
+    """**The `$v` factory** (`Cypher-hybrid-bug.md`): an agent with `run_cypher` had no way
+    to produce the query vector its own hybrid statement's vector leg needs, because the
+    embedder was private. The tool wraps it; the store is not opened at all.
+    """
+    fake = [0.1] * 768
+    monkeypatch.setattr(tools, "_embed", lambda texts: [fake for _ in texts])
+
+    result = tools.embed_query("European travel")
+
+    assert result["text"] == "European travel"
+    assert result["dimensions"] == 768
+    assert len(result["vector"]) == 768
+    # Rounded to 4 dp, so a trace stays readable and cosine ranking is unaffected.
+    assert result["vector"][0] == round(0.1, 4)
+    assert "hybrid_demo" in result["usage"]
+
+
+def test_embed_query_refuses_blank_text():
+    """An empty phrase embeds to a real vector of nothing — the measured trap the
+    template runner guards against (`query.py`'s `$vec` note). Refuse instead."""
+    with pytest.raises(tools.ToolError):
+        tools.embed_query("   ")
+
+
+def test_embed_query_is_a_registered_read_tool():
+    """On the registry (so every surface can bind it) and on the MCP read allowlist
+    (so the MD's gap is actually closed for an MCP agent)."""
+    assert "embed_query" in tools.REGISTRY
+    assert tools.REGISTRY["embed_query"].access == tools.Access.READ
+
+    from app.mcp import server as mcp_server
+
+    assert "embed_query" in mcp_server._READ_TOOLS
+    assert "embed_query" in mcp_server._allowed("read")
 
 
 # ------------------------------------------------------------------ evidence

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2, Send, Trash2 } from "lucide-react";
 
 import { api } from "../lib/api.js";
@@ -19,6 +19,11 @@ import { api } from "../lib/api.js";
 
 const SESSION_KEY = "relate.chat.session";
 const TRANSCRIPT_KEY = "relate.chat.transcript";
+
+// The composer grows to this many lines, then scrolls. Measured from the textarea's
+// computed line-height, not a fixed pixel value, so browser zoom and font scaling keep
+// the cap at four *lines* rather than four lines at the default zoom.
+const MAX_INPUT_LINES = 4;
 
 // **The two tools whose result is `{rows}`, whichever one ran.** `run_cypher_template` returns the
 // same shape `run_cypher` does (`query.py` spreads the `run_cypher` result and adds the
@@ -145,6 +150,7 @@ export default function ChatPanel({
   const [model, setModel] = useState(null);
   const [tool, setTool] = useState("auto");
   const bodyRef = useRef(null);
+  const inputRef = useRef(null);
 
   // Ask Ollama once on mount. A false `ok` disables the box and says why — the
   // rest of the app keeps working, which is the point of the check.
@@ -187,6 +193,29 @@ export default function ChatPanel({
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
   }, [transcript, busy]);
 
+  // **Grow the composer with its content, capped at `MAX_INPUT_LINES`.** A textarea
+  // ignores `rows` once its content overflows; it scrolls inside whatever height it has.
+  // Only `scrollHeight` knows how tall the text *wants* to be, so each keystroke resets
+  // the height to `auto`, reads that, and clamps it. Past the cap the text scrolls and
+  // `.chat-body` stops shrinking — the message list is `flex: 1; min-height: 0`.
+  //
+  // `useLayoutEffect`, not `useEffect`: measuring before paint avoids a one-frame flash
+  // at the old height. The cap is `line-height * MAX_INPUT_LINES` plus vertical padding
+  // and borders, all read from computed style so zoom and font scaling are respected.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const style = window.getComputedStyle(el);
+    const lineHeight = parseFloat(style.lineHeight) || 0;
+    const paddingY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const borderY =
+      (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
+    const max = lineHeight * MAX_INPUT_LINES + paddingY + borderY;
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, [input]);
+
   const send = useCallback(async () => {
     const text = input.trim();
     if (!text || busy) return;
@@ -223,11 +252,17 @@ export default function ChatPanel({
         onActivity?.({
           source: "chat",
           text: `${call.name}(${JSON.stringify(call.args || {})})`,
+          tool: call.name,
         });
       }
       onActivity?.({
         source: "chat",
-        text: `reply · ${(result.tool_calls || []).length} tool call(s)`,
+        // **The reply row names the tool(s) too.** "reply · 1 tool call(s)" made the
+        // reader open the details to learn what ran; the name is the one fact wanted.
+        text: `reply · ${(result.tool_calls || []).length
+          ? result.tool_calls.map((c) => c.name).join(", ")
+          : "no tool"}`,
+        tool: result.tool_calls?.[0]?.name,
         ms: performance.now() - started,
       });
 
@@ -463,6 +498,7 @@ export default function ChatPanel({
 
       <div className="chat-input">
         <textarea
+          ref={inputRef}
           rows={1}
           placeholder={disabled ? "Ollama is offline" : "Ask…"}
           value={input}
@@ -528,26 +564,46 @@ function rowsOf(call) {
 /**
  * The node a result row opens, in the shape `ResultRow.handle()` pushes.
  *
- * **Duplicated from `Viewer.jsx` on purpose** — it is the same three-way decision (a
- * Thread row, a message in a thread, a bare message), and it has to be made here before
- * the click that would otherwise make it. The alternative was exporting it from a
- * component file, which would put a rendering module on the data path.
+ * **Duplicated from `Viewer.jsx` on purpose** — it is the same four-way decision (a
+ * Thread row, a message in a thread, a person/entity row, a bare message), and it has
+ * to be made here before the click that would otherwise make it. The alternative was
+ * exporting it from a component file, which would put a rendering module on the data
+ * path.
+ *
+ * **The person/entity branch mirrors `chat.py::_node_for`.** A Correspondent row has
+ * a `key` but no `thread_key`; without this branch it fell through to Message and the
+ * pane reported "no message with key 'person:…'" — measured 2026-12-04 on the
+ * `Brandon Steinhart` turn.
  *
  * Returns `null` for a row with no identity, so a `{count: 3}` never opens a blank pane.
  */
+const ENTITY_NODE_TYPES = new Set([
+  "Correspondent", "Person", "Place", "Organization", "Product",
+]);
+
 function openableNode(row) {
   if (!row) return null;
   const platform = row.platform || "";
   const threadKey =
     row.thread_key ||
     (row.platform && row.chat_id ? `${row.platform}:${row.chat_id}` : null);
+  const key = row.key || row.id || "";
 
   if (row.kind === "thread" || row.type === "Thread") {
     return {
       kind: "node",
       nodeType: "Thread",
-      id: row.key || row.id,
-      label: row.label || row.title || row.key,
+      id: key,
+      label: row.label || row.title || key,
+      platform,
+    };
+  }
+  if (ENTITY_NODE_TYPES.has(row.type) || (!threadKey && key.startsWith("person:"))) {
+    return {
+      kind: "node",
+      nodeType: row.type || "Correspondent",
+      id: key,
+      label: row.label || row.title || key,
       platform,
     };
   }

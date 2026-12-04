@@ -277,6 +277,20 @@ def test_the_prompt_stays_small():
     assert len(chat_module.SYSTEM_PROMPT) <= chat_module.PROMPT_BUDGET
 
 
+def test_the_show_instruction_names_the_user_named_row_case():
+    """**Measured 2026-12-04, the Brenda turn.** The user said "show Brenda" and the model
+    refused: `SHOW_INSTRUCTION` said "omit it if several results are equally relevant",
+    and five rows matched "refrigerator". But a named row is not one of several equals —
+    it is the user pointing at one. The clause is asserted here because the omit rule
+    must keep its guard for the genuinely-ambiguous case while this case gets through.
+    """
+    instruction = chat_module.SHOW_INSTRUCTION
+    assert "NAMES one row" in instruction
+    assert "even though other rows also matched" in instruction
+    # The omit rule survives — it is the rule for an unnamed query, not a dead letter.
+    assert "several results are equally relevant" in instruction
+
+
 def test_the_prompt_has_no_blank_lines():
     """A paragraph break is for a reader. The model does not need one to parse a rule, and
     each one costs two chars of a budget that is spent on every turn."""
@@ -366,8 +380,8 @@ def test_the_prompt_says_names_are_resolved_not_fuzzy():
 
     **Rewritten 2026-12-02: the rule is now name-vs-key, not "exact, not fuzzy".** The line the
     model actually needs is that a slot takes what the Viewer shows. A key (`organization:abc`)
-    is refused by `query._require_name`, and `ABC Corp` is not a substring of its own key, so a
-    pasted key was a guaranteed 0 rows read as missing data.
+    is refused by `query._require_name`, and a display name is not a substring of its own key, so
+    a pasted key was a guaranteed 0 rows read as missing data.
     """
     prompt = chat_module.SYSTEM_PROMPT.lower()
     assert "never a key" in prompt
@@ -670,6 +684,43 @@ def test_a_message_hit_opens_its_thread():
 
     assert node["id"] == "telegram:1"
     assert node["nodeType"] == "Thread"
+
+
+def test_a_person_row_opens_a_correspondent_not_a_message():
+    """**Measured 2026-12-04, the `Brandon Steinhart` turn.** `search_fulltext` returned
+    a Correspondent row (`key: person:brandon steinhart`, no `thread_key`), the model
+    emitted `SHOW:person:brandon steinhart`, and the old three-way fall-through labelled
+    it a Message — the pane fetched it as a message and reported "no message with key",
+    while the four openable rows never reached the Viewer.
+    """
+    rows = [{"name": "search_fulltext", "result": {"hits": [
+        {"key": "person:brandon steinhart", "type": "Correspondent",
+         "label": "Brandon Steinhart", "platform": "email"},
+        {"key": "linkedin:li_f828", "thread_key": "linkedin:li_f828",
+         "type": "Thread", "label": "brandon steinhart", "platform": "linkedin"},
+    ]}}]
+
+    node = chat_module._shown_node("SHOW:person:brandon steinhart", rows, True)
+
+    assert node is not None
+    assert node["nodeType"] == "Correspondent"
+    assert node["id"] == "person:brandon steinhart"
+
+
+def test_a_person_shaped_key_falls_through_to_the_pane_as_a_correspondent():
+    """The shape-only path: a `person:` key with no matching row is still a
+    Correspondent, never a Message. The entity prefixes route the same way."""
+    cases = [
+        ("person:brandon steinhart", "Correspondent"),
+        ("product:panel patch", "Product"),
+        ("place:biscuit", "Place"),
+        ("organization:abc corp", "Organization"),
+    ]
+    for key, node_type in cases:
+        node = chat_module._shown_node(f"SHOW:{key}", [], True)
+        assert node is not None, key
+        assert node["nodeType"] == node_type, key
+        assert node["id"] == key
 
 
 def test_the_instruction_is_sent_to_every_model():

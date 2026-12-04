@@ -35,16 +35,19 @@ def test_template_ids_are_unique():
     assert len(ids) == len(set(ids))
 
 
-def test_the_map_is_seven():
-    """**20 → 6 → 7.** The six demo shapes (`SCRATCH-template-scheme` §7), plus
+def test_the_map_is_eight():
+    """**20 → 6 → 7 → 8.** The six demo shapes (`SCRATCH-template-scheme` §7), plus
     `bridged_threads_h` (§9) — the one template that proves a two-hop join no single-index
-    search can do. The count is asserted so a re-add is a decision made in a test, not a drift.
+    search can do — plus `entity_neighbours` (2026-12-04): "which product is 2 hops from
+    ABC Corp?" had no template, and the model answered from `search_vector` rows that rank
+    messages, not relationships. The count is asserted so a re-add is a decision made in a
+    test, not a drift.
     """
-    assert len(tpl.TEMPLATES) == 7
+    assert len(tpl.TEMPLATES) == 8
     assert set(tpl.TEMPLATE_BY_ID) == {
         "who_topic_h", "entity_topic_h", "messages_topic_h",
         "merged_people", "entity_alongside", "silent_people",
-        "bridged_threads_h",
+        "bridged_threads_h", "entity_neighbours",
     }
     # The retired ids must not linger — a stale id is a bench label that can never pass.
     for gone in (
@@ -382,6 +385,36 @@ def test_min_platforms_below_one_is_refused():
         with pytest.raises(Exception) as caught:
             query.run_cypher_template("merged_people", {"min_platforms": bad})
         assert "2 or more" in str(caught.value) or "platforms" in str(caught.value)
+
+
+# ------------------------------------------------------------------ entity_neighbours
+
+def test_entity_neighbours_finds_products_sharing_threads(store):
+    """**Measured 2026-12-04, the ABC Corp turn.** "Which product is 2 hops from ABC Corp?"
+    had no template: the model (not cypher-capable) spent its round on `search_vector`,
+    which ranks *messages*, and answered from nothing. The relationship the user was
+    pointing at is structural — two entities whose threads overlap — and only Cypher
+    walks it. On the fixture store the measured pair is Kensington (Place, in both
+    messages) and Grafana (Product, in the invoice message).
+    """
+    result = query.run_cypher_template("entity_neighbours", {"entity": "Kensington"})
+    rows = result["rows"]
+    assert isinstance(rows, list)
+    assert any("Grafana" in str(r.get("entity")) for r in rows), rows
+    for row in rows:
+        assert row.get("entity")
+        assert row.get("key")
+        assert row.get("kind") in ("Place", "Organization", "Product")
+        assert row.get("shared") >= 1
+        assert row.get("threads") >= 1
+
+
+def test_entity_neighbours_never_returns_the_anchor_itself(store):
+    """`other <> anchor` is the self-match guard — without it the top row is always the
+    thing you asked about, ranked first by its own mentions."""
+    result = query.run_cypher_template("entity_neighbours", {"entity": "Kensington"})
+    for row in result["rows"]:
+        assert "kensington" not in str(row.get("entity", "")).lower(), row
 
 
 # ------------------------------------------------------------------ hybrid

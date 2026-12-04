@@ -461,8 +461,8 @@ def test_empty_pieces_between_tags_are_dropped():
 
 
 def test_no_span_ever_contains_markup():
-    """Before fragmentation the ruler matched across a tag and minted `abc corp?<br>`."""
-    body = "did the ABC Corp?<br>Hugging Face keeps falling over."
+    """Before fragmentation the ruler matched across a tag and minted `boeing co?<br>`."""
+    body = "did the Boeing Co?<br>Hugging Face keeps falling over."
     mentions = extract.extract([("k1", "messenger", body)])
     assert mentions, "the body names two entities; an empty list means the split failed"
     for mention in mentions:

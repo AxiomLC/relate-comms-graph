@@ -127,7 +127,7 @@ the property rules, the locked thread-title format) and the 22-tool registry wit
 bindings.
 
 That file is the one to read before writing a query or adding a tool. This one covers the
-pipeline that fills the store.
+pipeline that fills the store. The registry is 23 tools.
 
 ## 4. Body-entity extraction
 
@@ -559,12 +559,15 @@ The owner copies one into their client config, which passes it as `RELATE_MCP_KE
 | Key presented | Result |
 |---|---|
 | none | **refuses to start** |
-| `read_key` | 18 tools — **full read, zero write** |
-| `write_key` | 25 tools — read + write |
+| `read_key` | 19 tools — **full read, zero write** |
+| `write_key` | 26 tools — read + write |
 
 **`read_key` is full read, not limited access.** It grants every read tool including
-`run_cypher`, so an agent can query every message body, sender, entity and timestamp in the
-graph. "18 tools" is not a restriction on *content* — it is a restriction on *writing*. The
+`run_cypher` and `embed_query` — the `$v` factory that lets an agent bind a query vector
+into its own hybrid Cypher (`Cypher-hybrid-bug.md` documents why that took a tool of its
+own). So an agent can query every message body, sender, entity and timestamp in the
+graph, by words or by meaning. "19 tools" is not a restriction on *content* — it is a
+restriction on *writing*. The
 write half it withholds is exactly `CREATE` / `MERGE` / `SET` / `REMOVE` / `DELETE` /
 `DETACH DELETE` / `DROP`, plus `ingest`, `embed_messages`, `flush_embeddings`,
 `truncate_store`, `prune_spool` and `delete_spool`.
@@ -631,7 +634,7 @@ current.
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, per-platform export steps, chat model, MCP keys, weekly refresh, porting off Relate |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | this file — the pipeline, the modules, the invariants |
-| [`SEARCH.md`](SEARCH.md) | the store's data model, the 22-tool registry, the seven templates, the vector gate |
+| [`SEARCH.md`](SEARCH.md) | the store's data model, the 23-tool registry, the seven templates, the vector gate |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 
 **Adjacent, current:** [`sample_writer/README.md`](sample_writer/README.md) (every knob and

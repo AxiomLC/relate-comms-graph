@@ -46,7 +46,7 @@ def _message(thread: Thread, world: World, is_owner: bool, body: str, index: int
     # used. The address stays derived from the structural name, so the mailbox of a
     # person does not change when their display name does.
     label = person.label("email")
-    address = person.email_for("abccorp.example" if person.org else None)
+    address = person.email_for("boeingco.example" if person.org else None)
     msg = EmailMessage()
     if is_owner:
         msg["From"] = f"{world.owner} <{OWNER_ADDRESS}>"

@@ -125,7 +125,12 @@ export default function Viewer({
       {entry?.kind === "node" && entry.nodeType === "Message" && (
         <MessageView entry={entry} onOpen={onOpen} />
       )}
-      {entry?.kind === "node" && ENTITY_TYPES.has(entry.nodeType) && (
+      {/* `Correspondent` IS in `ENTITY_TYPES` — but for `ResultRow`'s routing, not for
+          here. The node Viewer has a dedicated `CorrespondentView`, and letting both
+          branches match rendered TWO stacked panes: the threads list, then an
+          EntityView whose rows are always empty ("No threads mention this
+          correspondent.") under a second set of header pills. */}
+      {entry?.kind === "node" && ENTITY_TYPES.has(entry.nodeType) && entry.nodeType !== "Correspondent" && (
         <EntityView
           entry={entry}
           onOpen={onOpen}
@@ -312,15 +317,32 @@ function ResultRow({ row, onOpen, onHalo, onFocus }) {
     ? Math.round(row.score * 100)
     : null;
 
+  // **The meta names who the conversation is WITH, not who typed it.** When the owner
+  // sent the message, `sender_name` is a placeholder (account name, a bare phone
+  // number, empty) and the row read "you · you" — measured 2026-12-04 on the Nando
+  // sauce turns. The server resolves each hit's thread correspondents into
+  // `thread_corr` (`_message_context`), and that is the name a user recognises;
+  // `sender_name` is the fallback for an old result without it, and `is_self` shows
+  // once, as the plain fact "you sent this".
+  const corr = (row.thread_corr || []).join(", ");
+  const who = corr || row.sender_name || "";
+
   return (
     <button className="result-row" onClick={handle}>
       <div className="result-snippet">{snippet}</div>
       <div className="result-meta">
         {match != null && <span className="result-match">{match}% match</span>}
         {match != null ? " · " : ""}
-        {platformLabel(platform)}
+        {/* **A merged row spans platforms, it does not have one.** `platform_count`
+            comes from `_project_template_row` for template rows whose only platform
+            data is the `platforms` list; rendering `platformLabel("")` read as
+            "unknown" — measured 2026-12-04 on the `who_topic_h`("refrigerator") rows,
+            where every merged Correspondent showed a blank. */}
+        {row.platform_count > 1
+          ? `${row.platform_count} platforms`
+          : platformLabel(platform)}
         {row.ts_utc ? ` · ${formatDateTime(row.ts_utc)}` : ""}
-        {row.sender_name ? ` · ${row.sender_name}` : ""}
+        {who ? ` · ${who}` : ""}
         {row.is_self ? " · you" : ""}
       </div>
     </button>
@@ -760,23 +782,18 @@ function CorrespondentView({ entry, onOpen, onHalo, onFocus }) {
         <h1 className="viewer-title">{entry.label}</h1>
         <div className="viewer-sub">
           <span className="pill kind">Correspondent</span>
-          {/* One pill per platform the node spans, each in its own colour.
+          {/* One platform line, like Thread/Entity/Message.
 
-              **Not `entry.platform`.** That is the single string used by the source
-              filter (first platform by date), so a node on four platforms rendered one
-              pill and looked identical to a one-platform node — the bug this fixes.
-              `entry.platforms` is the full list the API already returns; the fallback
-              covers a node written before the list existed. */}
-          {platformsOf(entry).map((platform) => (
-            <span
-              key={platform}
-              className="pill platform"
-              style={{ color: platformColor(platform) }}
-              title={`Seen on ${platformLabel(platform)}`}
-            >
-              {platformLabel(platform)}
+              This used to render one pill per entry in `platforms`, on top of each
+              thread row's own `· Platform` meta — so a merged or graph-opened
+              Correspondent showed the platform twice. The single string matches the
+              other node kinds: the header states the platform once, the rows carry
+              their own. */}
+          {entry.platform && (
+            <span className="pill platform" style={{ color: platformColor(entry.platform) }}>
+              {platformLabel(entry.platform)}
             </span>
-          ))}
+          )}
           {entry.merged && <span className="pill merged">Merged</span>}
           {isPlaceholder(entry.label) && <span className="pill">placeholder account</span>}
         </div>
@@ -803,6 +820,7 @@ function CorrespondentView({ entry, onOpen, onHalo, onFocus }) {
             <div className="result-meta">
               {formatCount(row.n)} messages
               {row.last_ts ? ` · last ${formatDate(row.last_ts)}` : ""}
+              {row.platform ? ` · ${platformLabel(row.platform)}` : ""}
             </div>
           </button>
         ))}

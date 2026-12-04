@@ -149,27 +149,28 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 PROMPT_BUDGET = 1900
 
 SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
-THE GRAPH: a search row is always one Message (`node`, `msg`, `thread`, `about`) — cite the
-message, not the thread. It may mention an entity or carry an Attachment.
+THE GRAPH: a search row is one Message (`node`, `msg`, `thread`) — cite the message, not the
+thread. It may mention an entity or carry an Attachment.
 `:Merged` marks a Correspondent or entity (Place/Organization/Product) seen on >1 platform
 (`platforms`); a Thread is never merged. `is_self` = owner.
-USER VOCABULARY — these are DIRECT KEYS for run_cypher_template slots:
+USER VOCABULARY — DIRECT KEYS for run_cypher_template slots:
 "sender"/"who"/"contact"/"correspondent" -> the `person` slot. Chat/conversation -> Thread.
 "company"/"brand"/"place"/"group"/"thing"/"tool"/"possession" -> the `entity` slot.
 "msg"/"text"/"reply"/"email"/"what was said" -> Message, matched by a `topic` slot.
-photo/file/document = Attachment. app/channel = a platform (email, sms, telegram...).
+photo/file = Attachment. app/channel = a platform (email, sms, telegram...).
 WHICH TOOL:
 - app ("how to ___?", settings) = kb, bare for the topic list.
 - who talks about a subject = who_topic_h (`topic`).
 - what brands/places come up about a subject = entity_topic_h (`topic`, `person`).
-- the messages about a subject = messages_topic_h (`topic`).
+- messages about a subject = messages_topic_h (`topic`).
 - people on several platforms = merged_people (`min_platforms`).
 - an entity two people both mention = entity_alongside (`person_a`, `person_b`).
-- who stopped discussing a subject = silent_people (`topic`, `since`).
-- a word you know is IN a message = search_fulltext. Meaning, words unknown = search_vector.
+- what connects to a company/place = entity_neighbours (`entity`).
+- who stopped discussing = silent_people (`topic`, `since`).
+- a word you know is IN a message = search_fulltext. Meaning = search_vector.
 - nothing above fits = say so; do not approximate.
-HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the Viewer;
-do not repeat them in prose.
+HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the
+Viewer; do not repeat them in prose.
 RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, pass each slot as its own argument, do
 not approximate. A slot takes the NAME, never a key. A near miss is resolved; a refusal means
 nothing matches. None fits = say so.
@@ -580,6 +581,8 @@ key copied verbatim from that result's `key` or `thread_key`. It opens that node
 Viewer. It is *in addition to* your answer, never instead of it: always write at least one \
 sentence first. Omit it if several results are equally relevant, or if the answer is a \
 count or a summary."
+    " But if the user NAMES one row, that row is the answer: SHOW its key even though \
+other rows also matched — the other hits are context, not competitors."
 )
 
 # **Either on its own line or at the end of one.** Measured on `qwen3:8b`: after the
@@ -658,6 +661,11 @@ def _node_from_key(key: str) -> dict[str, Any] | None:
     scheme (`platform:chat_id:message_id`), and it is the only thing that can be known
     without a query. A key with no recognised prefix returns `None`, so an invented string
     still cannot open the pane.
+
+    **`person:` opens the Correspondent pane; the entity prefixes open theirs.** Measured
+    2026-12-04: the fall-through used to treat a well-shaped `person:` key as a Message,
+    and the pane reported "no message with key 'person:brandon steinhart'". Entities are
+    keyed `product:`/`place:`/`organization:` by the same writer rule.
     """
     text = (key or "").strip()
     if ":" not in text:
@@ -666,6 +674,12 @@ def _node_from_key(key: str) -> dict[str, Any] | None:
     if head == "person":
         return {
             "kind": "node", "nodeType": "Correspondent",
+            "id": text, "label": text.split(":", 1)[1] or text, "platform": "",
+        }
+    _entity_heads = {"product", "place", "organization"}
+    if head in _entity_heads:
+        return {
+            "kind": "node", "nodeType": head.capitalize(),
             "id": text, "label": text.split(":", 1)[1] or text, "platform": "",
         }
     if head not in _KEY_PLATFORMS:
@@ -683,9 +697,18 @@ def _node_from_key(key: str) -> dict[str, Any] | None:
 def _node_for(row: dict[str, Any]) -> dict[str, Any] | None:
     """The Viewer node a result row opens, mirroring `ResultRow.handle()`.
 
-    Same three-way rule as the client: a Thread row, a message inside a thread, a bare
-    message. Duplicated because the record the server returns must already be the shape
-    the pane expects — the client should not have to re-derive it from a key.
+    Same four-way rule as the client: a Thread row, a message inside a thread, a
+    person or entity row, a bare message. Duplicated because the record the server
+    returns must already be the shape the pane expects — the client should not have to
+    re-derive it from a key.
+
+    **The person/entity branch is measured, not theoretical.** 2026-12-04, the
+    `Brandon Steinhart` turn: `search_fulltext` returned a Correspondent row (`key:
+    person:brandon steinhart`, no `thread_key`), the model emitted
+    `SHOW:person:brandon steinhart`, and the fall-through below labelled it a Message —
+    so the pane fetched `person:brandon steinhart` as a message and reported
+    "no message with key", while the four openable rows it had just been handed never
+    reached the Viewer at all.
     """
     platform = row.get("platform") or ""
     thread_key = row.get("thread_key") or (
@@ -699,6 +722,22 @@ def _node_for(row: dict[str, Any]) -> dict[str, Any] | None:
             "label": row.get("label") or row.get("title") or row.get("key"),
             "platform": platform,
         }
+    # **A person or an entity row opens its own pane, not a Message.** `ENTITY_TYPES`
+    # in the Viewer routes exactly these; the shape both sides agree on is `type`:
+    # Correspondent / Place / Organization / Product. A row with a `person:`-prefixed
+    # key and no explicit type is a Correspondent the query did not label — the key
+    # prefix is the writer's own namespace and cannot lie.
+    row_type = row.get("type")
+    key_text = str(row.get("key") or row.get("id") or "")
+    if row_type in _ENTITY_NODE_TYPES or (
+        not thread_key and key_text.startswith("person:")
+    ):
+        return {
+            "kind": "node", "nodeType": row_type or "Correspondent",
+            "id": key_text,
+            "label": row.get("label") or row.get("title") or key_text,
+            "platform": platform,
+        }
     if thread_key:
         return {
             "kind": "node", "nodeType": "Thread", "id": thread_key,
@@ -710,6 +749,14 @@ def _node_for(row: dict[str, Any]) -> dict[str, Any] | None:
             "label": row.get("sender_name") or row["key"], "platform": platform,
         }
     return None
+
+
+# The node types the Viewer routes to `EntityView` — and, since the double-pane fix,
+# `CorrespondentView` for `Correspondent`. Kept as the set of strings a search row's
+# `type` can carry, which is the same list `_name_matches` writes.
+_ENTITY_NODE_TYPES = frozenset(
+    {"Correspondent", "Person", "Place", "Organization", "Product"}
+)
 
 
 def _strip_show(reply: str) -> str:
@@ -955,13 +1002,31 @@ def _project_row(row: Any) -> Any:
         return row
 
     if row.get("node") == "Message" or row.get("match") == "body":
+        corr = row.get("thread_corr") or []
+        if not corr:
+            # **Template message rows name the thread in `thread`/`thread_title` and the
+            # sender in `sender`** (aliases the search tools never emit), so both spellings
+            # are read here — otherwise a template message row feeds no identity at all.
+            for source in ("thread_corr", "correspondents"):
+                value = row.get(source)
+                if value:
+                    corr = value if isinstance(value, list) else [value]
+                    break
         out = {
             "node": "Message",
             "thread": row.get("in_thread") or row.get("thread_title"),
             # The Viewer opens `thread_key`; a model quoting a message needs the message key,
             # which is the only way a later `message_view` call can name it.
             "msg": row.get("key"),
+            # **`with` is who the conversation is with.** The owner's own messages carry a
+            # placeholder `sender_name` (an account name, a bare phone number) and read
+            # as a wrong person; measured 2026-12-04 on the Nando sauce turns, where the
+            # model concluded "Chad Greer is not among the senders" partly because the
+            # fed rows named placeholder senders. The thread's correspondents are the
+            # identity a user (and the reply) should name.
+            "with": corr,
             "from": row.get("sender_name") or ("me" if row.get("is_self") else "them"),
+            "is_self": bool(row.get("is_self")),
         }
         if row.get("ts_utc"):
             out["at"] = str(row["ts_utc"])[:16]

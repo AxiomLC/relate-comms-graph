@@ -72,6 +72,7 @@ from __future__ import annotations
 import inspect
 import os
 import re
+import time
 import types
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -254,8 +255,6 @@ def _connect(*, read_only: bool = True) -> Any:
         raise ToolError(
             f"no store at {path}; run `python -m relate_comms ingest` first"
         )
-
-    import time
 
     import relate
 
@@ -1279,7 +1278,7 @@ def _name_matches(conn: Any, needle: str, params: dict[str, Any]) -> list[dict[s
 
 
 def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
-    """`{message_key: {chat_id, message_id, replied_to, mentions}}` for a batch of hits.
+    """`{message_key: {chat_id, message_id, replied_to, mentions, thread_corr}}` for a batch of hits.
 
     **Why this is one extra query and not more columns on the search.** The two search modes
     already agree on row shape, and adding a `MATCH … :MENTIONS` inside a `SEARCH` would turn
@@ -1293,6 +1292,12 @@ def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]
     Without `message_id`, `replied_to` and `mentions` it can only answer "you discussed X with
     Mark" — never *which* message or *what else* was in it. Message is the load-bearing node in
     this graph; this is how the model finds out.
+
+    **`thread_corr` is the who, for both surfaces.** The user's ask (2026-12-04): the
+    result-row meta must name the correspondent the thread is with — including when the
+    owner sent the message, where `sender_name` is a placeholder and the row read
+    "you · you". Edge direction matters: `(Thread)-[:WITH]->(Correspondent)`, the writer's
+    direction; the reverse returns zero rows and raises nothing.
 
     Best-effort: a key the graph cannot resolve silently gets `{}`, so a stale hit never turns a
     search into a failure.
@@ -1309,6 +1314,19 @@ def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]
         "       collect(DISTINCT e.display_name) AS mentions",
         {"keys": list(keys)},
     )
+    # **Who the conversation is with, for the result-row meta.** A message hit carries
+    # `sender_name`, but when the owner sent it that name is a placeholder (account name,
+    # a bare phone number, empty) and the row read "you · you"; and even for a real
+    # sender, the person a user recognises is the thread's *other party*. Resolved here
+    # in the same batched pass — `(Thread)-[:WITH]->(Correspondent)` is the writer's edge.
+    corr_rows = _fetch(
+        conn,
+        "UNWIND $keys AS k MATCH (m:Message {key: k})-[:IN]->(t:Thread) "
+        "OPTIONAL MATCH (t)-[:WITH]->(c:Correspondent) "
+        "RETURN k AS key, collect(DISTINCT c.display_name) AS corr",
+        {"keys": list(keys)},
+    )
+    corr_by_key = {row["key"]: row["corr"] for row in corr_rows}
     return {
         row["key"]: {
             # `in_thread` is what makes a row identifiable as a *message in* a conversation, and
@@ -1319,6 +1337,7 @@ def _message_context(conn: Any, keys: Sequence[str]) -> dict[str, dict[str, Any]
             "message_id": row.get("message_id"),
             "replied_to": row.get("replied_to"),
             "mentions": [m for m in (row.get("mentions") or []) if m],
+            "thread_corr": [c for c in (corr_by_key.get(row["key"]) or []) if c],
         }
         for row in rows
         if row.get("key")
@@ -1416,7 +1435,11 @@ def _cypher_sections(rows: Sequence[dict[str, Any]]) -> dict[str, list[dict[str,
 def search_fulltext(
     query: str,
     *,
-    limit: int = 20,
+    # **Default 10, not 20.** A chat turn feeds its rows back to the model, and every
+    # extra row costs context budget (`MAX_TOOL_CHARS`) — ten is what a projected
+    # result actually ships. The schema advertises this default, so a model that
+    # omits `limit` gets the same number the Viewer shows.
+    limit: int = 10,
     platform: str | None = None,
 ) -> dict[str, Any]:
     """Exact words: BM25 over bodies, substring over names. For a word the user typed.
@@ -1647,6 +1670,55 @@ def _embed(texts: Sequence[str]) -> list[list[float]]:
         chunk = list(texts[start:start + EMBED_BATCH])
         out.extend(_embed_chunk(host, models.EMBED_MODEL, chunk))
     return out
+
+
+def embed_query(text: str) -> dict[str, Any]:
+    """Embed one term or phrase: words in, the query vector out.
+
+    **This is the `$v` factory for hand-written hybrid Cypher.** Relate has no
+    `embed()` function in Cypher, so a vector leg's query vector must be produced
+    outside the statement and bound as a parameter — exactly what the template runner
+    does internally (`query.py` binds `$vec` from the `topic` slot before running the
+    query) and what `tools/hybrid_demo.py` demonstrates end-to-end. Until now that
+    helper was private (`_embed`), so an agent with `run_cypher` could write a hybrid
+    statement and then had no way to produce the vector it needs. The flow is:
+
+        embed_query("European travel")  ->  [768 floats]
+
+    then bind that list as the `$v` parameter of a
+    `SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT k)` leg.
+
+    **One text, one vector** — it is a query-side helper, not a batch embedder; the
+    store-side pass is `embed_messages`. The returned vector is a plain list of floats;
+    the dimension is the embed model's own (`EMBED_DIMENSIONS`), reported alongside so
+    a caller can assert before binding rather than getting a silent empty result from
+    the index.
+    """
+    import httpx
+
+    from . import models
+
+    needle = str(text or "").strip()
+    if not needle:
+        raise ToolError("text is required")
+    host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+    started = time.perf_counter()
+    vector = _embed([needle])[0]
+    return {
+        "text": needle,
+        "model": models.EMBED_MODEL,
+        "dimensions": len(vector),
+        # Rounded to 4 dp: a vector at full float precision is ~15,000 chars of JSON
+        # that only the statement runner reads — rounding is invisible to cosine
+        # ranking and keeps the tool result readable in a trace.
+        "vector": [round(component, 4) for component in vector],
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+        "host": host,
+        "usage": (
+            "bind as $v for SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT k); "
+            "see tools/hybrid_demo.py for the fused statement"
+        ),
+    }
 
 
 def _embed_chunk(host: str, model: str, chunk: list[str]) -> list[list[float]]:
@@ -2271,7 +2343,10 @@ MSG_CAP = 10
 def search_vector(
     query: str,
     *,
-    limit: int = 20,
+    # **Default 10, matching `search_fulltext`.** Same reason: the chat feeds its
+    # rows back to the model, and `MSG_CAP` already caps the message section at ten,
+    # so a bigger `limit` buys nothing but context cost.
+    limit: int = 10,
     platform: str | None = None,
 ) -> dict[str, Any]:
     """Meaning: nearest-message vector search when the exact words are unknown.
@@ -2617,6 +2692,16 @@ def run_cypher(
     all return zero rows, so a typo is indistinguishable from a genuinely empty result.
     Read `kb("graph-schema")` before writing Cypher.
 
+    **STRATEGY — when in doubt, decompose; always when a result surprises you.** Start
+    narrow: find the node by name and return its `key` plus a property or two to confirm
+    identity. Then inspect its real neighborhood — `MATCH (n)-[r]-(m) RETURN type(r),
+    labels(m), count(*)` — then fan out one hop at a time. Several small, readable
+    queries cost almost nothing and turn an empty result from "no data" into "wrong
+    path": a 0 you did not expect is a wrong hop count, direction or relationship type
+    far more often than it is missing data. The exception is a traversal shape you have
+    already validated — a single fused hybrid statement is the point of this store; do
+    not decompose it out of caution.
+
     **Hybrid — two indexes, one statement.** `Message` has `msg_body` (full-text) and
     `msg_emb` (vector). Also available: `corr_profile_emb`, `thread_profile_emb`,
     `place_profile_emb`, `org_profile_emb`, `product_profile_emb`. Fuse any number of
@@ -2684,6 +2769,14 @@ def run_cypher(
     `body`. There is no `name` property and no `:Person` label — the other party is a
     `:Correspondent` keyed `person:<name>`. `platforms` is the list, `platform` is one
     string.
+
+    "**A vector leg's `$v` comes from the `embed_query` tool** — words in, vector out. "
+    "There is no `embed()` function in Cypher and nothing here embeds for you; a bare "
+    "list bound to `$v` without a real embedding returns an empty result with no error. "
+    "`tools/hybrid_demo.py` is the working fused statement.\n"
+    "**0 rows on a shape you have not validated means check the traversal — hop count, "
+    "direction, relationship type — not that the data is missing.**",
+)
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2715,6 +2808,12 @@ def run_cypher(
 
     truncated = len(rows) > limit
     shown = rows[:limit]
+    # **`count` is what the query matched; `returned` is what this result carries.**
+    # The template runner (`query.py`) appends a "top N of M" note by testing
+    # `count > len(rows)` — which only means something if `count` is the matched total,
+    # not the returned size. `count` was `min(len(rows), limit)` (i.e. always
+    # `len(rows)` in practice), which made that test impossible; the two numbers are now
+    # separate fields and each reader picks the one it means.
     result: dict[str, Any] = {
         "query": text,
         "params": params or {},
@@ -2725,7 +2824,8 @@ def run_cypher(
         # by *identity*, not by a `match` field: see `_cypher_sections`.
         "rows": shown,
         "sections": _cypher_sections(shown),
-        "count": min(len(rows), limit),
+        "count": len(rows),
+        "returned": min(len(rows), limit),
         "limit": limit,
         "truncated": truncated,
     }
@@ -3096,6 +3196,13 @@ def _register_all() -> None:
         (search_messages, Access.READ),
         (search_fulltext, Access.READ),
         (search_vector, Access.READ),
+        # **The `$v` factory for hand-written hybrid Cypher.** Read-only: it calls the
+        # local embed model and returns numbers, touching no store state. Registered
+        # 2026-12-04 — the MCP-surface gap `Cypher-hybrid-bug.md` documents: an agent
+        # with `run_cypher` had no way to produce the query vector its own vector leg
+        # needs, because `tools._embed` was private. See `embed_query`'s docstring for
+        # the flow and `tools/hybrid_demo.py` for the reference statement.
+        (embed_query, Access.READ),
         (embed_status, Access.READ),
         (embed_messages, Access.WRITE),
         # **Registered 2026-12-02.** It existed and was reachable only from Python: no tool, no

@@ -67,6 +67,18 @@ export function ActivityLog({ entries, onClear }) {
           <div className="activity-rows">
             {entries.map((entry) => (
               <div key={entry.id} className={`activity-row ${entry.status || ""}`}>
+                {/* **HH:MM, the app's own clock.** `entry.at` is set by `useActivity` at
+                    push time; rendering here rather than at push means a row keeps one
+                    clock and survives the ISO-vs-local question at exactly one place.
+                    The store keys on UTC but this overlay is a glance, so local time is
+                    the honest label for "when did that just happen". */}
+                <span className="activity-time">
+                  {entry.at instanceof Date
+                    ? entry.at.toLocaleTimeString([], {
+                        hour: "2-digit", minute: "2-digit", hour12: false,
+                      })
+                    : ""}
+                </span>
                 <span className={`activity-src ${entry.source}`}>{entry.source}</span>
                 <span className="activity-text">{entry.text}</span>
                 {entry.ms != null && (

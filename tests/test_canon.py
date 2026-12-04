@@ -144,10 +144,12 @@ def test_a_different_person_is_not_the_owner():
 
 # --------------------------------------------------------------------- organization
 
-@pytest.mark.parametrize("raw", ["ABC Corp", "ABC Corporation", "ABC Corp.", "abc corp",
-                                 "ABC Corp, Inc."])
+@pytest.mark.parametrize("raw", ["Boeing Co", "Boeing Corporation", "Boeing Co.",
+                                 "boeing co", "Boeing Co, Inc.", "Boeing"])
 def test_legal_forms_collapse(raw):
-    assert canon.canonical(raw, kind="organization").key == "abc"
+    # The sample world's fixed org is `Boeing Co`; every legal-form spelling — and the
+    # bare brand, which `Boeing` alone also is — must fold to one key.
+    assert canon.canonical(raw, kind="organization").key == "boeing"
 
 
 @pytest.mark.parametrize("raw", ["Northwind & Co", "Northwind and Co", "Northwind Co"])
@@ -160,10 +162,10 @@ def test_a_legal_suffix_alone_is_not_an_organisation():
 
 
 def test_different_organisations_stay_apart():
-    # `Holdings` is a legal form, so it is stripped like `Corp` — both are `abc`.
+    # `Holdings` is a legal form, so it is stripped like `Co` — both are `boeing`.
     # Two genuinely different companies differ in their *name*, not their suffix.
-    assert (canon.canonical("ABC Corp", kind="organization").key
-            != canon.canonical("ABC Logistics", kind="organization").key)
+    assert (canon.canonical("Boeing Co", kind="organization").key
+            != canon.canonical("Boeing Logistics", kind="organization").key)
 
 
 # ----------------------------------------------------------------------------- place
@@ -273,7 +275,7 @@ def test_placeholders_are_excluded_from_candidates():
 # ------------------------------------------------------------------------ invariants
 
 def test_canonical_is_idempotent():
-    for raw, kind in [("Alex Morgan", "person"), ("ABC Corp, Inc.", "organization"),
+    for raw, kind in [("Alex Morgan", "person"), ("Boeing Co, Inc.", "organization"),
                       ("New York, NY", "place"), ("Coca-Cola", "product")]:
         once = canon.canonical(raw, kind=kind).key
         assert canon.canonical(once, kind=kind).key == once

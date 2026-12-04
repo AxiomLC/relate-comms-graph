@@ -57,7 +57,7 @@ guessed key returns 0 rows and raises nothing — indistinguishable from missing
 
 ## 2. The tool registry — one surface, three ways in
 
-**22 tools**, defined once in `relate_comms/tools.py` and reached from the UI, the chat, and
+**23 tools**, defined once in `relate_comms/tools.py` and reached from the UI, the chat, and
 MCP. Each carries an access level, and the surface enforces it.
 
 | access | tools |

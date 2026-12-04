@@ -695,7 +695,8 @@ textarea::placeholder {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  background: rgb(5 7 10 / 0.82);
+  /* Owner ask 2026-12-04: 20% more transparent than the original 0.82. */
+  background: rgb(5 7 10 / 0.66);
   border: 1px solid var(--hairline-strong);
   border-radius: 999px;
   padding: 3px 10px;
@@ -735,7 +736,8 @@ textarea::placeholder {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px 8px;
-  background: rgb(5 7 10 / 0.82);
+  /* Owner ask 2026-12-04: 20% more transparent than the original 0.82. */
+  background: rgb(5 7 10 / 0.66);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   backdrop-filter: blur(6px);
@@ -757,6 +759,16 @@ textarea::placeholder {
 
 .activity-row.error .activity-text {
   color: var(--orange-text, #d97a2b);
+}
+
+.activity-time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 9px;
+  padding-top: 1px;
+  min-width: 34px;
+  text-align: right;
 }
 
 .activity-src {
@@ -833,7 +845,8 @@ textarea::placeholder {
   gap: 4px;
   font-size: 10.5px;
   color: var(--muted);
-  background: rgb(5 7 10 / 0.6);
+  /* Owner ask 2026-12-04: 30% more transparent than the original 0.6. */
+  background: rgb(5 7 10 / 0.42);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   padding: 7px 9px;
@@ -1269,8 +1282,11 @@ textarea::placeholder {
   flex: 1;
   resize: none;
   min-height: 34px;
-  max-height: 120px;
+  /* Height is set in JS from line-height (see `MAX_INPUT_LINES` in ChatPanel.jsx), so the
+     4-line cap tracks browser zoom and font scaling. A pixel `max-height` here would
+     fight that; the JS clamps and then scrolls. */
   line-height: 1.4;
+  overflow-y: hidden;
 }
 
 /* ------------------------------------------------------------------ modal */

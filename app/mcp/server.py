@@ -54,6 +54,10 @@ _READ_TOOLS = (
     "search_messages",
     "search_fulltext",
     "search_vector",
+    # **The `$v` factory** — words in, the query vector out, so an agent can bind `$v`
+    # in its own hybrid Cypher (`Cypher-hybrid-bug.md`'s blocker). Read-only: it calls
+    # the local embed model and returns numbers, touching no store state.
+    "embed_query",
     "embed_status",
     "screen_body",
     "message_view",

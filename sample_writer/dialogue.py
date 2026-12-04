@@ -243,7 +243,7 @@ CLOSERS = [
 WHEN = ["tonight", "tomorrow", "Saturday", "Monday", "next week", "the weekend", "this afternoon"]
 SMALLTALK = [
     "how's the dog?", "still playing baseball?", "how's Mary Jones doing?",
-    "any news on the ABC Corp thing?", "how are the kids?",
+    "any news on the Boeing Co thing?", "how are the kids?",
 ]
 MEDIA_BODIES = [
     "<Media omitted>", "\u200eimage omitted", "\u200evideo omitted",

@@ -190,9 +190,11 @@ def test_the_documented_tool_counts_match_the_registry():
     read = len(mcp_server._READ_TOOLS)
     write = len(mcp_server._WRITE_TOOLS)
 
-    assert read == 18, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
+    # 2026-12-04: +1 read for `embed_query` — the `$v` factory for hand-written hybrid
+    # Cypher (`Cypher-hybrid-bug.md`), registered and allowlisted the same day.
+    assert read == 19, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
     assert write == 7, f"write tools = {write}"
-    assert read + write == 25, "write_key grant; update the three docs"
-    assert len(tools.REGISTRY) == 22, (
-        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 22"
+    assert read + write == 26, "write_key grant; update the three docs"
+    assert len(tools.REGISTRY) == 23, (
+        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 23"
     )

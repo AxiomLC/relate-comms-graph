@@ -285,6 +285,40 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "entity_neighbours",
+        "about": "what connects to a company or product",
+        "slots": {"entity": "entity"},
+        # **Covers the structural hop the searches cannot answer.** Measured 2026-12-04:
+        # "which product is 2 hops from ABC Corp?" was asked, the model had no template
+        # for entity-to-entity structure, and `qwen3.5:4b` (not cypher-capable, so no
+        # `run_cypher`) spent its round on `search_vector` calls that rank messages, not
+        # relationships — it answered from nothing. The graph answer is one hop per
+        # message: shared *threads* are the junction, exactly as `bridged_threads_h`
+        # argues — two things the corpus never mentions together have no thread in
+        # common, and a thread in common is the relationship a user is pointing at on
+        # the canvas.
+        #
+        # **The named entity can be any of the three extracted kinds.** A `CONTAINS` over
+        # `display_name` across Place/Organization/Product finds it wherever it lives.
+        # The neighbour rows are the OTHER entities: the shared thread is counted once
+        # per neighbour, ranked by how many messages bind them, and the platforms list
+        # rides along so the Viewer's merged-row rule has something to read.
+        "cypher": (
+            "MATCH (anchor) WHERE (anchor:Place OR anchor:Organization OR anchor:Product) "
+            "AND toLower(anchor.display_name) CONTAINS $entity "
+            "MATCH (anchor)<-[:MENTIONS]-(:Message)-[:IN]->(t:Thread) "
+            "MATCH (t)<-[:IN]-(m:Message)-[:MENTIONS]->(other) "
+            "WHERE (other:Place OR other:Organization OR other:Product) "
+            "AND other <> anchor "
+            "RETURN other.display_name AS entity, other.key AS key, "
+            "       labels(other)[0] AS kind, count(DISTINCT m) AS shared, "
+            "       count(DISTINCT t) AS threads, "
+            "       coalesce(other.platforms, [other.platform]) AS platforms, "
+            "       other.platform AS platform "
+            "ORDER BY shared DESC, threads DESC LIMIT $limit"
+        ),
+    },
+    {
         "id": "bridged_threads_h",
         "about": "chats where a named thing meets a topic",
         "slots": {"entity": "entity", "topic": "text"},
