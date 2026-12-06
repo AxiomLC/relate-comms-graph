@@ -201,9 +201,9 @@ function ResultsView({ entry, onOpen, onHalo, onFocus, onOpenModal }) {
         {needsEmbeds && (
           <button
             style={{ marginTop: 10 }}
-            onClick={() => onOpenModal?.("utilities")}
+            onClick={() => onOpenModal?.("ingest")}
           >
-            Open Utilities
+            Open Ingest
           </button>
         )}
       </div>

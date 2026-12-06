@@ -191,8 +191,9 @@ _PLATFORMS: list[str] | None = None
 def configure_platforms(platforms: Sequence[str] | None) -> None:
     """Restrict every read tool to these platforms. `None` clears the filter.
 
-    This is a **surface** setting, like `write_enabled`: the UI sets it from its
-    Utilities modal and the chat inherits it, so "search only what is on the graph"
+    This is a **surface** setting, like `write_enabled`: the UI sets it from the
+    Utilities sub-modal (Canvas → Utility) and the chat inherits it, so "search only what
+    is on the graph"
     is true rather than aspirational. It is deliberately not a tool argument — a
     model must not be able to widen or narrow what the user is looking at.
 
@@ -386,6 +387,18 @@ def _schema_from_signature(fn: Callable[..., Any]) -> dict[str, Any]:
     for key, prop in overrides.items():
         if key in properties:
             properties[key] = {**properties[key], **prop}
+
+    # **A value list that cannot be resolved at import time.** `kb`'s section ids live in
+    # `kb.py`, which imports this module, so naming them here would be circular. The
+    # callable is invoked on first schema read, which is always after imports finish.
+    enum_source = getattr(fn, "__schema_enum__", None)
+    if callable(enum_source):
+        try:
+            for key, prop in enum_source().items():
+                if key in properties:
+                    properties[key] = {**properties[key], **prop}
+        except Exception:  # noqa: BLE001 - a missing enum is a worse prompt, not an error
+            pass
 
     return {
         "name": fn.__name__,
@@ -1009,7 +1022,7 @@ def search_messages(
 
     `platform` and `thread_key` narrow the search; both are explicit arguments.
     The active **source filter** also applies, so a search can only return what the
-    canvas is drawing — that is the point of the Utilities modal.
+    canvas is drawing — that is the point of the Utilities sub-modal (Canvas → Utility).
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2441,7 +2454,7 @@ def search_vector(
     status = embed_status()
     if status["embedded"] == 0:
         raise ToolError(
-            "vector store empty — run embeds in Utilities, then try again"
+            "vector store empty — run embeds in the Ingest modal, then try again"
         )
 
     vector = _embed([needle])[0]
@@ -2716,6 +2729,9 @@ def evidence_counts() -> dict[str, Any]:
 def kb(section: str | None = None) -> dict[str, Any]:
     """The app itself, and store counts: usage docs, exporting, privacy, how much is stored.
 
+    Call with NO `section` first: that returns the topic index. Then call again with one
+    id from it. Never invent an id — the ids are opaque slugs, not words from the question.
+
     Pass `section=<id>` to read one topic; no section returns the topic index plus stats.
     """
     # Imported here, not at module level: `kb.py` imports `tools` for `evidence_counts`
@@ -2724,6 +2740,65 @@ def kb(section: str | None = None) -> dict[str, Any]:
 
     return kb_module.kb(section)
 
+
+# **The section ids are an enum, so a model cannot invent one.** Measured 2026-12-06 with
+# `tools/kb_bench.py`: offered a free-string `section`, all three local models answered the
+# "call bare first" instruction by guessing a plausible id (`export`, `exporting`) and then
+# never used the index at all — 0/2 correct sections on two plain questions. The ids are
+# opaque slugs, so a guess is never right and the round trip is wasted. The enum is ~150
+# chars and is paid only when `kb` is offered, not per turn.
+#
+# A wrapper rather than a `Literal` in the signature: `kb.py` imports `tools`, so naming the
+# ids at module level would be circular. `kb.py` itself imports only `tools`, not `kb()`, so
+# reading `SECTIONS` inside the wrapper is safe — the same trick `run_cypher_template` uses.
+def _kb_with_schema(section: str | None = None) -> dict[str, Any]:
+    """The app itself, and store counts: usage docs, exporting, privacy, how much is stored.
+
+    Call with NO `section` first: that returns the topic index. Then call again with one
+    id from it — the ids are enumerated in the schema, so never pass a word from the
+    question in their place.
+
+    Pass `section=<id>` to read one topic; no section returns the topic index plus stats.
+    """
+    return kb(section)
+
+
+def _kb_section_ids() -> list[str]:
+    from . import kb as kb_module
+
+    return [entry["id"] for entry in kb_module.SECTIONS]
+
+
+# **The enum is filled in lazily, on the first schema read.** Measured 2026-12-06: resolving
+# it at import time dies with `partially initialized module 'relate_comms.kb'` — `kb.py`
+# imports `tools` at module level, so `SECTIONS` does not exist yet when this file is first
+# executed. `schema` is only read when a tool is described (the chat prompt, MCP listing),
+# which is always after every module has finished importing, so this is a safe place to
+# resolve it and it keeps one source of truth.
+_KB_SCHEMA_OVERRIDE: dict[str, Any] = {
+    "section": {
+        "type": "string",
+        "description": (
+            "Leave empty on the first call to list the topics, then pass one of these ids."
+        ),
+    }
+}
+
+
+def _kb_enum() -> dict[str, Any]:
+    """The override with the real ids filled in. Called by `Tool.schema`."""
+    return {
+        "section": {
+            **_KB_SCHEMA_OVERRIDE["section"],
+            "enum": _kb_section_ids(),
+        }
+    }
+
+
+_kb_with_schema.__schema_override__ = _KB_SCHEMA_OVERRIDE  # type: ignore[attr-defined]
+_kb_with_schema.__schema_enum__ = _kb_enum  # type: ignore[attr-defined]
+_kb_with_schema.__name__ = "kb"
+_kb_with_schema.__qualname__ = "kb"
 
 # Statements that would mutate the store. The connection is opened read-only, so
 # the engine refuses these anyway — this list exists to turn an engine error into
@@ -3285,8 +3360,8 @@ def _register_all() -> None:
         (embed_status, Access.READ),
         (embed_messages, Access.WRITE),
         # **Registered 2026-12-02.** It existed and was reachable only from Python: no tool, no
-        # MCP binding, no UI button. The Utilities Embed button now calls it directly through
-        # the router, and this entry is what lets an MCP write key and any other surface do the
+        # MCP binding, no UI button. The Ingest modal's Embed Ingest button now calls it
+        # through the router, and this entry is what lets an MCP write key and any other surface do the
         # same. Without it, "embed everything" was true only if you had run a script by hand.
         (embed_profiles, Access.WRITE),
         (flush_embeddings, Access.DESTRUCTIVE),
@@ -3294,7 +3369,7 @@ def _register_all() -> None:
         (message_view, Access.READ),
         (types_present, Access.READ),
         (evidence_counts, Access.READ),
-        (kb, Access.READ),
+        (_kb_with_schema, Access.READ),
         # READ, but it takes `write_enabled` so a write statement can be gated by the
         # surface rather than by the regex alone. The guard is a speed bump; the
         # surface's write toggle is the protection.

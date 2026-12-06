@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileUp, Loader2, Upload } from "lucide-react";
 import { uppie } from "uppie";
 
 import { api } from "../../lib/api.js";
+import { formatCount } from "../../lib/format.js";
 import Modal, { Check, TextField } from "./Modal.jsx";
+import GlossaryModal from "./GlossaryModal.jsx";
 
 /**
  * One line describing what is staged, grouped by platform.
@@ -63,7 +65,8 @@ function stagedRoots(items) {
 /**
  * Ingest: one modal, one tab, top to bottom.
  *
- *   ├ Truncate Graph DB ......... Delete Spool ────────────────┤
+ *   ├ Embed now / Stop · Delete embeds ────────────────────────┤
+ *   ├ Truncate Graph DB ───── Delete ────── Delete Spool ──────┤
  *   │ pick one or many files, or paste a path                  │
  *   ├ IMAP ────────────────────────────────────────────────────┤
  *   │ email / password / host / port, saved to ./.env          │
@@ -126,6 +129,98 @@ export default function IngestModal({ onClose, onIngested }) {
   // `uppie` owns the dropzone's listeners, so the callback it calls lives in a ref:
   // the library binds once, while React re-renders with fresh state on every keystroke.
   const dropHandlerRef = useRef(null);
+
+  // --- embeddings ----------------------------------------------------------
+  // Moved here from Utilities: vectors are a step of getting data in, so the button
+  // belongs beside the drop box. Still SEPARATE from Ingest on purpose — measured at
+  // 3-42 msg/s, a large store is hours, and that must not look like a hung ingest.
+  const [embed, setEmbed] = useState(null);
+  const [embedBusy, setEmbedBusy] = useState(false);
+  const [flushBusy, setFlushBusy] = useState(false);
+  const [embedLog, setEmbedLog] = useState([]);
+  const [embedError, setEmbedError] = useState(null);
+  const stopRef = useRef(false);
+  // The `?` beside Truncate. Explains the three controls in user terms; holds no state.
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+
+  const refreshEmbed = useCallback(
+    () =>
+      api
+        .embedStatus()
+        .then((data) => {
+          setEmbed(data);
+          return data;
+        })
+        .catch((err) => {
+          setEmbedError(err.message);
+          return null;
+        }),
+    [],
+  );
+
+  useEffect(() => {
+    refreshEmbed();
+  }, [refreshEmbed]);
+
+  const runEmbed = async () => {
+    stopRef.current = false;
+    setEmbedBusy(true);
+    setEmbedError(null);
+    setEmbedLog(["starting…"]);
+
+    let total = 0;
+    let skipped = 0;
+    try {
+      for (;;) {
+        if (stopRef.current) {
+          setEmbedLog((prev) => [...prev, "stopped by user"]);
+          break;
+        }
+        const result = await api.embed({ limit: 5000, writeEnabled: true });
+        const nodes = result.nodes_embedded || 0;
+        total += (result.embedded || 0) + nodes;
+        skipped += result.skipped || 0;
+        setEmbedLog((prev) => [
+          ...prev,
+          `batch: ${result.embedded} messages · ${nodes} nodes embedded ` +
+            `· ${result.skipped} screened · ${result.remaining + (result.nodes_remaining || 0)} left`,
+        ]);
+        await refreshEmbed();
+        // Both passes must finish before the loop stops: `embedded` is message-only.
+        if (result.done || (!result.embedded && !nodes && !result.skipped)) break;
+      }
+      setEmbedLog((prev) => [
+        ...prev,
+        `done — ${total} embedded, ${skipped} skipped this run`,
+      ]);
+    } catch (err) {
+      setEmbedError(err.message);
+      setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
+    } finally {
+      setEmbedBusy(false);
+      await refreshEmbed();
+    }
+  };
+
+  const runFlush = async () => {
+    setFlushBusy(true);
+    setEmbedError(null);
+    setEmbedLog((prev) => [...prev, "deleting embeddings…"]);
+    try {
+      const result = await api.flushEmbeds({ writeEnabled: true });
+      setEmbedLog((prev) => [
+        ...prev,
+        `deleted — ${result.nodes} nodes kept, ${result.edges} edges kept`,
+        `reclaimed ${result.reclaimed_mb} MB (${result.mb_before} → ${result.mb_after} MB)`,
+      ]);
+      await refreshEmbed();
+    } catch (err) {
+      setEmbedError(err.message);
+      setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
+    } finally {
+      setFlushBusy(false);
+    }
+  };
 
   // --- IMAP ----------------------------------------------------------------
   // **One checkbox, no button.** Ticking it means "read this mailbox as part of this
@@ -625,12 +720,61 @@ export default function IngestModal({ onClose, onIngested }) {
         </>
       }
     >
+      {/* ------------------------------------------------- embeddings (top row) */}
+      {/* Ingest does not build vectors — this is the opt-in pass, and it is first in
+          the modal because an unembedded store means semantic search returns nothing
+          useful. Delete embeds purges vectors alone; the graph is untouched. */}
+      <div
+        style={{
+          padding: "8px 10px",
+          marginBottom: 8,
+          border: "1px solid var(--hairline)",
+          borderRadius: "var(--radius-sm)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button className="ghost" onClick={runEmbed} disabled={embedBusy || flushBusy}>
+            {embedBusy ? (
+              <>
+                <Loader2 size={13} className="spin" /> Embedding…
+              </>
+            ) : (
+              "Embed Ingest"
+            )}
+          </button>
+          {embedBusy && (
+            <button className="ghost" onClick={() => (stopRef.current = true)}>
+              Stop
+            </button>
+          )}
+          <span className="pager-info" style={{ flex: 1, textAlign: "center" }}>
+            {embed
+              ? `${formatCount(embed.embedded)} embedded · ${formatCount(embed.skipped)} screened · ${embed.store_mb} MB`
+              : "reading…"}
+          </span>
+          <button
+            className="ghost"
+            onClick={runFlush}
+            disabled={embedBusy || flushBusy || !embed?.embedded}
+            title="Delete every vector and reclaim the disk. The graph itself is kept."
+          >
+            {flushBusy ? (
+              <>
+                <Loader2 size={13} className="spin" /> Deleting…
+              </>
+            ) : (
+              "Delete Embeds"
+            )}
+          </button>
+        </div>
+        {embedError && <div className="error">{embedError}</div>}
+        {embedLog.length > 0 && (
+          <pre className="embed-log">{embedLog.slice(-8).join("\n")}</pre>
+        )}
+      </div>
+
       {/* ------------------------------------------------- truncate / spool delete */}
-      {/* At the top, because these change what the whole app is looking at. Truncate is
-          left, the spool delete right, on one row: they are the two irreversible
-          actions in this modal and they belong together. No explanatory paragraph —
-          each button names exactly what it deletes, and the second click is where the
-          warning lives. */}
+      {/* Ingest does not build vectors either — see the embed row above. */}
       <div
         style={{
           display: "flex",
@@ -643,44 +787,8 @@ export default function IngestModal({ onClose, onIngested }) {
           borderRadius: "var(--radius-sm)",
         }}
       >
-        {/* ---- left: the graph ---- */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {wipeStep === 0 && (
-            <button className="ghost" onClick={() => setWipeStep(1)} disabled={busy}>
-              Truncate Graph DB
-            </button>
-          )}
-          {wipeStep === 1 && (
-            <>
-              <button className="ghost" onClick={() => setWipeStep(0)} disabled={busy}>
-                Keep it
-              </button>
-              <button onClick={() => setWipeStep(2)} disabled={busy}>
-                Yes, delete
-              </button>
-            </>
-          )}
-          {wipeStep === 2 && (
-            <>
-              <button className="ghost" onClick={() => setWipeStep(0)} disabled={busy}>
-                Cancel
-              </button>
-              {/* No `!writeEnabled` — see `truncate()`. The double confirm is the arming. */}
-              <button onClick={() => truncate()} disabled={busy}>
-                {busy ? <Loader2 size={13} className="spin" /> : null}
-                Delete everything
-              </button>
-            </>
-          )}
-          {wipeResult && wipeStep === 0 && (
-            <span className="pager-info" style={{ color: "var(--orange-text)" }}>
-              graph truncated
-            </span>
-          )}
-        </div>
-
-        {/* ---- right: the exports themselves ---- */}
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {/* ---- left: the spool ---- */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1 }}>
           {spoolStep === 0 && (
             <button className="ghost" onClick={() => setSpoolStep(1)} disabled={busy}>
               Delete Spool
@@ -713,10 +821,85 @@ export default function IngestModal({ onClose, onIngested }) {
             </span>
           )}
         </div>
+
+        {/* ---- centre: spacer, keeps the row balanced ---- */}
+        <div style={{ flex: 1 }} />
+
+        {/* ---- right: the graph, then the glossary ---- */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, flex: 1 }}>
+          {wipeStep === 0 && (
+            <button className="ghost" onClick={() => setWipeStep(1)} disabled={busy}>
+              Truncate Graph DB
+            </button>
+          )}
+          {wipeStep === 1 && (
+            <>
+              <button className="ghost" onClick={() => setWipeStep(0)} disabled={busy}>
+                Keep it
+              </button>
+              <button onClick={() => setWipeStep(2)} disabled={busy}>
+                Yes, delete
+              </button>
+            </>
+          )}
+          {wipeStep === 2 && (
+            <>
+              <button className="ghost" onClick={() => setWipeStep(0)} disabled={busy}>
+                Cancel
+              </button>
+              {/* No `!writeEnabled` — see `truncate()`. The double confirm is the arming. */}
+              <button onClick={() => truncate()} disabled={busy}>
+                {busy ? <Loader2 size={13} className="spin" /> : null}
+                Delete everything
+              </button>
+            </>
+          )}
+          {wipeResult && wipeStep === 0 && (
+            <span className="pager-info" style={{ color: "var(--orange-text)" }}>
+              graph truncated
+            </span>
+          )}
+          <button
+            className="ghost glossary"
+            onClick={() => setGlossaryOpen(true)}
+            title="What Embed, Spool and Truncate each do"
+            aria-label="What these buttons do"
+          >
+            ?
+          </button>
+        </div>
       </div>
 
-      {/* ---------------------------------------------------------- drop box */}
-      {/* The inputs are SIBLINGS of the dropzone, not children. Nested, a click on the
+      {glossaryOpen && <GlossaryModal onClose={() => setGlossaryOpen(false)} />}
+
+      {/* ============================ INGEST ACTION ============================ */}
+      {/* A heavy rule above and a labelled banner, so the thing the modal is FOR is
+          visually separate from the two destructive rows and from the settings below.
+          The panel closes after Save credentials; "How far back" is pre-run settings,
+          not part of the run itself. */}
+      <div
+        style={{
+          borderTop: "2px solid var(--text)",
+          borderBottom: "2px solid var(--text)",
+          padding: "12px 0 14px",
+          margin: "4px 0 18px",
+        }}
+      >
+        <div
+          style={{
+            fontSize: 11,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            fontWeight: 700,
+            marginBottom: 10,
+            color: "var(--text)",
+          }}
+        >
+          Ingest
+        </div>
+
+        {/* ---------------------------------------------------------- drop box */}
+        {/* The inputs are SIBLINGS of the dropzone, not children. Nested, a click on the
           zone opens the dialog, the input's own click bubbles back to the zone, and the
           dialog opens again — which is how a selection could arrive empty. */}
       <input
@@ -932,6 +1115,8 @@ export default function IngestModal({ onClose, onIngested }) {
           deleted from the graph first. Other platforms are untouched.
         </div>
       ) : null}
+      </div>
+      {/* ========================== /INGEST ACTION ========================== */}
 
       {/* --------------------------------------------------------- separator */}
       <hr

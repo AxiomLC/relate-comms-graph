@@ -62,7 +62,7 @@ that platform. Dropping `out/` in as a whole is the fastest way to see every par
 | platform | tested real shape | `out/` artifact |
 |---|---|---|
 | Telegram | `Telegram Desktop/{ChatExport,DataExport}_<date>/result.json` | same, in the same folder |
-| WhatsApp | Contentdock bulk `chats/*.html` (**primary**); per-chat `chat.txt` (fallback) | `whatsapp_html/`, `whatsapp_web/` |
+| WhatsApp | Contactdock bulk `chats/*.html` (**primary**); per-chat `chat.txt` (fallback) | `whatsapp_html/`, `whatsapp_web/` |
 | Messenger | `your_facebook_activity/messages/…` in Meta's zip | `messenger_zip/`, `messenger_dir/` |
 | LinkedIn | `Basic_LinkedInDataExport_<date>.zip.zip` | `linkedin_zip/`, `linkedin_dir/` |
 | SMS | SyncTech `<smses>` with `<sms>` and `<mms>` | `sms_xml/`, `sms_xml_zip/` |
@@ -89,9 +89,11 @@ id with breadth — in a real export, 39 of 535 chats and nothing else appears t
 
 #### The solution: a bulk HTML export from the browser extension
 
-Install a WhatsApp chat exporter browser extension (**Contentdock** and equivalents), choose
-the **account and a date range**, and it writes **one `.zip` holding a folder of `chats/*.html`
-pages plus an `index.html`** — every chat, in one file, in one action.
+Install a WhatsApp chat exporter browser extension — **[Contactdock](https://chromewebstore.google.com/detail/contactdock-contacts-extr/cmbnmnfclolmdoienholojjecenpofhk)**
+(free) — open `web.whatsapp.com`, choose **Chats → save multiple chats**, set the **account and
+a date range**, and it writes **one `.zip` holding `chats/*.html` and `groups/*.html` pages plus
+an `index.html`** — every chat, in one file, in one action. Everything is read inside the
+browser and never uploaded.
 
 **This is the only route that supports the weekly refresh in §5**, and it is what the delta
 ingest is built for:
@@ -176,10 +178,33 @@ mailbox directly — that is the supported path and the one with a tested payloa
 
 ### Outlook — `.pst` only
 
-Microsoft killed basic auth for Outlook/O365, so a live IMAP connection is not available.
+Microsoft killed basic auth for Outlook/O365, so a live IMAP connection is not available. **`.pst` is a desktop
+Outlook format — Outlook web has no `.pst` export.**
 
-File → Open & Export → Import/Export → Export to a file → **Outlook Data File (.pst)**. Choose
-the mailbox, tick *Include subfolders*, save. Drop the `.pst` in.
+File → Open & Export → Import/Export → Export to a file → **Outlook Data File (.pst)**.
+
+**Do not pick the account root** — it grabs Calendar, Contacts, Notes, Tasks and Journal along
+with the mail. Export **`Inbox` and `Sent Items` as two separate `.pst` files**, ticking *Include
+subfolders* on each. Two smaller files, mail only, and the app merges the Sent copy onto the
+same row (keyed on Message-ID) — no double-count.
+
+**The date range is a manual field, not a dropdown.** On the folder step click **Filter →
+Advanced**, set Field *Date/Time → Received*, Condition *on or after* your start, add it, then
+repeat with *on or before* your end. There is no "last month / this month" picker in the export
+dialog on 2019 or M365 — that belongs to AutoArchive.
+
+**The trade-off:** two exports per refresh, but always **drop both `.pst` files in the same ingest** —
+not one per run. The delta cutoff is per platform and by timestamp, so ingesting `inbox.pst`
+alone and then `sent.pst` in a second run drops the Sent mail as "already in store".
+For a fully automated delta, use **MailStore Home** (a desktop app, *not* an Outlook web
+add-in) — connect once, filter by date and folder, one `.pst` out.
+
+**A huge `.pst` is almost always media, not mail.** Every attached file — a PDF, a deck, a
+photo, a video — is stored inside the PST at full size, so a mailbox with ordinary attachments
+runs to hundreds of MB and a media-heavy one to several GB. This app only records an
+attachment's **name, type and size** and never reads its bytes, so pruning large attachments
+before export costs you nothing and makes the parse fast. If you cannot prune, ingest anyway —
+a multi-GB `.pst` still parses, it just takes longer.
 
 Tested payload: `Outlook.pst`. **The committed fixture is the Aspose demo mailbox, not a real
 account** — a `.pst` is a paged binary database and no pure-Python writer exists, so

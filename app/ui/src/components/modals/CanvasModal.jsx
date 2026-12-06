@@ -4,6 +4,7 @@ import { api } from "../../lib/api.js";
 import { NODE_TYPES, PLATFORM_LABELS, platformColor } from "../../config/nodeTypes.js";
 import { cloneTheme } from "../../config/theme.js";
 import Modal, { Check, useFetch } from "./Modal.jsx";
+import UtilitiesModal from "./UtilitiesModal.jsx";
 
 /**
  * Canvas — what is drawn, and how much of it.
@@ -21,9 +22,9 @@ import Modal, { Check, useFetch } from "./Modal.jsx";
  * Two rules this modal must not break:
  *
  *  - **The platform toggle here is view-only.** It hides clusters from the canvas and
- *    nothing else. `Utilities` is the other thing: it narrows what the *tools* return,
- *    so search and the AI chat see less. They are different operations and must not be
- *    merged.
+ *    nothing else. `Utilities` (the sub-modal at the bottom of this panel) is the other
+ *    thing: it narrows what the *tools* return, so search and the AI chat see less. They
+ *    are different operations and must not be merged.
  *  - **A hidden node is not a deleted node.** `limit` truncates, so the footer states
  *    the real total and offers "show more" rather than pretending the canvas is the
  *    store.
@@ -104,8 +105,12 @@ export default function CanvasModal({
   onApply,
   graph,
   platforms,
+  onPlatformsChanged,
 }) {
   const [draft, setDraft] = useState(() => cloneTheme(theme));
+  // The platform filter that narrows graph AND queries now lives one level down, so the
+  // Canvas itself is not a wall of checkboxes. It is a view toggle, reversible at any time.
+  const [utilitiesOpen, setUtilitiesOpen] = useState(false);
   const types = useFetch(() => api.types(), []);
 
   // **Nothing here is pushed live.** The draft is local until "Re-run layout" is
@@ -338,6 +343,19 @@ export default function CanvasModal({
         hint="View only. A cold-email campaign with no replies lands in one thread, so 30 recipients can look like a 30-message conversation. Hidden here, still searchable."
         note="A thread where nobody but you spoke is an outbound campaign, not a conversation."
       />
+
+      <h2 className="section">Utilities</h2>
+      <button
+        className="ghost"
+        style={{ width: "100%", padding: "10px 12px", textAlign: "left" }}
+        onClick={() => setUtilitiesOpen(true)}
+      >
+        Utility — remove platforms from graph and queries
+      </button>
+
+      {utilitiesOpen && (
+        <UtilitiesModal onClose={() => setUtilitiesOpen(false)} onChanged={onPlatformsChanged} />
+      )}
     </Modal>
   );
 }

@@ -89,7 +89,7 @@ back; importing the library must not pull in FastAPI.
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
 | `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `search_messages` (legacy substring scan), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
 | `kb.py` | **The Knowledge Base.** `SECTIONS` (15 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
-| `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. |
+| `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. **`MODELS` (L30) is the dropdown and the default; `CYPHER_MODELS` (L67) gates raw Cypher; `EMBED_MODEL` (L94) is the vector model. Host comes from `OLLAMA_HOST`, default `http://127.0.0.1:11434` (`tools.py:1668,1705`) — so a non-default Ollama works without a code edit, but a differently-tagged local model needs an edit to `MODELS`.** |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
 
 ### App — `app/`
@@ -112,7 +112,7 @@ back; importing the library must not pull in FastAPI.
 
 React 19 + esbuild. `dist/app.js` is **committed** so a clone runs without npm.
 
-**The UI is its own guide:** [`UIREADME.md`](UIREADME.md) — component map, the six modals,
+**The UI is its own guide:** [`UIREADME.md`](UIREADME.md) — component map, the modals,
 the activity trace, the badge, and every Cytoscape/fcose trap that cost a day each.
 
 What matters from the backend's side: `theme.js` holds every tunable and only the user's
@@ -143,8 +143,12 @@ net guessing from sentence shape. It labels `Austin` a person, `Grafana` a perso
 `Databricks` a place, and `"Ansible keeps falling over."` as nothing at all while
 `"I've moved everything onto Ansible."` is a `PRODUCT`. It *does* have a `PRODUCT` label;
 it is just frame-sensitive and mostly absent. So three hand-written lists run **before**
-the model and win: `PLACE_DICTIONARY` (691), `ORG_DICTIONARY` (585), `products.INDEX`
-(764).
+the model and win: `PLACE_DICTIONARY` (403), `ORG_DICTIONARY` (110), `products.INDEX`
+(`products.py:377`).
+
+**A real user edits these to their own world.** The spaCy model gives generic NER; these
+dictionaries give *your* companies, brands and places. That is the one extraction knob a
+non-developer is expected to touch, and the KB's `graph-model` section points at it.
 
 **Three bugs the list load exposed, all fixed:** a short entry truncated a longer name
 (`Kensington Market` → `place:kensington`); products were never in the ruler, so
@@ -200,7 +204,7 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | One writer per `.rl` file | Concurrent writers are corruption. Hence parallel parse → serialised write. **A reader also takes a lock**, so an ingest holds the store for its whole duration and every other surface fails with `storage locked`. Hence the **job registry** (`app/jobs.py`): `POST /api/ingest` returns a job id in ms, the work runs on a thread, and callers poll `GET /api/jobs/{id}`. One job at a time; a second is refused, not queued. `tools._connect()` also retries for ~2.75 s to clear the app's own short reads. |
 | **A variant tree stages one artifact per platform** | `sample_writer/out/` holds several packagings of the same conversations; ingesting two stores every message twice. `ingest._canonical_children()` takes `email_eml`, `linkedin_zip`, `messenger_zip`, `sms_xml`, `Telegram Desktop`, `whatsapp_html` — and **not** `outlook_copy`, because a `.pst` is a copy of the committed fixture. The rule fires only when a folder holds **two or more** known artifact names, and **the spool is never narrowed**. |
 | Truncation is never silent | Any tool hitting `limit` returns `truncated: true`; `graph_slice` also returns `total`. |
-| **Canvas toggles never narrow a query; Utilities does, deliberately** | Canvas hides clusters and silent threads — drawing only, reversible, still searchable. The **Utilities** platform filter is different: it is module state in `tools.py` (`configure_platforms`), so it narrows `graph_slice`, `search_messages` and the AI chat alike. That overrides the older blanket rule on purpose; the alternative is a per-call `platforms` argument. |
+| **Canvas toggles never narrow a query; Utility does, deliberately** | Canvas hides clusters and silent threads — drawing only, reversible, still searchable. The **Utility** platform filter (a sub-modal at the bottom of Canvas, not a top-level modal) is different: it is module state in `tools.py` (`configure_platforms`), so it narrows `graph_slice`, `search_messages` and the AI chat alike. That overrides the older blanket rule on purpose; the alternative is a per-call `platforms` argument. |
 | **Every UI invariant lives in `UIREADME.md`** | Bags are `synthetic`, membership is `:Merged` inverted, icons are an override layer, `shadow-*` does not exist, a bad style value kills the stylesheet. Do not re-derive them here. |
 | `write_enabled`, `platforms`, `extra_results` are excluded from tool schemas | They are the surface's toggles, not something a model may set. |
 | **A dropped thread leaves no orphan messages** | Any parse-time gate runs before the rows are committed and before the `Chat` is appended. |
@@ -247,9 +251,28 @@ junk Organization we ever saw. Reported as a warning, never an error.
 preview deliberately does **not** count messages; that needs the full parse it exists to
 avoid.
 
-**Modal, top to bottom:** Truncate (double confirm) → drop box (files or a folder, one or
-many) → **ready list** → IMAP fields → separator → window / tz / groups / email spam →
-Ingest → log (newest first).
+**Modal, top to bottom:** **Embed Ingest / Delete Embeds** (with live count + log) →
+**Delete Spool** (left) · **Truncate Graph DB** (right, double confirm) · `?` glossary →
+[bounded **Ingest** panel:] drop box (files or a folder, one or many) → **ready list** →
+IMAP fields → Save credentials → window / tz / groups / email spam → Ingest → log (newest
+first).
+
+**Embeds, Truncate and Delete Spool all live here**, not in Utilities. Embeds are a
+separate pass on purpose — see §6.1 — and none of the three implies another.
+
+### 6.1 Embeds are not part of an ingest
+
+Measured at **3–42 msg/s** depending on body length, so a large store is hours of work.
+Fusing it into ingest would make every ingest look hung and a slow embed failure look like
+an ingest failure. `tools.embed_messages` / `embed_profiles` are opt-in, batch, resumable,
+and **purgeable alone** (`flush_embeddings` rewrites the store to reclaim disk; the graph
+is untouched). Nothing is lost by embedding late — only vector search is empty until it
+runs.
+
+**The spool is a copy of the drop, not a dependency.** Same-name downloads overwrite
+their copy (`stage()`); dated names accumulate. `discover()` reads the spool at ingest
+time, but the **delta watermark comes from the graph** (`writer.watermark` → `max(ts_utc)`
+in Cypher), never the spool. Delete the spool and nothing breaks — re-drop to re-ingest.
 
 **The ready list** is one line per top-level folder picked, with a shortened path
 (`C:…\out\telegram\Telegram Desktop`), in orange. A root goes **red** when it is already

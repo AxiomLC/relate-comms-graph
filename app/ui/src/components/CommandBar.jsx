@@ -4,7 +4,6 @@ import {
   Loader2,
   Orbit,
   Palette,
-  SlidersHorizontal,
   Sparkles,
   Upload,
 } from "lucide-react";
@@ -39,9 +38,6 @@ export default function CommandBar({
   onOpenModal,
   storeOk,
   stats,
-  platformsFiltered,
-  activePlatforms,
-  totalPlatforms,
   embedStatus,
   mcpConnected,
   searching = false,
@@ -147,11 +143,11 @@ export default function CommandBar({
       {vectorNeedsEmbeds && (
         <button
           className="warn-pill"
-          onClick={() => onOpenModal("utilities")}
+          onClick={() => onOpenModal("ingest")}
           title={
             `${embedStatus.missing.toLocaleString()} of ` +
             `${embedStatus.total.toLocaleString()} messages have no vector. ` +
-            "Open Utilities to run Embed now."
+            "Open Ingest to run Embed Ingest."
           }
         >
           run embeds
@@ -204,20 +200,6 @@ export default function CommandBar({
         title="Knowledge Base — what is stored, and how this app works"
       >
         <BookOpen size={13} /> KB
-      </button>
-      {/* Icon only, by request: the title bar is already dense, and this control
-          is used far less often than the ones beside it. */}
-      <button
-        className={`ghost icon${platformsFiltered ? " active" : ""}`}
-        onClick={() => onOpenModal("utilities")}
-        title={
-          platformsFiltered
-            ? `Platforms filtered — ${activePlatforms} of ${totalPlatforms} on`
-            : "Utilities — choose which platforms are shown"
-        }
-        aria-label="Utilities"
-      >
-        <SlidersHorizontal size={14} />
       </button>
     </header>
   );

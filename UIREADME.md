@@ -35,22 +35,26 @@ app/ui/src/
 need only a server restart. `build` runs `build:css` as a second step — before that, a new CSS
 rule silently never reached the browser (`index.html` loads `dist/app.css` separately).
 
-### The six modals
+### The modals
 
 | Modal | Owns | Applies |
 |---|---|---|
-| **Ingest** | drop zone, IMAP, window/tz/gates, truncate, spool delete, log | per action |
-| **Canvas** | sort, limit, per-kind visibility radios, hide-silent | **Re-run layout** |
+| **Ingest** | drop zone, IMAP, window/tz/gates, **Embed Ingest + Delete Embeds**, truncate, spool delete, log | per action |
+| **Canvas** | sort, limit, per-kind visibility radios, hide-silent, **Utility sub-modal** | **Re-run layout** |
 | **Gravity** | fcose physics + ring | **Re-run layout** |
 | **KB** | evidence panel + the whole app spec, one `<details>` per topic | live |
-| **Utilities** | platform filter (narrows every surface), embed status | live |
 | **SelfCheck** | the boot checks, re-runnable from the badge | live |
+
+**Embeds, Truncate and Delete Spool all live in the Ingest modal**, not Utilities. The
+**Utility** platform filter (which narrows every surface) is now a sub-modal opened from the
+bottom of **Canvas** — it is a view toggle, not an ingest step.
 
 `modals/SetupModal.jsx` exists but is **not mounted** in `App.jsx` — treat it as unwired, not
 as a surface you can open.
 
 **Truncate vs Spool delete are two decisions.** Truncate empties the graph (and always its
-`ingested.json`). Spool delete empties `spool/real/` and keeps the graph.
+`ingested.json` and `identity.json`). Spool delete empties `spool/real/` and keeps the graph.
+Neither implies the other.
 
 **Canvas and Gravity hold values and apply on a button** — they do not write per slider move.
 That was a double-fetch bug (`App.jsx` watched the filter *and* the modal called `onReload`).

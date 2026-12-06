@@ -162,8 +162,8 @@ def types() -> dict:
 def platforms() -> dict:
     """Every platform in the store, with counts, plus the active filter.
 
-    Deliberately **unfiltered**: the Utilities modal has to list a platform the user
-    has hidden, or they could never turn it back on.
+    Deliberately **unfiltered**: the Utilities sub-modal (Canvas → Utility) has to list a
+    platform the user has hidden, or they could never turn it back on.
     """
     counts = tools.evidence_counts()["platforms"]
     active = tools.active_platforms()

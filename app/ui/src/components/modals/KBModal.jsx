@@ -128,15 +128,40 @@ export default function KBModal({ onClose }) {
       </h2>
       {kb.loading && <div className="empty">Reading…</div>}
       {kb.error && <div className="error">{kb.error}</div>}
-      {kb.data &&
-        kb.data.app_sections.map((entry) => (
-          <details key={entry.id} className="kb-section">
-            <summary>{entry.title}</summary>
-            <div className="kb-doc">{entry.doc}</div>
-          </details>
-        ))}
+      {kb.data && <SectionList sections={kb.data.app_sections} />}
     </Modal>
   );
+}
+
+/**
+ * The app spec, grouped.
+ *
+ * Sections may carry a `parent` id; those render inside the parent's `<details>` rather
+ * than at the top level. That is why the five export guides sit under one "Export your
+ * socials" entry instead of five sibling rows in a wall of twelve.
+ *
+ * Order is the order of `SECTIONS` — children keep their position within the parent.
+ */
+function SectionList({ sections }) {
+  const isChild = (entry) => Boolean(entry.parent);
+  const tops = sections.filter((entry) => !isChild(entry));
+  const childrenOf = (id) => sections.filter((entry) => entry.parent === id);
+
+  return tops.map((entry) => {
+    const kids = childrenOf(entry.id);
+    return (
+      <details key={entry.id} className="kb-section">
+        <summary>{entry.title}</summary>
+        <div className="kb-doc">{entry.doc}</div>
+        {kids.map((child) => (
+          <details key={child.id} className="kb-section kb-child">
+            <summary>{child.title}</summary>
+            <div className="kb-doc">{child.doc}</div>
+          </details>
+        ))}
+      </details>
+    );
+  });
 }
 
 function Stat({ label, value }) {

@@ -15064,8 +15064,9 @@
      * (TECHREADME.md §5) — this only decides what is drawn.
      *
      * `platforms` is the canvas's own cluster toggle, and it is NOT the same thing as
-     * the Utilities filter. Utilities narrows what the *tools* return, so search and
-     * the AI chat see less. This hides a cluster from the drawing and nothing else.
+     // the Utilities sub-modal (Canvas → Utility). Utilities narrows what the *tools*
+     // return, so search and the AI chat see less. This hides a cluster from the drawing
+     // and nothing else.
      *
      * `sort` and `limit` decide which nodes survive truncation, so they are a real
      * choice rather than a preference: `messages` keeps the biggest threads, `quiet`
@@ -15828,27 +15829,8 @@
   __iconData11.node;
   var Send = createLucideIcon(__iconData11);
 
-  // node_modules/lucide-react/dist/esm/icons/sliders-horizontal.mjs
-  var __iconData12 = {
-    name: "sliders-horizontal",
-    size: 24,
-    node: [
-      ["path", { d: "M10 5H3", key: "1qgfaw" }],
-      ["path", { d: "M12 19H3", key: "yhmn1j" }],
-      ["path", { d: "M14 3v4", key: "1sua03" }],
-      ["path", { d: "M16 17v4", key: "1q0r14" }],
-      ["path", { d: "M21 12h-9", key: "1o4lsq" }],
-      ["path", { d: "M21 19h-5", key: "1rlt1p" }],
-      ["path", { d: "M21 5h-7", key: "1oszz2" }],
-      ["path", { d: "M8 10v4", key: "tgpxqk" }],
-      ["path", { d: "M8 12H3", key: "a7s4jb" }]
-    ]
-  };
-  __iconData12.node;
-  var SlidersHorizontal = createLucideIcon(__iconData12);
-
   // node_modules/lucide-react/dist/esm/icons/sparkles.mjs
-  var __iconData13 = {
+  var __iconData12 = {
     name: "sparkles",
     size: 24,
     node: [
@@ -15865,11 +15847,11 @@
     ],
     aliases: ["stars"]
   };
-  __iconData13.node;
-  var Sparkles = createLucideIcon(__iconData13);
+  __iconData12.node;
+  var Sparkles = createLucideIcon(__iconData12);
 
   // node_modules/lucide-react/dist/esm/icons/trash.mjs
-  var __iconData14 = {
+  var __iconData13 = {
     name: "trash",
     size: 24,
     node: [
@@ -15881,11 +15863,11 @@
     ],
     aliases: ["trash-2"]
   };
-  __iconData14.node;
-  var Trash = createLucideIcon(__iconData14);
+  __iconData13.node;
+  var Trash = createLucideIcon(__iconData13);
 
   // node_modules/lucide-react/dist/esm/icons/upload.mjs
-  var __iconData15 = {
+  var __iconData14 = {
     name: "upload",
     size: 24,
     node: [
@@ -15894,11 +15876,11 @@
       ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", key: "ih7n3h" }]
     ]
   };
-  __iconData15.node;
-  var Upload = createLucideIcon(__iconData15);
+  __iconData14.node;
+  var Upload = createLucideIcon(__iconData14);
 
   // node_modules/lucide-react/dist/esm/icons/x.mjs
-  var __iconData16 = {
+  var __iconData15 = {
     name: "x",
     size: 24,
     node: [
@@ -15906,8 +15888,8 @@
       ["path", { d: "m6 6 12 12", key: "d8bk6v" }]
     ]
   };
-  __iconData16.node;
-  var X = createLucideIcon(__iconData16);
+  __iconData15.node;
+  var X = createLucideIcon(__iconData15);
 
   // app/ui/src/components/ChatPanel.jsx
   var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
@@ -16329,9 +16311,6 @@
     onOpenModal,
     storeOk,
     stats,
-    platformsFiltered,
-    activePlatforms,
-    totalPlatforms,
     embedStatus,
     mcpConnected,
     searching = false
@@ -16414,8 +16393,8 @@
         "button",
         {
           className: "warn-pill",
-          onClick: () => onOpenModal("utilities"),
-          title: `${embedStatus.missing.toLocaleString()} of ${embedStatus.total.toLocaleString()} messages have no vector. Open Utilities to run Embed now.`,
+          onClick: () => onOpenModal("ingest"),
+          title: `${embedStatus.missing.toLocaleString()} of ${embedStatus.total.toLocaleString()} messages have no vector. Open Ingest to run Embed Ingest.`,
           children: "run embeds"
         }
       ),
@@ -16477,16 +16456,6 @@
             /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(BookOpen, { size: 13 }),
             " KB"
           ]
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-        "button",
-        {
-          className: `ghost icon${platformsFiltered ? " active" : ""}`,
-          onClick: () => onOpenModal("utilities"),
-          title: platformsFiltered ? `Platforms filtered \u2014 ${activePlatforms} of ${totalPlatforms} on` : "Utilities \u2014 choose which platforms are shown",
-          "aria-label": "Utilities",
-          children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(SlidersHorizontal, { size: 14 })
         }
       )
     ] });
@@ -18066,8 +18035,8 @@
           "button",
           {
             style: { marginTop: 10 },
-            onClick: () => onOpenModal?.("utilities"),
-            children: "Open Utilities"
+            onClick: () => onOpenModal?.("ingest"),
+            children: "Open Ingest"
           }
         )
       ] });
@@ -18697,7 +18666,7 @@
   }
 
   // app/ui/src/components/modals/CanvasModal.jsx
-  var import_react12 = __toESM(require_react(), 1);
+  var import_react13 = __toESM(require_react(), 1);
 
   // app/ui/src/components/modals/Modal.jsx
   var import_react11 = __toESM(require_react(), 1);
@@ -18824,8 +18793,110 @@
     return state;
   }
 
-  // app/ui/src/components/modals/CanvasModal.jsx
+  // app/ui/src/components/modals/UtilitiesModal.jsx
+  var import_react12 = __toESM(require_react(), 1);
   var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
+  function UtilitiesModal({ onClose, onChanged }) {
+    const [rows, setRows] = (0, import_react12.useState)(null);
+    const [enabled, setEnabled] = (0, import_react12.useState)(null);
+    const [busy, setBusy] = (0, import_react12.useState)(false);
+    const [error, setError] = (0, import_react12.useState)(null);
+    (0, import_react12.useEffect)(() => {
+      let cancelled = false;
+      api.platforms().then((data) => {
+        if (cancelled) return;
+        setRows(data.platforms || []);
+        setEnabled(
+          data.active === null ? (data.platforms || []).map((row) => row.platform) : data.active
+        );
+      }).catch((err) => {
+        if (!cancelled) setError(err.message);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
+    const apply = async (next) => {
+      setEnabled(next);
+      setBusy(true);
+      setError(null);
+      try {
+        const data = await api.setPlatforms(next);
+        setRows(data.platforms || []);
+        onChanged?.(data);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const toggle = (platform) => {
+      const next = enabled.includes(platform) ? enabled.filter((value) => value !== platform) : [...enabled, platform];
+      apply(next);
+    };
+    const all = (rows || []).map((row) => row.platform);
+    const everythingOn = enabled && all.length > 0 && all.every((p) => enabled.includes(p));
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      Modal,
+      {
+        title: "Utilities \u2014 platforms",
+        onClose,
+        side: true,
+        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "pager-info", children: [
+            enabled ? `${enabled.length} of ${all.length} on` : "\u2026",
+            busy && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(LoaderCircle, { size: 12, className: "spin", style: { marginLeft: 6 } })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "spacer" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { className: "ghost", onClick: () => apply([]), disabled: busy, children: "None" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { className: "ghost", onClick: () => apply(null), disabled: busy, children: "All" }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { onClick: onClose, children: "Done" })
+        ] }),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", style: { paddingTop: 0 }, children: "Unticking a platform removes its threads, correspondents and messages from the graph \u2014 and from search and the AI chat. The store is untouched; this is a view, and it is reversible." }),
+          error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "error", children: error }),
+          !rows && !error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", children: "Reading the store\u2026" }),
+          (rows || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "check", style: { marginBottom: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              "input",
+              {
+                type: "checkbox",
+                checked: !!enabled?.includes(row.platform),
+                onChange: () => toggle(row.platform),
+                disabled: busy || !row.built
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              "span",
+              {
+                className: "legend-swatch",
+                style: {
+                  background: row.built ? platformColor(row.platform) : "transparent",
+                  border: row.built ? "none" : "1px dashed var(--muted)",
+                  marginRight: 2
+                }
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { minWidth: 90 }, children: platformLabel(row.platform) }),
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "pager-info", children: row.built ? `${formatCount(row.count)} messages` : "not built yet" })
+          ] }, row.platform)),
+          rows?.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", children: "No messages in the store yet \u2014 ingest something first." }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { marginTop: 14 }, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            Check,
+            {
+              label: "Everything on (no filter)",
+              checked: !!everythingOn,
+              onChange: () => apply(everythingOn ? [] : null),
+              hint: "Clearing the filter is not the same as ticking every box: a platform added later is included automatically."
+            }
+          ) })
+        ]
+      }
+    );
+  }
+
+  // app/ui/src/components/modals/CanvasModal.jsx
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
   var SORTS = [
     {
       key: "messages",
@@ -18868,9 +18939,11 @@
     onClose,
     onApply,
     graph,
-    platforms
+    platforms,
+    onPlatformsChanged
   }) {
-    const [draft, setDraft] = (0, import_react12.useState)(() => cloneTheme(theme));
+    const [draft, setDraft] = (0, import_react13.useState)(() => cloneTheme(theme));
+    const [utilitiesOpen, setUtilitiesOpen] = (0, import_react13.useState)(false);
     const types = useFetch(() => api.types(), []);
     const apply = () => {
       onApply?.(draft);
@@ -18892,28 +18965,28 @@
     const shown = graph?.counts?.nodes ?? 0;
     const total = graph?.total ?? shown;
     const hidden = Math.max(0, total - shown);
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
       Modal,
       {
         title: "Canvas",
         onClose,
         side: true,
-        footer: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("span", { className: "pager-info", children: [
+        footer: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { className: "pager-info", children: [
             shown.toLocaleString(),
             " of ",
             total.toLocaleString(),
             " nodes",
             hidden > 0 ? ` \xB7 ${hidden.toLocaleString()} hidden` : ""
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "spacer" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { className: "ghost", onClick: onClose, children: "Close" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { className: "primary", onClick: apply, children: "Re-run layout" })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "spacer" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "ghost", onClick: onClose, children: "Close" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "primary", onClick: apply, children: "Re-run layout" })
         ] }),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Shortened graph view" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Sort and view only:" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }, children: SORTS.map((sort) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Shortened graph view" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Sort and view only:" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }, children: SORTS.map((sort) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             "button",
             {
               className: (draft.filter.sort || "messages") === sort.key ? "active" : "ghost",
@@ -18928,10 +19001,10 @@
             },
             sort.key
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 6 }, children: SORTS.map((s) => s.note).join("  \xB7  ") }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", children: "How many nodes" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Viewable graph; but full graph still searchable." }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }, children: LIMITS.map((value) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 6 }, children: SORTS.map((s) => s.note).join("  \xB7  ") }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "How many nodes" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Viewable graph; but full graph still searchable." }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }, children: LIMITS.map((value) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             "button",
             {
               className: (draft.filter.limit || 2e3) === value ? "active" : "ghost",
@@ -18945,13 +19018,13 @@
             },
             value
           )) }),
-          hidden > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "empty", style: { paddingTop: 0 }, children: [
+          hidden > 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "empty", style: { paddingTop: 0 }, children: [
             hidden.toLocaleString(),
             " nodes are not drawn. Raise the number above, or change the sort, to reach them. Search and the AI chat always see the whole store \u2014 this cutoff is the canvas only."
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", children: "Show node types" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Merged nodes are the ones spanning platforms \u2014 they live in the central bag." }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Show node types" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Merged nodes are the ones spanning platforms \u2014 they live in the central bag." }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
             "div",
             {
               style: {
@@ -18961,8 +19034,8 @@
                 alignItems: "center"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", {}),
-                VISIBILITY_MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", {}),
+                VISIBILITY_MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                   "span",
                   {
                     className: "empty",
@@ -18974,8 +19047,8 @@
                 SHOW_ROWS.map(({ type, label, placeholder }) => {
                   const count = types.data?.node_types?.find((entry) => entry.type === type)?.count;
                   const current = placeholder ? "all" : draft.filter.nodeVisibility?.[type] || "all";
-                  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_react12.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+                  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_react13.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
                       "span",
                       {
                         style: {
@@ -18990,7 +19063,7 @@
                         ]
                       }
                     ),
-                    VISIBILITY_MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    VISIBILITY_MODES.map((mode) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
                       "input",
                       {
                         type: "radio",
@@ -19007,14 +19080,14 @@
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", children: "Viewable platforms" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Viewable platforms" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: [
             "All on by default. Not ",
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("strong", { children: "Utilities" }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("strong", { children: "Utilities" }),
             ", which narrows what the tools return."
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }, children: (platforms?.rows || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("label", { className: "check", style: { marginBottom: 6 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 10px" }, children: (platforms?.rows || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("label", { className: "check", style: { marginBottom: 6 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
               "input",
               {
                 type: "checkbox",
@@ -19022,17 +19095,17 @@
                 onChange: () => togglePlatform(row.platform)
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
               "span",
               {
                 className: "legend-swatch",
                 style: { background: platformColor(row.platform), marginRight: 2 }
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: PLATFORM_LABELS[row.platform] || row.platform })
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: PLATFORM_LABELS[row.platform] || row.platform })
           ] }, row.platform)) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", children: "Threads you never spoke in" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Threads you never spoke in" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             Check,
             {
               label: "Hide threads where the owner never sent a message",
@@ -19045,8 +19118,8 @@
               note: "A thread you never replied in is usually a broadcast or a group you were added to."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("h2", { className: "section", children: "Threads nobody replied to" }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Threads nobody replied to" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
             Check,
             {
               label: "Hide threads where only the owner sent messages",
@@ -19058,29 +19131,40 @@
               hint: "View only. A cold-email campaign with no replies lands in one thread, so 30 recipients can look like a 30-message conversation. Hidden here, still searchable.",
               note: "A thread where nobody but you spoke is an outbound campaign, not a conversation."
             }
-          )
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Utilities" }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+            "button",
+            {
+              className: "ghost",
+              style: { width: "100%", padding: "10px 12px", textAlign: "left" },
+              onClick: () => setUtilitiesOpen(true),
+              children: "Utility \u2014 remove platforms from graph and queries"
+            }
+          ),
+          utilitiesOpen && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(UtilitiesModal, { onClose: () => setUtilitiesOpen(false), onChanged: onPlatformsChanged })
         ]
       }
     );
   }
 
   // app/ui/src/components/modals/GravityModal.jsx
-  var import_react13 = __toESM(require_react(), 1);
-  var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+  var import_react14 = __toESM(require_react(), 1);
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
   function GravityModal({ theme, onChange, onClose, onRerunLayout }) {
-    const [draft, setDraft] = (0, import_react13.useState)(() => cloneTheme(theme));
-    (0, import_react13.useEffect)(() => {
+    const [draft, setDraft] = (0, import_react14.useState)(() => cloneTheme(theme));
+    (0, import_react14.useEffect)(() => {
       onChange(draft);
     }, [draft, onChange]);
     const set = (group, key) => (value) => setDraft((prev) => ({ ...prev, [group]: { ...prev[group], [key]: value } }));
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
       Modal,
       {
         title: "Gravity",
         onClose,
         side: true,
-        footer: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
             "button",
             {
               className: "ghost",
@@ -19089,17 +19173,17 @@
                 onRerunLayout?.();
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(RotateCcw, { size: 13 }),
+                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(RotateCcw, { size: 13 }),
                 " Reset"
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "spacer" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { className: "primary", onClick: onRerunLayout, children: "Re-run layout" })
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "spacer" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "primary", onClick: onRerunLayout, children: "Re-run layout" })
         ] }),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Force \u2014 fcose" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Force \u2014 fcose" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "nodeRepulsion",
@@ -19112,7 +19196,7 @@
               note: "Higher spreads everything out. Lower lets clusters collapse."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "idealEdgeLength",
@@ -19125,7 +19209,7 @@
               note: "The main lever on edge length. Lower pulls the whole picture in. Keep above 2 \u2014 below that the spring math degenerates."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Check,
             {
               label: "smart edge length",
@@ -19135,7 +19219,7 @@
               note: "On, a cross-platform edge gets hundreds of px of extra length. Off is much tighter."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "gravity \u2014 inverted: left is stronger",
@@ -19148,7 +19232,7 @@
               note: "Display is inverted so strong sits LEFT like the other levers: slider 0 = gravity 3 (strongest), slider 3 = gravity 0 (off). The stored value stays the plain gravity number."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "gravityCompound",
@@ -19161,7 +19245,7 @@
               note: "NEVER 0. At exactly 0 fcose's compound tiling stalls the solver \u2014 hang confirmed in the probe. 0.05 floor keeps it alive."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "gravityRangeCompound",
@@ -19174,7 +19258,7 @@
               note: "Measured in bag radii. Range re-centered 2026-11-20: anything past ~1.1 was dead space; useful spread is 0.1-1.1."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "nodeSeparation",
@@ -19187,7 +19271,7 @@
               note: "Does not space the settled layout. Changing it rarely shows."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "numIter",
@@ -19200,7 +19284,7 @@
               note: "1000 is fast and messy, 5000 is slow and settled."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "zoomDistance",
@@ -19213,7 +19297,7 @@
               note: "Raise it if the graph lands too small to read."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "wheelSensitivity",
@@ -19226,7 +19310,7 @@
               note: "The default of 1.0 feels broken on a trackpad."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Check,
             {
               label: "randomize before layout",
@@ -19236,7 +19320,7 @@
               note: "Leave on. Fresh nodes all start at (0,0) and clicks land on the wrong one."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Check,
             {
               label: "count labels in the layout box",
@@ -19246,8 +19330,8 @@
               note: "Off, it places an 18px node and draws a 120px label over its neighbours."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Bags \u2014 platforms around the outside" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Bags \u2014 platforms around the outside" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Check,
             {
               label: "pin bags to a ring",
@@ -19257,7 +19341,7 @@
               note: "Off, the bags float wherever the solver leaves them and the middle stops meaning anything."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "ring spread",
@@ -19270,8 +19354,8 @@
               note: "1.0 packs the bags shoulder to shoulder. Below 1.0 pulls them inward, shortening every bag-bridge edge; below ~0.65 the clusters overlap. Measured: edge length tracks the ring radius exactly."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("h2", { className: "section", children: "Labels \u2014 a zoom reward" }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Labels \u2014 a zoom reward" }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "min-zoomed-font-size",
@@ -19284,7 +19368,7 @@
               note: "Labels appear as you zoom in, never on hover."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             Slider,
             {
               label: "text-max-width",
@@ -19303,7 +19387,7 @@
   }
 
   // app/ui/src/components/modals/IngestModal.jsx
-  var import_react14 = __toESM(require_react(), 1);
+  var import_react15 = __toESM(require_react(), 1);
 
   // node_modules/uppie/dist/index.js
   function uppie(nodes, opts, cb) {
@@ -19371,8 +19455,50 @@
     cb(fd, files);
   }
 
+  // app/ui/src/components/modals/GlossaryModal.jsx
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+  function GlossaryModal({ onClose }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+      Modal,
+      {
+        title: "What these buttons do",
+        onClose,
+        side: true,
+        footer: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(import_jsx_runtime11.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "spacer" }) }),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Embed" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "empty", style: { paddingTop: 0 }, children: "Building search vectors is deliberately separate from Ingest. It is slow \u2014 a large store is hours of work \u2014 so running it as part of an ingest would make every ingest look hung. Nothing is lost by embedding later." }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { className: "empty", style: { paddingTop: 0 }, children: [
+            "It runs on your own machine through local Ollama; see ",
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("b", { children: "SETUP.md" }),
+            " for the model. ",
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("b", { children: "Delete Embeds" }),
+            " removes the vectors and reclaims the disk \u2014 the messages themselves stay. You can purge and rebuild them at any time."
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Spool" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "empty", style: { paddingTop: 0 }, children: "The spool is a copy of what you dropped in \u2014 same file, same name, kept for your reference. Your original download is never moved or deleted." }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { className: "empty", style: { paddingTop: 0 }, children: [
+            "A download that arrives with the ",
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("b", { children: "same name" }),
+            " overwrites the old copy; a differently-named one (most dated exports) is kept ",
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("b", { children: "as an additional copy" }),
+            ". Nothing is deleted automatically."
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "empty", style: { paddingTop: 0 }, children: "It can be deleted at any time. It is a safe repository, not something the graph depends on \u2014 re-drop the file and ingest it again." }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Truncate Graph DB" }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { className: "empty", style: { paddingTop: 0 }, children: "Wipes the whole graph: every message, thread, correspondent, entity, plus the index, the embeddings and the record of what was already ingested. The store starts empty, as on a first run." }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("p", { className: "empty", style: { paddingTop: 0 }, children: [
+            "It does ",
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("b", { children: "not" }),
+            " delete your spool \u2014 that is its own button."
+          ] })
+        ]
+      }
+    );
+  }
+
   // app/ui/src/components/modals/IngestModal.jsx
-  var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
   function shortenPath(full) {
     const parts = String(full || "").split(/[\\/]+/).filter(Boolean);
     if (parts.length <= 3) return parts.join("\\");
@@ -19416,54 +19542,129 @@
     "googlemail.com": "imap.gmail.com"
   };
   function IngestModal({ onClose, onIngested }) {
-    const [paths, setPaths] = (0, import_react14.useState)("");
-    const [picked, setPicked] = (0, import_react14.useState)([]);
-    const [staged, setStaged] = (0, import_react14.useState)([]);
-    const dropRef = (0, import_react14.useRef)(null);
-    const fileRef = (0, import_react14.useRef)(null);
-    const folderRef = (0, import_react14.useRef)(null);
-    const dropHandlerRef = (0, import_react14.useRef)(null);
-    const [imapOn, setImapOn] = (0, import_react14.useState)(false);
-    const [imapEmail, setImapEmail] = (0, import_react14.useState)("");
-    const [imapPassword, setImapPassword] = (0, import_react14.useState)("");
-    const [imapHost, setImapHost] = (0, import_react14.useState)("");
-    const [imapPort, setImapPort] = (0, import_react14.useState)("993");
-    const [showPassword, setShowPassword] = (0, import_react14.useState)(false);
-    const [envStatus, setEnvStatus] = (0, import_react14.useState)(null);
+    const [paths, setPaths] = (0, import_react15.useState)("");
+    const [picked, setPicked] = (0, import_react15.useState)([]);
+    const [staged, setStaged] = (0, import_react15.useState)([]);
+    const dropRef = (0, import_react15.useRef)(null);
+    const fileRef = (0, import_react15.useRef)(null);
+    const folderRef = (0, import_react15.useRef)(null);
+    const dropHandlerRef = (0, import_react15.useRef)(null);
+    const [embed, setEmbed] = (0, import_react15.useState)(null);
+    const [embedBusy, setEmbedBusy] = (0, import_react15.useState)(false);
+    const [flushBusy, setFlushBusy] = (0, import_react15.useState)(false);
+    const [embedLog, setEmbedLog] = (0, import_react15.useState)([]);
+    const [embedError, setEmbedError] = (0, import_react15.useState)(null);
+    const stopRef = (0, import_react15.useRef)(false);
+    const [glossaryOpen, setGlossaryOpen] = (0, import_react15.useState)(false);
+    const refreshEmbed = (0, import_react15.useCallback)(
+      () => api.embedStatus().then((data) => {
+        setEmbed(data);
+        return data;
+      }).catch((err) => {
+        setEmbedError(err.message);
+        return null;
+      }),
+      []
+    );
+    (0, import_react15.useEffect)(() => {
+      refreshEmbed();
+    }, [refreshEmbed]);
+    const runEmbed = async () => {
+      stopRef.current = false;
+      setEmbedBusy(true);
+      setEmbedError(null);
+      setEmbedLog(["starting\u2026"]);
+      let total = 0;
+      let skipped = 0;
+      try {
+        for (; ; ) {
+          if (stopRef.current) {
+            setEmbedLog((prev) => [...prev, "stopped by user"]);
+            break;
+          }
+          const result = await api.embed({ limit: 5e3, writeEnabled: true });
+          const nodes = result.nodes_embedded || 0;
+          total += (result.embedded || 0) + nodes;
+          skipped += result.skipped || 0;
+          setEmbedLog((prev) => [
+            ...prev,
+            `batch: ${result.embedded} messages \xB7 ${nodes} nodes embedded \xB7 ${result.skipped} screened \xB7 ${result.remaining + (result.nodes_remaining || 0)} left`
+          ]);
+          await refreshEmbed();
+          if (result.done || !result.embedded && !nodes && !result.skipped) break;
+        }
+        setEmbedLog((prev) => [
+          ...prev,
+          `done \u2014 ${total} embedded, ${skipped} skipped this run`
+        ]);
+      } catch (err) {
+        setEmbedError(err.message);
+        setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
+      } finally {
+        setEmbedBusy(false);
+        await refreshEmbed();
+      }
+    };
+    const runFlush = async () => {
+      setFlushBusy(true);
+      setEmbedError(null);
+      setEmbedLog((prev) => [...prev, "deleting embeddings\u2026"]);
+      try {
+        const result = await api.flushEmbeds({ writeEnabled: true });
+        setEmbedLog((prev) => [
+          ...prev,
+          `deleted \u2014 ${result.nodes} nodes kept, ${result.edges} edges kept`,
+          `reclaimed ${result.reclaimed_mb} MB (${result.mb_before} \u2192 ${result.mb_after} MB)`
+        ]);
+        await refreshEmbed();
+      } catch (err) {
+        setEmbedError(err.message);
+        setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
+      } finally {
+        setFlushBusy(false);
+      }
+    };
+    const [imapOn, setImapOn] = (0, import_react15.useState)(false);
+    const [imapEmail, setImapEmail] = (0, import_react15.useState)("");
+    const [imapPassword, setImapPassword] = (0, import_react15.useState)("");
+    const [imapHost, setImapHost] = (0, import_react15.useState)("");
+    const [imapPort, setImapPort] = (0, import_react15.useState)("993");
+    const [showPassword, setShowPassword] = (0, import_react15.useState)(false);
+    const [envStatus, setEnvStatus] = (0, import_react15.useState)(null);
     const saved = envStatus || {};
     const typed = imapEmail.trim().toLowerCase();
     const matchesSaved = typed.length >= 3 && !!saved.email && saved.email.toLowerCase().startsWith(typed);
     const savedPassword = matchesSaved && !!saved.password_present;
-    (0, import_react14.useEffect)(() => {
+    (0, import_react15.useEffect)(() => {
       if (!matchesSaved) return;
       setImapHost((current) => current || saved.host || "");
       setImapPort((current) => current || saved.port || "993");
     }, [matchesSaved, saved.host, saved.port]);
-    const [tzOffset, setTzOffset] = (0, import_react14.useState)("");
-    const [window_, setWindow] = (0, import_react14.useState)("all");
-    const [silentGroups, setSilentGroups] = (0, import_react14.useState)(true);
-    const [silentPlatforms, setSilentPlatforms] = (0, import_react14.useState)({
+    const [tzOffset, setTzOffset] = (0, import_react15.useState)("");
+    const [window_, setWindow] = (0, import_react15.useState)("all");
+    const [silentGroups, setSilentGroups] = (0, import_react15.useState)(true);
+    const [silentPlatforms, setSilentPlatforms] = (0, import_react15.useState)({
       telegram: true,
       whatsapp: true,
       messenger: true
     });
-    const [spamThreads, setSpamThreads] = (0, import_react14.useState)(true);
-    const [spamPlatforms, setSpamPlatforms] = (0, import_react14.useState)({ email: true, outlook: true });
-    const [spamGroups, setSpamGroups] = (0, import_react14.useState)(false);
-    const [sponsoredThreads, setSponsoredThreads] = (0, import_react14.useState)(true);
-    const [writeEnabled, setWriteEnabled] = (0, import_react14.useState)(false);
-    const [busy, setBusy] = (0, import_react14.useState)(false);
-    const [report, setReport] = (0, import_react14.useState)(null);
-    const [error, setError] = (0, import_react14.useState)(null);
-    const [preview, setPreview] = (0, import_react14.useState)(null);
-    const [log, setLog] = (0, import_react14.useState)([]);
-    const [dropNotice, setDropNotice] = (0, import_react14.useState)(null);
-    const [halted, setHalted] = (0, import_react14.useState)(null);
-    const [wipeStep, setWipeStep] = (0, import_react14.useState)(0);
-    const [wipeResult, setWipeResult] = (0, import_react14.useState)(null);
-    const [spoolStep, setSpoolStep] = (0, import_react14.useState)(0);
-    const [spoolResult, setSpoolResult] = (0, import_react14.useState)(null);
-    (0, import_react14.useEffect)(() => {
+    const [spamThreads, setSpamThreads] = (0, import_react15.useState)(true);
+    const [spamPlatforms, setSpamPlatforms] = (0, import_react15.useState)({ email: true, outlook: true });
+    const [spamGroups, setSpamGroups] = (0, import_react15.useState)(false);
+    const [sponsoredThreads, setSponsoredThreads] = (0, import_react15.useState)(true);
+    const [writeEnabled, setWriteEnabled] = (0, import_react15.useState)(false);
+    const [busy, setBusy] = (0, import_react15.useState)(false);
+    const [report, setReport] = (0, import_react15.useState)(null);
+    const [error, setError] = (0, import_react15.useState)(null);
+    const [preview, setPreview] = (0, import_react15.useState)(null);
+    const [log, setLog] = (0, import_react15.useState)([]);
+    const [dropNotice, setDropNotice] = (0, import_react15.useState)(null);
+    const [halted, setHalted] = (0, import_react15.useState)(null);
+    const [wipeStep, setWipeStep] = (0, import_react15.useState)(0);
+    const [wipeResult, setWipeResult] = (0, import_react15.useState)(null);
+    const [spoolStep, setSpoolStep] = (0, import_react15.useState)(0);
+    const [spoolResult, setSpoolResult] = (0, import_react15.useState)(null);
+    (0, import_react15.useEffect)(() => {
       api.envStatus().then(setEnvStatus).catch(() => setEnvStatus(null));
       refreshPreview();
     }, []);
@@ -19537,7 +19738,7 @@
       }
     };
     dropHandlerRef.current = uploadForm;
-    (0, import_react14.useEffect)(() => {
+    (0, import_react15.useEffect)(() => {
       const node = dropRef.current;
       if (!node) return void 0;
       uppie(node, { name: "files" }, (_event, formData) => {
@@ -19728,14 +19929,14 @@
     };
     const stagedCount = staged.length;
     const hasInput = stagedCount > 0 || pathList().length > 0 || imapEmail.trim() !== "";
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
       Modal,
       {
         title: "Ingest",
         onClose,
         side: true,
-        footer: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        footer: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label: "Ingest Ready",
@@ -19744,23 +19945,59 @@
               note: "confirm"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "spacer" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: onClose, children: "Close" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "spacer" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: onClose, children: "Close" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
             "button",
             {
               className: "primary",
               onClick: run,
               disabled: busy || !writeEnabled || !hasInput,
               children: [
-                busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Upload, { size: 13 }),
+                busy ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoaderCircle, { size: 13, className: "spin" }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Upload, { size: 13 }),
                 "Ingest"
               ]
             }
           )
         ] }),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+            "div",
+            {
+              style: {
+                padding: "8px 10px",
+                marginBottom: 8,
+                border: "1px solid var(--hairline)",
+                borderRadius: "var(--radius-sm)"
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: runEmbed, disabled: embedBusy || flushBusy, children: embedBusy ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoaderCircle, { size: 13, className: "spin" }),
+                    " Embedding\u2026"
+                  ] }) : "Embed Ingest" }),
+                  embedBusy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => stopRef.current = true, children: "Stop" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "pager-info", style: { flex: 1, textAlign: "center" }, children: embed ? `${formatCount(embed.embedded)} embedded \xB7 ${formatCount(embed.skipped)} screened \xB7 ${embed.store_mb} MB` : "reading\u2026" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    "button",
+                    {
+                      className: "ghost",
+                      onClick: runFlush,
+                      disabled: embedBusy || flushBusy || !embed?.embedded,
+                      title: "Delete every vector and reclaim the disk. The graph itself is kept.",
+                      children: flushBusy ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoaderCircle, { size: 13, className: "spin" }),
+                        " Deleting\u2026"
+                      ] }) : "Delete Embeds"
+                    }
+                  )
+                ] }),
+                embedError && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "error", children: embedError }),
+                embedLog.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("pre", { className: "embed-log", children: embedLog.slice(-8).join("\n") })
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
             "div",
             {
               style: {
@@ -19774,231 +20011,270 @@
                 borderRadius: "var(--radius-sm)"
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                  wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(1), disabled: busy, children: "Truncate Graph DB" }),
-                  wipeStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Keep it" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setWipeStep(2), disabled: busy, children: "Yes, delete" })
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flex: 1 }, children: [
+                  spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(1), disabled: busy, children: "Delete Spool" }),
+                  spoolStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Keep them" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { onClick: () => setSpoolStep(2), disabled: busy, children: "Yes, delete" })
                   ] }),
-                  wipeStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Cancel" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: () => truncate(), disabled: busy, children: [
-                      busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
-                      "Delete everything"
-                    ] })
-                  ] }),
-                  wipeResult && wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "pager-info", style: { color: "var(--orange-text)" }, children: "graph truncated" })
-                ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-                  spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(1), disabled: busy, children: "Delete Spool" }),
-                  spoolStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Keep them" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setSpoolStep(2), disabled: busy, children: "Yes, delete" })
-                  ] }),
-                  spoolStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Cancel" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: deleteSpool, disabled: busy, children: [
-                      busy ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
+                  spoolStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setSpoolStep(0), disabled: busy, children: "Cancel" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("button", { onClick: deleteSpool, disabled: busy, children: [
+                      busy ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
                       "Delete spool"
                     ] })
                   ] }),
-                  spoolResult && spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "pager-info", style: { color: "var(--orange-text)" }, children: "spool deleted" })
+                  spoolResult && spoolStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "pager-info", style: { color: "var(--orange-text)" }, children: "spool deleted" })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { flex: 1 } }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, flex: 1 }, children: [
+                  wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setWipeStep(1), disabled: busy, children: "Truncate Graph DB" }),
+                  wipeStep === 1 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Keep it" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { onClick: () => setWipeStep(2), disabled: busy, children: "Yes, delete" })
+                  ] }),
+                  wipeStep === 2 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => setWipeStep(0), disabled: busy, children: "Cancel" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("button", { onClick: () => truncate(), disabled: busy, children: [
+                      busy ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(LoaderCircle, { size: 13, className: "spin" }) : null,
+                      "Delete everything"
+                    ] })
+                  ] }),
+                  wipeResult && wipeStep === 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "pager-info", style: { color: "var(--orange-text)" }, children: "graph truncated" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    "button",
+                    {
+                      className: "ghost glossary",
+                      onClick: () => setGlossaryOpen(true),
+                      title: "What Embed, Spool and Truncate each do",
+                      "aria-label": "What these buttons do",
+                      children: "?"
+                    }
+                  )
                 ] })
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            "input",
-            {
-              ref: fileRef,
-              type: "file",
-              multiple: true,
-              style: { display: "none" },
-              onChange: (event) => {
-                const files = Array.from(event.target.files || []);
-                event.target.value = "";
-                stageFiles(files);
-              }
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            "input",
-            {
-              ref: folderRef,
-              type: "file",
-              multiple: true,
-              webkitdirectory: "",
-              directory: "",
-              style: { display: "none" },
-              onChange: (event) => {
-                const files = Array.from(event.target.files || []);
-                event.target.value = "";
-                stageFiles(files);
-              }
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+          glossaryOpen && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(GlossaryModal, { onClose: () => setGlossaryOpen(false) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
             "div",
             {
-              className: "dropzone",
-              ref: dropRef,
-              "data-uppie": "drop",
-              onClick: () => fileRef.current?.click(),
-              onDragLeave: () => dropRef.current?.classList.remove("over"),
-              onDragEnter: (event) => {
-                event.preventDefault();
-                dropRef.current?.classList.add("over");
-              },
-              onDragOver: (event) => {
-                event.preventDefault();
-                dropRef.current?.classList.add("over");
-              },
-              style: { cursor: "pointer" },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(FileUp, { size: 18, style: { marginBottom: 6 } }),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("br", {}),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: "Drop files, a folder, or a zip here \u2014 or click to choose files." }),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("br", {}),
-                "A folder works: Telegram ships ",
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("code", { children: "ChatExport_\u2026/result.json" }),
-                ", and dropping the folder walks it. Everything stays on this machine."
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => fileRef.current?.click(), children: "Choose files" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: () => folderRef.current?.click(), children: "Choose folder" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "pager-info", style: { alignSelf: "center" }, children: writeEnabled ? "or drag one onto the box, or paste its path below" : "tick Ingest Ready below to enable staging" })
-          ] }),
-          dropNotice && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            "div",
-            {
-              className: "pager-info",
-              style: { color: "var(--orange-text)", marginTop: 8 },
-              children: dropNotice
-            }
-          ),
-          stagedCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { marginTop: 8 }, children: stagedRoots(staged).map((row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
-            "div",
-            {
-              className: "mono",
               style: {
-                color: !row.recognised || row.duplicate ? "var(--red-text)" : "var(--orange-text)",
-                padding: "2px 0",
-                wordBreak: "break-all"
+                borderTop: "2px solid var(--text)",
+                borderBottom: "2px solid var(--text)",
+                padding: "12px 0 14px",
+                margin: "4px 0 18px"
               },
               children: [
-                row.label,
-                row.count > 1 ? `  (${row.count} files)` : "",
-                !row.recognised ? "  \xB7 not recognised" : "",
-                row.recognised && row.duplicate ? "  \xB7 already ingested, will be skipped" : ""
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  "div",
+                  {
+                    style: {
+                      fontSize: 11,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      fontWeight: 700,
+                      marginBottom: 10,
+                      color: "var(--text)"
+                    },
+                    children: "Ingest"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  "input",
+                  {
+                    ref: fileRef,
+                    type: "file",
+                    multiple: true,
+                    style: { display: "none" },
+                    onChange: (event) => {
+                      const files = Array.from(event.target.files || []);
+                      event.target.value = "";
+                      stageFiles(files);
+                    }
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  "input",
+                  {
+                    ref: folderRef,
+                    type: "file",
+                    multiple: true,
+                    webkitdirectory: "",
+                    directory: "",
+                    style: { display: "none" },
+                    onChange: (event) => {
+                      const files = Array.from(event.target.files || []);
+                      event.target.value = "";
+                      stageFiles(files);
+                    }
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                  "div",
+                  {
+                    className: "dropzone",
+                    ref: dropRef,
+                    "data-uppie": "drop",
+                    onClick: () => fileRef.current?.click(),
+                    onDragLeave: () => dropRef.current?.classList.remove("over"),
+                    onDragEnter: (event) => {
+                      event.preventDefault();
+                      dropRef.current?.classList.add("over");
+                    },
+                    onDragOver: (event) => {
+                      event.preventDefault();
+                      dropRef.current?.classList.add("over");
+                    },
+                    style: { cursor: "pointer" },
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(FileUp, { size: 18, style: { marginBottom: 6 } }),
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("br", {}),
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("strong", { children: "Drop files, a folder, or a zip here \u2014 or click to choose files." }),
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("br", {}),
+                      "A folder works: Telegram ships ",
+                      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("code", { children: "ChatExport_\u2026/result.json" }),
+                      ", and dropping the folder walks it. Everything stays on this machine."
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => fileRef.current?.click(), children: "Choose files" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: () => folderRef.current?.click(), children: "Choose folder" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "pager-info", style: { alignSelf: "center" }, children: writeEnabled ? "or drag one onto the box, or paste its path below" : "tick Ingest Ready below to enable staging" })
+                ] }),
+                dropNotice && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  "div",
+                  {
+                    className: "pager-info",
+                    style: { color: "var(--orange-text)", marginTop: 8 },
+                    children: dropNotice
+                  }
+                ),
+                stagedCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { marginTop: 8 }, children: stagedRoots(staged).map((row) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+                  "div",
+                  {
+                    className: "mono",
+                    style: {
+                      color: !row.recognised || row.duplicate ? "var(--red-text)" : "var(--orange-text)",
+                      padding: "2px 0",
+                      wordBreak: "break-all"
+                    },
+                    children: [
+                      row.label,
+                      row.count > 1 ? `  (${row.count} files)` : "",
+                      !row.recognised ? "  \xB7 not recognised" : "",
+                      row.recognised && row.duplicate ? "  \xB7 already ingested, will be skipped" : ""
+                    ]
+                  },
+                  row.label
+                )) }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  TextField,
+                  {
+                    label: "\u2026or paste a path",
+                    value: paths,
+                    onChange: setPaths,
+                    placeholder: "C:/Users/me/Downloads/Telegram Desktop/ChatExport_2026-11-14",
+                    hint: "One per line. For a folder export (Telegram writes a directory) or a file too large to upload. Files are COPIED into spool/real/<platform>/, chosen by content, never by filename."
+                  }
+                ),
+                preview && (preview.legs || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "pager-info", style: { margin: "8px 0 4px" }, children: [
+                  "spool contains ",
+                  (preview.legs || []).length,
+                  " export",
+                  (preview.legs || []).length === 1 ? "" : "s",
+                  ":",
+                  " ",
+                  [...new Set((preview.legs || []).map((leg) => leg.platform || "unrecognised"))].sort().join(", ")
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "IMAP INBOX" }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: [
+                  "For any IMAP email or Gmail. Outlook is ",
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("code", { children: ".pst" }),
+                  " file only as dropped above."
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    TextField,
+                    {
+                      label: "email",
+                      value: imapEmail,
+                      onChange: (value) => {
+                        setImapEmail(value);
+                        const domain = (value.split("@")[1] || "").toLowerCase();
+                        if (!imapHost && HOST_HINTS[domain]) setImapHost(HOST_HINTS[domain]);
+                      },
+                      placeholder: "you@yourdomain.com",
+                      autoComplete: "off"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "flex-end", gap: 6 }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { flex: 1, minWidth: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                      TextField,
+                      {
+                        label: "password",
+                        type: showPassword ? "text" : "password",
+                        value: imapPassword,
+                        onChange: setImapPassword,
+                        placeholder: savedPassword ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)" : "app password",
+                        autoComplete: "new-password"
+                      }
+                    ) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                      "button",
+                      {
+                        className: "ghost",
+                        onClick: () => setShowPassword((value) => !value),
+                        title: showPassword ? "Hide the password" : "Show the password",
+                        style: { padding: "5px 8px", marginBottom: 1 },
+                        children: showPassword ? "hide" : "show"
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    TextField,
+                    {
+                      label: "host",
+                      value: imapHost,
+                      onChange: setImapHost,
+                      placeholder: "imap.gmail.com"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    TextField,
+                    {
+                      label: "port",
+                      value: imapPort,
+                      onChange: setImapPort,
+                      placeholder: "993"
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    Check,
+                    {
+                      label: "Save credentials",
+                      checked: imapOn,
+                      onChange: setImapOn,
+                      hint: "Writes these credentials to ./.env only if the ingest succeeds. Reading the mailbox happens whenever an address is above \u2014 this box does not control that."
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "pager-info", children: [
+                    saved.configured ? `in env: ${saved.email}` : "no credentials saved yet",
+                    saved.in_graph ? ` \xB7 in graph: ${saved.in_graph} (${saved.graph_messages} msgs)` : " \xB7 in graph: none"
+                  ] })
+                ] }),
+                saved.configured && imapEmail.trim() && !matchesSaved ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 6, color: "var(--red-text)", fontWeight: 600 }, children: [
+                  "This will overwrite ",
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("strong", { children: saved.email }),
+                  " \u2014 its email messages are deleted from the graph first. Other platforms are untouched."
+                ] }) : null
               ]
-            },
-            row.label
-          )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            TextField,
-            {
-              label: "\u2026or paste a path",
-              value: paths,
-              onChange: setPaths,
-              placeholder: "C:/Users/me/Downloads/Telegram Desktop/ChatExport_2026-11-14",
-              hint: "One per line. For a folder export (Telegram writes a directory) or a file too large to upload. Files are COPIED into spool/real/<platform>/, chosen by content, never by filename."
             }
           ),
-          preview && (preview.legs || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "pager-info", style: { margin: "8px 0 4px" }, children: [
-            "spool contains ",
-            (preview.legs || []).length,
-            " export",
-            (preview.legs || []).length === 1 ? "" : "s",
-            ":",
-            " ",
-            [...new Set((preview.legs || []).map((leg) => leg.platform || "unrecognised"))].sort().join(", ")
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "IMAP INBOX" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: [
-            "For any IMAP email or Gmail. Outlook is ",
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("code", { children: ".pst" }),
-            " file only as dropped above."
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-              TextField,
-              {
-                label: "email",
-                value: imapEmail,
-                onChange: (value) => {
-                  setImapEmail(value);
-                  const domain = (value.split("@")[1] || "").toLowerCase();
-                  if (!imapHost && HOST_HINTS[domain]) setImapHost(HOST_HINTS[domain]);
-                },
-                placeholder: "you@yourdomain.com",
-                autoComplete: "off"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "flex-end", gap: 6 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { flex: 1, minWidth: 0 }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-                TextField,
-                {
-                  label: "password",
-                  type: showPassword ? "text" : "password",
-                  value: imapPassword,
-                  onChange: setImapPassword,
-                  placeholder: savedPassword ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (saved)" : "app password",
-                  autoComplete: "new-password"
-                }
-              ) }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-                "button",
-                {
-                  className: "ghost",
-                  onClick: () => setShowPassword((value) => !value),
-                  title: showPassword ? "Hide the password" : "Show the password",
-                  style: { padding: "5px 8px", marginBottom: 1 },
-                  children: showPassword ? "hide" : "show"
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-              TextField,
-              {
-                label: "host",
-                value: imapHost,
-                onChange: setImapHost,
-                placeholder: "imap.gmail.com"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-              TextField,
-              {
-                label: "port",
-                value: imapPort,
-                onChange: setImapPort,
-                placeholder: "993"
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-              Check,
-              {
-                label: "Save credentials",
-                checked: imapOn,
-                onChange: setImapOn,
-                hint: "Writes these credentials to ./.env only if the ingest succeeds. Reading the mailbox happens whenever an address is above \u2014 this box does not control that."
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "pager-info", children: [
-              saved.configured ? `in env: ${saved.email}` : "no credentials saved yet",
-              saved.in_graph ? ` \xB7 in graph: ${saved.in_graph} (${saved.graph_messages} msgs)` : " \xB7 in graph: none"
-            ] })
-          ] }),
-          saved.configured && imapEmail.trim() && !matchesSaved ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 6, color: "var(--red-text)", fontWeight: 600 }, children: [
-            "This will overwrite ",
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: saved.email }),
-            " \u2014 its email messages are deleted from the graph first. Other platforms are untouched."
-          ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             "hr",
             {
               style: {
@@ -20008,9 +20284,9 @@
               }
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "How far back" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Applied to every leg at parse time. A message outside the window is counted as skipped, never silently dropped." }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }, children: WINDOWS.map((option) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "How far back" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8 }, children: "Applied to every leg at parse time. A message outside the window is counted as skipped, never silently dropped." }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }, children: WINDOWS.map((option) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             "button",
             {
               className: window_ === option.key ? "active" : "ghost",
@@ -20019,7 +20295,7 @@
             },
             option.key
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             TextField,
             {
               label: "tz offset (hours)",
@@ -20029,8 +20305,8 @@
               hint: "e.g. -5 for US Eastern. Only Telegram, WhatsApp and Messenger accept it."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Groups" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "Groups" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label: "Exclude groups where the Owner never spoke",
@@ -20039,11 +20315,11 @@
               hint: "Parse time, permanent. A group you were added to and never spoke in is not a conversation you had. Ticked, those threads are dropped before any node is created."
             }
           ),
-          silentGroups && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", gap: 16, margin: "2px 0 10px 22px" }, children: [
+          silentGroups && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", gap: 16, margin: "2px 0 10px 22px" }, children: [
             ["telegram", "Telegram"],
             ["whatsapp", "WhatsApp"],
             ["messenger", "Fcbk Mssgr"]
-          ].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          ].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label,
@@ -20052,9 +20328,9 @@
             },
             key
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8, marginLeft: 22 }, children: 'Not the same as the Canvas "hide threads where the owner never sent a message" \u2014 that one is a view toggle and is reversible. This one decides what is stored.' }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Email spam" }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "empty", style: { paddingTop: 0, paddingBottom: 8, marginLeft: 22 }, children: 'Not the same as the Canvas "hide threads where the owner never sent a message" \u2014 that one is a view toggle and is reversible. This one decides what is stored.' }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "Email spam" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label: "Exclude email threads of 10+ messages with no Owner reply",
@@ -20063,7 +20339,7 @@
               hint: "Parse time, permanent. A long thread you never replied to is almost always a broadcast, a notification chain or a mailing list. A short thread someone started with you is kept."
             }
           ),
-          spamThreads && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", gap: 16, margin: "2px 0 10px 22px" }, children: [["email", "Email"], ["outlook", "Outlook"]].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          spamThreads && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", gap: 16, margin: "2px 0 10px 22px" }, children: [["email", "Email"], ["outlook", "Outlook"]].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label,
@@ -20072,7 +20348,7 @@
             },
             key
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label: "Exclude Facebook groups with 50%+ non-conversation messages",
@@ -20081,7 +20357,7 @@
               hint: "Fcbk Mssgr only. Drops group threads where at least half the rows are housekeeping \u2014 'sent a link', 'added X to the group', 'left the group'. Real group chats sit far below that ratio."
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             Check,
             {
               label: "Exclude LinkedIn mssgs where Owner sent 1 message with no response",
@@ -20090,47 +20366,47 @@
               hint: "LinkedIn only. Drops threads the Owner never took part in that are promotional \u2014 InMail editor markup, or a LinkedIn Member / Talent Solutions sender. The Owner's own 1-message InMails look identical, so they are kept."
             }
           ),
-          error && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "error", style: { marginTop: 12 }, children: error }),
-          halted && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "error", style: { marginTop: 12 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("strong", { children: [
+          error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "error", style: { marginTop: 12 }, children: error }),
+          halted && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "error", style: { marginTop: 12 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("strong", { children: [
               halted.failed.length,
               " leg(s) could not be ingested."
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { marginTop: 6 }, children: halted.failed.map((batch) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { marginTop: 6 }, children: halted.failed.map((batch) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { children: [
               batch.platform,
               ": ",
               batch.error
             ] }, batch.platform)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: continueWithout, disabled: busy, children: "Exclude and continue" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "ghost", onClick: cancelRun, disabled: busy, children: "Cancel" })
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 10 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { onClick: continueWithout, disabled: busy, children: "Exclude and continue" }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { className: "ghost", onClick: cancelRun, disabled: busy, children: "Cancel" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "pager-info", style: { marginTop: 8 }, children: "Continuing re-runs the whole ingest without that leg. Every write is a MERGE on a stable key, so nothing already written is duplicated." })
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "pager-info", style: { marginTop: 8 }, children: "Continuing re-runs the whole ingest without that leg. Every write is a MERGE on a stable key, so nothing already written is duplicated." })
           ] }),
-          report && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Report" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("dl", { className: "kv", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dt", { children: "store" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dd", { className: "mono", children: report.store }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dt", { children: "elapsed" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("dd", { children: [
+          report && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "Report" }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("dl", { className: "kv", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dt", { children: "store" }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dd", { className: "mono", children: report.store }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dt", { children: "elapsed" }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("dd", { children: [
                 Number(report.elapsed_s || 0).toFixed(2),
                 "s"
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dt", { children: "workers" }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dd", { children: report.workers }),
-              report.owner_note && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dt", { children: "owner" }),
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("dd", { children: report.owner_note })
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dt", { children: "workers" }),
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dd", { children: report.workers }),
+              report.owner_note && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dt", { children: "owner" }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("dd", { children: report.owner_note })
               ] })
             ] }),
-            (report.batches || []).map((batch, index) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "result-row", style: { cursor: "default" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "result-snippet", children: [
+            (report.batches || []).map((batch, index) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "result-row", style: { cursor: "default" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "result-snippet", children: [
                 batch.platform || "?",
                 " \xB7 ",
                 batch.path
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "result-meta", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "result-meta", children: [
                 batch.messages,
                 " msgs \xB7 ",
                 batch.attachments,
@@ -20138,13 +20414,13 @@
                 batch.verified ? " \xB7 verified" : "",
                 batch.error ? ` \xB7 ${batch.error}` : ""
               ] }),
-              Object.entries(batch.skipped || {}).map(([reason, count]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "result-meta", children: [
+              Object.entries(batch.skipped || {}).map(([reason, count]) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "result-meta", children: [
                 "skipped ",
                 count,
                 ": ",
                 reason
               ] }, reason)),
-              (batch.warnings || []).map((warning, warningIndex) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+              (batch.warnings || []).map((warning, warningIndex) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
                 "div",
                 {
                   className: "result-meta",
@@ -20154,12 +20430,12 @@
                 warningIndex
               ))
             ] }, index)),
-            (report.unrecognised || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Not recognised \u2014 kept, not guessed" }),
-              report.unrecognised.map((path, index) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "mono", style: { color: "var(--orange-text)" }, children: path }, index))
+            (report.unrecognised || []).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "Not recognised \u2014 kept, not guessed" }),
+              report.unrecognised.map((path, index) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "mono", style: { color: "var(--orange-text)" }, children: path }, index))
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             "hr",
             {
               style: {
@@ -20169,8 +20445,8 @@
               }
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { className: "section", children: "Ingest log" }),
-          log.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "empty", style: { paddingTop: 0 }, children: "Nothing yet. Press Ingest to start." }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { maxHeight: 220, overflowY: "auto" }, children: log.map((entry, index) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("h2", { className: "section", children: "Ingest log" }),
+          log.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "empty", style: { paddingTop: 0 }, children: "Nothing yet. Press Ingest to start." }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { maxHeight: 220, overflowY: "auto" }, children: log.map((entry, index) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
             "div",
             {
               className: "result-meta",
@@ -20193,64 +20469,64 @@
   }
 
   // app/ui/src/components/modals/KBModal.jsx
-  var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime13 = __toESM(require_jsx_runtime(), 1);
   function KBModal({ onClose }) {
     const health = useFetch(() => api.health(), []);
     const stats = useFetch(() => api.stats(), []);
     const types = useFetch(() => api.types(), []);
     const kb = useFetch(() => api.kb(), []);
-    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Modal, { title: "Knowledge Base", onClose, side: true, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Store" }),
-      health.loading && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "empty", children: "Reading\u2026" }),
-      health.error && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "error", children: health.error }),
-      health.data && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("dl", { className: "kv", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dt", { children: "file" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dd", { className: "mono", children: health.data.store }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dt", { children: "size" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dd", { children: formatBytes(health.data.store_bytes) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dt", { children: "exists" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dd", { children: health.data.store_exists ? "yes" : "no \u2014 ingest something first" })
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Modal, { title: "Knowledge Base", onClose, side: true, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Store" }),
+      health.loading && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "Reading\u2026" }),
+      health.error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: health.error }),
+      health.data && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("dl", { className: "kv", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dt", { children: "file" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dd", { className: "mono", children: health.data.store }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dt", { children: "size" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dd", { children: formatBytes(health.data.store_bytes) }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dt", { children: "exists" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dd", { children: health.data.store_exists ? "yes" : "no \u2014 ingest something first" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Counts" }),
-      stats.loading && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "empty", children: "Counting\u2026" }),
-      stats.error && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "error", children: stats.error }),
-      stats.data && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "stat-grid", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "messages", value: stats.data.messages }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "threads", value: stats.data.threads }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "correspondents", value: stats.data.correspondents }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "attachments", value: stats.data.attachments }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "withheld", value: stats.data.withheld_total }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Stat, { label: "non-text", value: stats.data.non_text_total })
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Counts" }),
+      stats.loading && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "Counting\u2026" }),
+      stats.error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: stats.error }),
+      stats.data && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "stat-grid", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "messages", value: stats.data.messages }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "threads", value: stats.data.threads }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "correspondents", value: stats.data.correspondents }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "attachments", value: stats.data.attachments }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "withheld", value: stats.data.withheld_total }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Stat, { label: "non-text", value: stats.data.non_text_total })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Withheld \u2014 aliased, not deleted" }),
-        Object.keys(stats.data.withheld || {}).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "empty", children: "Nothing was withheld. Either the scrub gate is off, or this store holds no PII in the classes it watches." }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dl", { className: "kv", children: Object.entries(stats.data.withheld).map(([kind, count]) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Row, { label: kind.replace(/_/g, " "), value: formatCount(count) }, kind)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "empty", style: { paddingTop: 6 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Withheld \u2014 aliased, not deleted" }),
+        Object.keys(stats.data.withheld || {}).length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "Nothing was withheld. Either the scrub gate is off, or this store holds no PII in the classes it watches." }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dl", { className: "kv", children: Object.entries(stats.data.withheld).map(([kind, count]) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Row, { label: kind.replace(/_/g, " "), value: formatCount(count) }, kind)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "empty", style: { paddingTop: 6 }, children: [
           "Aliases like ",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("code", { children: "PHONE-1" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("code", { children: "PHONE-1" }),
           " stay in the message bodies, so the relation stays visible while the value does not. The alias \u2192 real mapping is memory-only and is never written to disk."
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Platforms" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dl", { className: "kv", children: Object.entries(stats.data.platforms || {}).map(([platform, count]) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Row, { label: platform, value: formatCount(count) }, platform)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Not plain text" }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dl", { className: "kv", children: Object.entries(stats.data.non_text || {}).map(([kind, count]) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Row, { label: kind, value: formatCount(count) }, kind)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "empty", style: { paddingTop: 6 }, children: "Counted and reported, never dropped. A poll, a sticker or a call is a fact about the conversation even when there is no body to read." })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Platforms" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dl", { className: "kv", children: Object.entries(stats.data.platforms || {}).map(([platform, count]) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Row, { label: platform, value: formatCount(count) }, platform)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Not plain text" }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dl", { className: "kv", children: Object.entries(stats.data.non_text || {}).map(([kind, count]) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Row, { label: kind, value: formatCount(count) }, kind)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", style: { paddingTop: 6 }, children: "Counted and reported, never dropped. A poll, a sticker or a call is a fact about the conversation even when there is no body to read." })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", children: "Types in the store" }),
-      types.error && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "error", children: types.error }),
-      types.data && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "kv-pair", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Nodes" }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dl", { className: "kv", children: types.data.node_types.map((type) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Row, { label: type.type, value: formatCount(type.count) }, type.type)) })
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", children: "Types in the store" }),
+      types.error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: types.error }),
+      types.data && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "kv-pair", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Nodes" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dl", { className: "kv", children: types.data.node_types.map((type) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Row, { label: type.type, value: formatCount(type.count) }, type.type)) })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Edges" }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dl", { className: "kv", children: types.data.edge_types.map((type) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Row, { label: type.type, value: formatCount(type.count) }, type.type)) })
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("h2", { className: "section", style: { marginTop: 0 }, children: "Edges" }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dl", { className: "kv", children: types.data.edge_types.map((type) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Row, { label: type.type, value: formatCount(type.count) }, type.type)) })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("h2", { className: "section", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("h2", { className: "section", children: [
         "App",
-        kb.data && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "kb-version", children: [
+        kb.data && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "kb-version", children: [
           " ",
           "v",
           kb.data.app_version,
@@ -20258,287 +20534,94 @@
           kb.data.app_spec_date
         ] })
       ] }),
-      kb.loading && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "empty", children: "Reading\u2026" }),
-      kb.error && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "error", children: kb.error }),
-      kb.data && kb.data.app_sections.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("details", { className: "kb-section", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("summary", { children: entry.title }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "kb-doc", children: entry.doc })
-      ] }, entry.id))
+      kb.loading && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "Reading\u2026" }),
+      kb.error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: kb.error }),
+      kb.data && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(SectionList, { sections: kb.data.app_sections })
     ] });
   }
+  function SectionList({ sections }) {
+    const isChild = (entry) => Boolean(entry.parent);
+    const tops = sections.filter((entry) => !isChild(entry));
+    const childrenOf = (id) => sections.filter((entry) => entry.parent === id);
+    return tops.map((entry) => {
+      const kids = childrenOf(entry.id);
+      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("details", { className: "kb-section", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("summary", { children: entry.title }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "kb-doc", children: entry.doc }),
+        kids.map((child) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("details", { className: "kb-section kb-child", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("summary", { children: child.title }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "kb-doc", children: child.doc })
+        ] }, child.id))
+      ] }, entry.id);
+    });
+  }
   function Stat({ label, value }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "stat", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "stat-value", children: formatCount(value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "stat-label", children: label })
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "stat", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "stat-value", children: formatCount(value) }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "stat-label", children: label })
     ] });
   }
   function Row({ label, value }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dt", { children: label }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("dd", { children: value })
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dt", { children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("dd", { children: value })
     ] });
   }
 
   // app/ui/src/components/modals/SelfCheckModal.jsx
-  var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime14 = __toESM(require_jsx_runtime(), 1);
   function SelfCheckModal({ onClose }) {
     const report = useFetch(() => api.selfcheck(), []);
     const checks = report.data?.checks || [];
     const critical = checks.filter((c) => !c.ok && c.severity === "critical");
     const warnings = checks.filter((c) => !c.ok && c.severity === "warn");
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Modal, { title: "Self-check", onClose, side: true, left: true, children: [
-      report.loading && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "empty", children: "Running the checks\u2026" }),
-      report.error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "error", children: report.error }),
-      report.data && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: `selfcheck-verdict ${report.data.ok ? "good" : "bad"}`, children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Modal, { title: "Self-check", onClose, side: true, left: true, children: [
+      report.loading && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "empty", children: "Running the checks\u2026" }),
+      report.error && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "error", children: report.error }),
+      report.data && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: `selfcheck-verdict ${report.data.ok ? "good" : "bad"}`, children: [
           report.data.ok ? `all clear \xB7 ${checks.length} checks \xB7 ${Math.round(report.data.ms)} ms` : `${critical.length} critical failure(s)`,
           warnings.length > 0 && ` \xB7 ${warnings.length} warning(s)`
         ] }),
-        !report.data.ok && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "error", style: { marginBottom: 10 }, children: [
+        !report.data.ok && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "error", style: { marginBottom: 10 }, children: [
           "The app should not be running. Close it and fix the failures below, or start it deliberately with ",
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("code", { children: "python -m app --allow-unsafe" }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("code", { children: "python -m app --allow-unsafe" }),
           "."
         ] }),
-        checks.map((check) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+        checks.map((check) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "div",
           {
             className: `selfcheck-row ${check.ok ? "good" : check.severity === "critical" ? "bad" : "warn"}`,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "selfcheck-head", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "selfcheck-mark", children: check.ok ? "\u2713" : check.severity === "critical" ? "\u2715" : "!" }),
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "selfcheck-title", children: check.title }),
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "selfcheck-ms", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "selfcheck-head", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "selfcheck-mark", children: check.ok ? "\u2713" : check.severity === "critical" ? "\u2715" : "!" }),
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "selfcheck-title", children: check.title }),
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "selfcheck-ms", children: [
                   check.ms.toFixed(0),
                   " ms"
                 ] })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "selfcheck-detail", children: check.detail }),
-              check.why && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "selfcheck-why", children: check.why }),
-              check.source && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "selfcheck-source", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "selfcheck-detail", children: check.detail }),
+              check.why && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "selfcheck-why", children: check.why }),
+              check.source && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "selfcheck-source", children: [
                 "check: ",
-                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("code", { children: check.source })
+                /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("code", { children: check.source })
               ] })
             ]
           },
           check.id
         )),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "empty", style: { paddingTop: 10 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "empty", style: { paddingTop: 10 }, children: [
           "Run it yourself: ",
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("code", { children: "python scripts/selfcheck.py" }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("code", { children: "python scripts/selfcheck.py" }),
           " \u2014 the same checks, in the console, with a non-zero exit on a critical failure."
         ] })
       ] })
     ] });
   }
 
-  // app/ui/src/components/modals/UtilitiesModal.jsx
-  var import_react15 = __toESM(require_react(), 1);
-  var import_jsx_runtime13 = __toESM(require_jsx_runtime(), 1);
-  function UtilitiesModal({ onClose, onChanged }) {
-    const [rows, setRows] = (0, import_react15.useState)(null);
-    const [enabled, setEnabled] = (0, import_react15.useState)(null);
-    const [busy, setBusy] = (0, import_react15.useState)(false);
-    const [error, setError] = (0, import_react15.useState)(null);
-    const [embed, setEmbed] = (0, import_react15.useState)(null);
-    const [embedBusy, setEmbedBusy] = (0, import_react15.useState)(false);
-    const [flushBusy, setFlushBusy] = (0, import_react15.useState)(false);
-    const [embedLog, setEmbedLog] = (0, import_react15.useState)([]);
-    const [embedError, setEmbedError] = (0, import_react15.useState)(null);
-    const stopRef = (0, import_react15.useRef)(false);
-    const runFlush = async () => {
-      setFlushBusy(true);
-      setEmbedError(null);
-      setEmbedLog((prev) => [...prev, "deleting embeddings\u2026"]);
-      try {
-        const result = await api.flushEmbeds({ writeEnabled: true });
-        setEmbedLog((prev) => [
-          ...prev,
-          `deleted \u2014 ${result.nodes} nodes kept, ${result.edges} edges kept`,
-          `reclaimed ${result.reclaimed_mb} MB (${result.mb_before} \u2192 ${result.mb_after} MB)`
-        ]);
-        await refreshEmbed();
-      } catch (err) {
-        setEmbedError(err.message);
-        setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
-      } finally {
-        setFlushBusy(false);
-      }
-    };
-    const refreshEmbed = (0, import_react15.useCallback)(
-      () => api.embedStatus().then((data) => {
-        setEmbed(data);
-        return data;
-      }).catch((err) => {
-        setEmbedError(err.message);
-        return null;
-      }),
-      []
-    );
-    (0, import_react15.useEffect)(() => {
-      refreshEmbed();
-    }, [refreshEmbed]);
-    const runEmbed = async () => {
-      stopRef.current = false;
-      setEmbedBusy(true);
-      setEmbedError(null);
-      setEmbedLog(["starting\u2026"]);
-      let total = 0;
-      let skipped = 0;
-      try {
-        for (; ; ) {
-          if (stopRef.current) {
-            setEmbedLog((prev) => [...prev, "stopped by user"]);
-            break;
-          }
-          const result = await api.embed({ limit: 5e3, writeEnabled: true });
-          const nodes = result.nodes_embedded || 0;
-          total += (result.embedded || 0) + nodes;
-          skipped += result.skipped || 0;
-          setEmbedLog((prev) => [
-            ...prev,
-            `batch: ${result.embedded} messages \xB7 ${nodes} nodes embedded \xB7 ${result.skipped} screened \xB7 ${result.remaining + (result.nodes_remaining || 0)} left`
-          ]);
-          await refreshEmbed();
-          if (result.done || !result.embedded && !nodes && !result.skipped) break;
-        }
-        setEmbedLog((prev) => [
-          ...prev,
-          `done \u2014 ${total} embedded, ${skipped} skipped this run`
-        ]);
-      } catch (err) {
-        setEmbedError(err.message);
-        setEmbedLog((prev) => [...prev, `error: ${err.message}`]);
-      } finally {
-        setEmbedBusy(false);
-        await refreshEmbed();
-      }
-    };
-    (0, import_react15.useEffect)(() => {
-      let cancelled = false;
-      api.platforms().then((data) => {
-        if (cancelled) return;
-        setRows(data.platforms || []);
-        setEnabled(
-          data.active === null ? (data.platforms || []).map((row) => row.platform) : data.active
-        );
-      }).catch((err) => {
-        if (!cancelled) setError(err.message);
-      });
-      return () => {
-        cancelled = true;
-      };
-    }, []);
-    const apply = async (next) => {
-      setEnabled(next);
-      setBusy(true);
-      setError(null);
-      try {
-        const data = await api.setPlatforms(next);
-        setRows(data.platforms || []);
-        onChanged?.(data);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setBusy(false);
-      }
-    };
-    const toggle = (platform) => {
-      const next = enabled.includes(platform) ? enabled.filter((value) => value !== platform) : [...enabled, platform];
-      apply(next);
-    };
-    const all = (rows || []).map((row) => row.platform);
-    const everythingOn = enabled && all.length > 0 && all.every((p) => enabled.includes(p));
-    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
-      Modal,
-      {
-        title: "Utilities \u2014 platforms",
-        onClose,
-        side: true,
-        footer: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "pager-info", children: [
-            enabled ? `${enabled.length} of ${all.length} on` : "\u2026",
-            busy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoaderCircle, { size: 12, className: "spin", style: { marginLeft: 6 } })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "spacer" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply([]), disabled: busy, children: "None" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => apply(null), disabled: busy, children: "All" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { onClick: onClose, children: "Done" })
-        ] }),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", style: { paddingTop: 0 }, children: "Unticking a platform removes its threads, correspondents and messages from the graph \u2014 and from search and the AI chat. The store is untouched; this is a view, and it is reversible." }),
-          error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: error }),
-          !rows && !error && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "Reading the store\u2026" }),
-          (rows || []).map((row) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("label", { className: "check", style: { marginBottom: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-              "input",
-              {
-                type: "checkbox",
-                checked: !!enabled?.includes(row.platform),
-                onChange: () => toggle(row.platform),
-                disabled: busy || !row.built
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-              "span",
-              {
-                className: "legend-swatch",
-                style: {
-                  background: row.built ? platformColor(row.platform) : "transparent",
-                  border: row.built ? "none" : "1px dashed var(--muted)",
-                  marginRight: 2
-                }
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { minWidth: 90 }, children: platformLabel(row.platform) }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "pager-info", children: row.built ? `${formatCount(row.count)} messages` : "not built yet" })
-          ] }, row.platform)),
-          rows?.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "empty", children: "No messages in the store yet \u2014 ingest something first." }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { marginTop: 14 }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-            Check,
-            {
-              label: "Everything on (no filter)",
-              checked: !!everythingOn,
-              onChange: () => apply(everythingOn ? [] : null),
-              hint: "Clearing the filter is not the same as ticking every box: a platform added later is included automatically."
-            }
-          ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("hr", { style: { margin: "18px 0 14px", border: 0, borderTop: "1px solid var(--line)" } }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "pane-title", style: { marginBottom: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("strong", { children: "Embeddings Ingest" }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "pager-info", style: { marginBottom: 4 }, children: [
-            "running: ",
-            embed?.model || "embeddinggemma"
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "pager-info", style: { marginBottom: 4 }, children: "Expect ~60s for 2,000 short messages | 5-15 min for a real 4,000-message graph" }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "pager-info", style: { marginBottom: 10 }, children: embed ? `${formatCount(embed.embedded)} embedded \xB7 ${formatCount(embed.skipped)} screened \xB7 vector store ${embed.store_mb} MB` : "reading\u2026" }),
-          embedError && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "error", children: embedError }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 6, marginBottom: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { onClick: runEmbed, disabled: embedBusy || flushBusy, children: embedBusy ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoaderCircle, { size: 12, className: "spin" }),
-              " Embedding\u2026"
-            ] }) : "Embed now" }),
-            embedBusy && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { className: "ghost", onClick: () => stopRef.current = true, children: "Stop" }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
-              "button",
-              {
-                className: "ghost",
-                onClick: runFlush,
-                disabled: embedBusy || flushBusy || !embed?.embedded,
-                title: "Delete every vector and reclaim the disk. The graph itself is kept \u2014 only the embeddings go.",
-                children: flushBusy ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(LoaderCircle, { size: 12, className: "spin" }),
-                  " Deleting\u2026"
-                ] }) : "Delete embeds"
-              }
-            )
-          ] }),
-          embedLog.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("pre", { className: "embed-log", children: embedLog.slice(-8).join("\n") })
-        ]
-      }
-    );
-  }
-
   // app/ui/src/App.jsx
-  var import_jsx_runtime14 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
   function App() {
     const [theme, setTheme] = (0, import_react16.useState)(loadTheme);
     const [chatOpen, setChatOpen] = (0, import_react16.useState)(true);
@@ -20814,8 +20897,8 @@
       }
       return { nodeType: "search results", label: entry.query };
     }, [viewer.current]);
-    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "shell", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "shell", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
         CommandBar,
         {
           onSearch: runSearch,
@@ -20828,14 +20911,11 @@
           onToggleChat: () => setChatOpen((open) => !open),
           onOpenModal: setModal,
           storeOk,
-          stats,
-          platformsFiltered: platforms.active !== null,
-          activePlatforms: platforms.active?.length ?? platforms.total,
-          totalPlatforms: platforms.total
+          stats
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "columns", children: [
-        chatOpen && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("aside", { className: `pane chat${chatExpanded ? " expanded" : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "columns", children: [
+        chatOpen && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("aside", { className: `pane chat${chatExpanded ? " expanded" : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           ChatPanel,
           {
             theme,
@@ -20847,8 +20927,8 @@
             onToggleExpand: () => setChatExpanded((value) => !value)
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("main", { style: { flex: 1, position: "relative", minWidth: 0, display: "flex" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("main", { style: { flex: 1, position: "relative", minWidth: 0, display: "flex" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
             GraphCanvas_default,
             {
               ref: canvasRef,
@@ -20858,15 +20938,15 @@
               onBackgroundClick: () => canvasRef.current?.clearHalo()
             }
           ),
-          graphError && !graph && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          graphError && !graph && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
             "div",
             {
               className: "empty",
               style: { position: "absolute", inset: 0, display: "grid", placeItems: "center" },
-              children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "error", style: { maxWidth: 420 }, children: graphError })
+              children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "error", style: { maxWidth: 420 }, children: graphError })
             }
           ),
-          !graph && !graphError && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          !graph && !graphError && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
             "div",
             {
               className: "empty",
@@ -20874,8 +20954,8 @@
               children: "Loading the graph\u2026"
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "canvas-overlay", children: [
-            graph && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "canvas-chip", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "canvas-overlay", children: [
+            graph && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "canvas-chip", children: [
               graph.counts.nodes.toLocaleString(),
               " nodes \xB7",
               " ",
@@ -20883,11 +20963,11 @@
               " edges",
               graph.truncated ? " \xB7 truncated" : ""
             ] }),
-            searchBusy && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "canvas-chip", children: "searching\u2026" })
+            searchBusy && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "canvas-chip", children: "searching\u2026" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(ActivityLog, { entries: activity.entries, onClear: activity.clear })
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(ActivityLog, { entries: activity.entries, onClear: activity.clear })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("aside", { className: `pane viewer${viewerExpanded ? " expanded" : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("aside", { className: `pane viewer${viewerExpanded ? " expanded" : ""}`, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
           Viewer,
           {
             entry: viewer.current,
@@ -20902,9 +20982,9 @@
           }
         ) })
       ] }),
-      modal === "kb" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(KBModal, { onClose: () => setModal(null) }),
-      modal === "ingest" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(IngestModal, { onClose: () => setModal(null), onIngested }),
-      modal === "canvas" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      modal === "kb" && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(KBModal, { onClose: () => setModal(null) }),
+      modal === "ingest" && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(IngestModal, { onClose: () => setModal(null), onIngested }),
+      modal === "canvas" && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
         CanvasModal,
         {
           theme,
@@ -20915,10 +20995,11 @@
             applyCanvas(next);
           },
           graph,
-          platforms: platformRows
+          platforms: platformRows,
+          onPlatformsChanged
         }
       ),
-      modal === "gravity" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      modal === "gravity" && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
         GravityModal,
         {
           theme,
@@ -20927,9 +21008,8 @@
           onRerunLayout: () => canvasRef.current?.rerunLayout()
         }
       ),
-      modal === "utilities" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(UtilitiesModal, { onClose: () => setModal(null), onChanged: onPlatformsChanged }),
-      modal === "selfcheck" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(SelfCheckModal, { onClose: () => setModal(null) }),
-      booting && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+      modal === "selfcheck" && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(SelfCheckModal, { onClose: () => setModal(null) }),
+      booting && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
         BootLog,
         {
           onDone: () => setBooting(false),
@@ -20940,9 +21020,9 @@
   }
 
   // app/ui/src/main.jsx
-  var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime16 = __toESM(require_jsx_runtime(), 1);
   (0, import_client.createRoot)(document.getElementById("root")).render(
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_react17.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(App, {}) })
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_react17.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(App, {}) })
   );
 })();
 /*! Bundled license information:
@@ -21025,7 +21105,6 @@ lucide-react/dist/esm/icons/palette.mjs:
 lucide-react/dist/esm/icons/rotate-ccw.mjs:
 lucide-react/dist/esm/icons/search.mjs:
 lucide-react/dist/esm/icons/send.mjs:
-lucide-react/dist/esm/icons/sliders-horizontal.mjs:
 lucide-react/dist/esm/icons/sparkles.mjs:
 lucide-react/dist/esm/icons/trash.mjs:
 lucide-react/dist/esm/icons/upload.mjs:

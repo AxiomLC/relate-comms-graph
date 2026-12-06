@@ -642,7 +642,7 @@ def _embed_query(text: str) -> list[float]:
     if not status.get("embedded"):
         raise _NeedsEmbedding(
             "hybrid search needs message vectors and this store has none — run embeds in "
-            "Utilities, then try again. `search_body` finds exact words without them."
+            "the Ingest modal, then try again. `search_body` finds exact words without them."
         )
     return tools_module._embed([text or " "])[0]
 

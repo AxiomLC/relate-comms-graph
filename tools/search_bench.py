@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
 
     status = tools.embed_status()
     if status.get("embedded", 0) == 0:
-        print("no embeddings — vector mode skipped (run embeds in Utilities)", file=sys.stderr)
+        print("no embeddings — vector mode skipped (run embeds in the Ingest modal)", file=sys.stderr)
         args.no_vector = True
 
     modes = ["bm25"] + ([] if args.no_vector else ["vector"])

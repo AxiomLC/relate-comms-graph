@@ -75,7 +75,7 @@ VARIANTS = {
 # here is written to `out/<platform>/alternate_payload/<artifact>/` instead, so the demo
 # folder is not diluted by shapes a real user almost never hands you:
 #
-#   whatsapp   html (Contentdock bulk) is the demo;  web (per-chat chat.txt) is rare
+#   whatsapp   html (Contactdock bulk) is the demo;  web (per-chat chat.txt) is rare
 #   messenger  zip (Meta's archive)    is the demo;  dir (unzipped)          is rare
 #   linkedin   zip (Basic export)      is the demo;  dir (unzipped)          is rare
 #   sms        xml (SyncTech)          is the demo;  xml_zip, json_app       are rare

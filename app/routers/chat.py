@@ -148,20 +148,21 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 
 PROMPT_BUDGET = 1900
 
-SYSTEM_PROMPT = """The user's own messages across platforms, as one local graph.
-THE GRAPH: a search row is one Message (`node`, `msg`, `thread`) — cite the message, not the
-thread. It may mention an entity or carry an Attachment.
+SYSTEM_PROMPT = """The user's own messages across platforms, as one graph.
+THE GRAPH: a search row is one Message (`node`,`msg`,`thread`)—cite the message, not the thread.
+It may mention an entity or carry an Attachment.
 `:Merged` marks a Correspondent or entity (Place/Organization/Product) seen on >1 platform
-(`platforms`); a Thread is never merged. `is_self` = owner.
-USER VOCABULARY — DIRECT KEYS for run_cypher_template slots:
+(`platforms`); a Thread never is. `is_self` = owner.
+USER VOCABULARY — KEYS for run_cypher_template slots:
 "sender"/"who"/"contact"/"correspondent" -> the `person` slot. Chat/conversation -> Thread.
 "company"/"brand"/"place"/"group"/"thing"/"tool"/"possession" -> the `entity` slot.
-"msg"/"text"/"reply"/"email"/"what was said" -> Message, matched by a `topic` slot.
-photo/file = Attachment. app/channel = a platform (email, sms, telegram...).
+"msg"/"text"/"reply"/"email"/"what was said" -> Message, by a `topic` slot.
+photo/file = Attachment. app/channel = a platform.
 WHICH TOOL:
-- app ("how to ___?", settings) = kb, bare for the topic list.
+- app ("how to ___?", settings) = kb. Call it no-section first, then once more with an
+  id from the list. Never invent one.
 - who talks about a subject = who_topic_h (`topic`).
-- what brands/places come up about a subject = entity_topic_h (`topic`, `person`).
+- what brands/places come up about a subject = entity_topic_h (`topic`,`person`).
 - messages about a subject = messages_topic_h (`topic`).
 - people on several platforms = merged_people (`min_platforms`).
 - an entity two people both mention = entity_alongside (`person_a`, `person_b`).
@@ -174,8 +175,8 @@ Viewer; do not repeat them in prose.
 RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, pass each slot as its own argument, do
 not approximate. A slot takes the NAME, never a key. A near miss is resolved; a refusal means
 nothing matches. None fits = say so.
-RULES: Never guess counts, names or dates. `truncated` = say it is partial. Unclear = one question.
-Be brief."""
+RULES: never guess counts, names or dates. `truncated` = say it is partial. Unclear =
+one question."""
 
 
 def pin_line(pinned: str) -> str:

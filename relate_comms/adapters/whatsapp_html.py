@@ -2,7 +2,7 @@
 
 WHICH FORMAT THIS IS
 --------------------
-Not WhatsApp's own exporter. A browser extension (WASendly and similar) bulk-downloads
+Not WhatsApp's own exporter. A browser extension (Contactdock and similar) bulk-downloads
 chats as standalone HTML pages, which is the only way to get *many* chats at once — the
 native route is one chat at a time.
 

@@ -16,7 +16,7 @@ import IngestModal from "./components/modals/IngestModal.jsx";
 import KBModal from "./components/modals/KBModal.jsx";
 import SelfCheckModal from "./components/modals/SelfCheckModal.jsx";
 
-import UtilitiesModal from "./components/modals/UtilitiesModal.jsx";
+
 
 /**
  * The shell. It owns exactly four pieces of state, and each one has a reason:
@@ -468,9 +468,6 @@ export default function App() {
         onOpenModal={setModal}
         storeOk={storeOk}
         stats={stats}
-        platformsFiltered={platforms.active !== null}
-        activePlatforms={platforms.active?.length ?? platforms.total}
-        totalPlatforms={platforms.total}
       />
 
       <div className="columns">
@@ -569,6 +566,7 @@ export default function App() {
           }}
           graph={graph}
           platforms={platformRows}
+          onPlatformsChanged={onPlatformsChanged}
         />
       )}
       {modal === "gravity" && (
@@ -578,9 +576,6 @@ export default function App() {
           onClose={() => setModal(null)}
           onRerunLayout={() => canvasRef.current?.rerunLayout()}
         />
-      )}
-      {modal === "utilities" && (
-        <UtilitiesModal onClose={() => setModal(null)} onChanged={onPlatformsChanged} />
       )}
       {modal === "selfcheck" && <SelfCheckModal onClose={() => setModal(null)} />}
 

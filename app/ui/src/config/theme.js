@@ -306,8 +306,9 @@ export const THEME = {
    * (TECHREADME.md §5) — this only decides what is drawn.
    *
    * `platforms` is the canvas's own cluster toggle, and it is NOT the same thing as
-   * the Utilities filter. Utilities narrows what the *tools* return, so search and
-   * the AI chat see less. This hides a cluster from the drawing and nothing else.
+   // the Utilities sub-modal (Canvas → Utility). Utilities narrows what the *tools*
+   // return, so search and the AI chat see less. This hides a cluster from the drawing
+   // and nothing else.
    *
    * `sort` and `limit` decide which nodes survive truncation, so they are a real
    * choice rather than a preference: `messages` keeps the biggest threads, `quiet`

@@ -4,7 +4,7 @@
 process (the MCP server) and the browser *drains* it — reading it deletes it, which is
 right for a viewport that must never show a row twice and wrong for anything durable.
 The UI's actions (ingest, truncate, spool delete, embed, flush) had **no record at all**:
-`IngestModal.note()` and `UtilitiesModal.setEmbedLog()` are `useState`, so the log died
+`IngestModal.note()` and `IngestModal`'s embed log are `useState`, so the log died
 with the modal or the tab.
 
 This file is the durable half. It is:
