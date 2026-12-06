@@ -2176,11 +2176,24 @@ def flush_embeddings(
     """
     require(Access.DESTRUCTIVE, write_enabled=write_enabled, confirmed=confirm)
 
+    # **Phase rows, written before each destructive step.** This is the bug this
+    # instrumentation exists for: a flush once left the store truncated, and nothing on
+    # disk said which step died. A row lands *before* the step it names, so the last line
+    # in `ui.activity.jsonl` is the phase that failed. Best-effort — a log must never
+    # break the flush.
+    from . import ui_log
+
+    started = time.perf_counter()
+
     path = store_path()
     if not path.exists():
         raise ToolError(f"no store at {path}")
 
     before = path.stat().st_size
+    ui_log.append(
+        f"flush start · {before / 1_000_000:.1f} MB · {path.name}",
+        phase="start", bytes=before,
+    )
     # **The scratch name must END IN `.rl`.** Relate decides file-vs-directory store
     # from the extension: `graph.rl.flush` is read as a *directory* store, so the
     # rebuild silently wrote into a folder and the swap produced an empty graph.
@@ -2292,12 +2305,66 @@ def flush_embeddings(
         target.close()
 
     # 3. Swap. The backup is kept until the rename succeeds.
+    #
+    # **Two rows, because this is the destructive window.** Between `path.rename` and
+    # `scratch.rename` the live store does not exist. If the process dies here the last
+    # row says `swap` and the recovery is `graph.bak.rl` -> `graph.rl`. Nothing else in
+    # this function removes the original.
+    ui_log.append(
+        f"flush swap · {len(nodes)} nodes, {len(edges)} edges -> backup",
+        phase="swap", nodes=len(nodes), edges=len(edges), bytes=before,
+    )
     path.rename(backup)
     try:
         scratch.rename(path)
-    except Exception:
+    except Exception as exc:
+        ui_log.append(
+            f"flush swap FAILED ({type(exc).__name__}) · backup restored",
+            status="error", phase="swap",
+        )
         backup.rename(path)
         raise
+
+    # **Verify before the backup is deleted.** The old code unlinked the only surviving
+    # copy on the assumption the rename had landed a good file. It had not always: a
+    # rebuild that wrote an empty or unreadable store reported success and the backup
+    # went with it. Reopen and count first; a mismatch restores and raises.
+    try:
+        check = _connect(read_only=True)
+        try:
+            found = check.cursor().execute(
+                "MATCH (n) RETURN count(n) AS n"
+            ).fetchall()[0]["n"]
+        finally:
+            check.close()
+    except Exception as exc:  # noqa: BLE001 - an unopenable store is the failure
+        found = None
+        ui_log.append(
+            f"flush verify FAILED ({type(exc).__name__}) · backup restored",
+            status="error", phase="verify",
+        )
+
+    if found != len(nodes):
+        # Put the good graph back. The backup has not been unlinked, so this is safe.
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        backup.rename(path)
+        ui_log.append(
+            f"flush ABORTED · rebuilt {found} nodes, expected {len(nodes)} · "
+            f"graph.rl restored from backup",
+            status="error", phase="verify", nodes=found, expected=len(nodes),
+        )
+        raise ToolError(
+            f"flush rebuilt {found} of {len(nodes)} nodes; the store was restored "
+            f"from {backup.name}"
+        )
+
+    ui_log.append(
+        f"flush verify ok · {found} nodes present",
+        phase="verify", nodes=found,
+    )
     backup.unlink()
 
     # 4. Recreate **the whole schema**, not just the search indexes.
@@ -2320,6 +2387,13 @@ def flush_embeddings(
         restored.close()
 
     after = path.stat().st_size
+    ui_log.append(
+        f"flush done · {before / 1_000_000:.1f} -> {after / 1_000_000:.1f} MB · "
+        f"{len(nodes)} nodes, {len(edges)} edges kept",
+        ms=(time.perf_counter() - started) * 1000,
+        phase="done", nodes=len(nodes), edges=len(edges),
+        bytes_before=before, bytes_after=after,
+    )
     return {
         "flushed": True,
         "nodes": len(nodes),
@@ -2992,7 +3066,6 @@ def truncate_store(
     *,
     write_enabled: bool = False,
     confirm: bool = False,
-    also_identity: bool = False,
     also_spool: bool = False,
 ) -> dict[str, Any]:
     """Delete the graph, and the record of what was ingested into it.
@@ -3005,15 +3078,23 @@ def truncate_store(
     next ingest skip every file it had ever seen and produce an empty graph that looks
     like a successful run. That is the one thing this function must not allow.
 
-    `also_identity` removes `store/profile/identity.json` — the per-platform owners and
-    tz offsets. Kept by default, because re-ingesting the same account needs them: the
-    tz offset is part of every wall-clock message key. Drop it when switching accounts,
-    or a stale owner silently marks every row `is_self=False`.
+    **So does the identity, and for the same reason.** `identity.json` says "who the
+    owner is"; it is a fact about the graph that was just deleted. Keeping it is not a
+    convenience — `ingest._owner_forms` **unions** the stored owner into *every*
+    platform's match list, so a name recorded for a test world survives into a real one
+    and silently labels the wrong person as `is_self`. The next ingest derives the owner
+    from the export again (`infer_owner`, `owner_from_personal_information`, `is_self`
+    rows), which is correct precisely because the store is empty.
+
+    There is deliberately **no flag** for this. The rule is derivable rather than a
+    preference: `graph.rl` absent means a first ingest, so derive; present means a delta,
+    so reuse. A toggle would only let a caller pick the wrong answer.
 
     `also_spool` removes the exports themselves from `spool/real/`. Off by default —
     the spool is the user's own downloads, and a wipe of the graph is not a request to
     delete them. It exists because sample files dropped in for a test will otherwise be
-    re-ingested alongside the real ones.
+    re-ingested alongside the real ones. **This one is a real choice**: it deletes data
+    the graph never owned, which is why it alone keeps its switch.
     """
     require(Access.DESTRUCTIVE, write_enabled=write_enabled, confirmed=confirm)
 
@@ -3044,11 +3125,9 @@ def truncate_store(
         removed.append(str(imap_state.path_for(paths.profile_dir())))
 
     identity_file = paths.profile_dir() / "identity.json"
-    if also_identity and identity_file.exists():
+    if identity_file.exists():
         identity_file.unlink()
         removed.append(str(identity_file))
-    elif identity_file.exists():
-        kept.append(str(identity_file))
 
     if also_spool:
         root = paths.real_dir()

@@ -369,7 +369,11 @@ def _resolve_owner(
     profile_dir: str | Path | None,
     result: IngestResult,
 ) -> str | None:
-    """Who is 'me'? Same precedence as every other adapter (§9.2)."""
+    """Who is 'me'? Derived from the payload alone (§9.2).
+
+    **`identity.json` is written, never read** — a stored owner outranking the archive
+    is how a test world's name labelled a real store's rows `is_self`.
+    """
     from .. import identity
 
     if self_id:
@@ -380,11 +384,6 @@ def _resolve_owner(
             except ValueError:
                 pass
         return self_id
-
-    if profile_dir:
-        stored = identity.load_owner(profile_dir, PLATFORM)
-        if stored:
-            return stored
 
     # Breadth, not volume — the rule identity.py already states. A spam thread can
     # contain thousands of rows from one automated account (`Facebook user`, 8171

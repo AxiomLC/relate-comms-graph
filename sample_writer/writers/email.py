@@ -18,6 +18,7 @@ from random import Random
 
 from .. import config
 from ..plan import Plan, Thread
+from ..uniquify import stable_int
 from ..world import World
 
 KIND = "email"
@@ -59,11 +60,11 @@ def _message(thread: Thread, world: World, is_owner: bool, body: str, index: int
         subject if subject.lower().startswith("re:") else f"Re: {subject}"
     )
     msg["Date"] = format_datetime(_moment(thread, index, thread.count))
-    root = f"<{abs(hash((thread.key, 0)))}@{DOMAIN}>"
-    msg["Message-ID"] = f"<{abs(hash((thread.key, index)))}@{DOMAIN}>"
+    root = f"<{stable_int(f'{thread.key}:0')}@{DOMAIN}>"
+    msg["Message-ID"] = f"<{stable_int(f'{thread.key}:{index}')}@{DOMAIN}>"
     msg["References"] = root
     if index > 0:
-        msg["In-Reply-To"] = f"<{abs(hash((thread.key, index - 1)))}@{DOMAIN}>"
+        msg["In-Reply-To"] = f"<{stable_int(f'{thread.key}:{index - 1}')}@{DOMAIN}>"
     msg.set_content(body)
     return msg
 
@@ -98,6 +99,11 @@ def write_eml(plan: Plan, world: World, out_dir: Path, rng: Random,
 WRITERS = {"eml": write_eml}
 
 
-def write(plan: Plan, world: World, out_dir: Path, filer) -> list[Path]:
+def write(plan: Plan, world: World, root_for, filer) -> list[Path]:
+    """`root_for(variant)` gives each variant's output root — demo or alternate."""
     rng = Random(f"{world.seed}:{plan.platform}")
-    return [WRITERS[v](plan, world, out_dir, rng, filer) for v in config.VARIANTS[KIND]]
+    made: list[Path] = []
+    for variant in config.VARIANTS[KIND]:
+        produced = WRITERS[variant](plan, world, root_for(variant), rng, filer)
+        made.extend(produced if isinstance(produced, list) else [produced])
+    return made

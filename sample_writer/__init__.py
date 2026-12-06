@@ -2,7 +2,8 @@
 
     python -m sample_writer                  # wipe out/, write every platform
     python -m sample_writer --platform sms   # wipe & write only SMS
-    python -m sample_writer add --seed 5     # write alongside out/ (name (1) on clash)
+    python -m sample_writer --seed 7         # wipe & write, seed 7
+    python -m sample_writer append           # same world, later END
     python -m sample_writer clean
     python -m sample_writer capture          # in/ -> schemas/
 

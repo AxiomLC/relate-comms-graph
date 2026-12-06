@@ -12,7 +12,24 @@ the directory, so a dragged-in `messenger_dir/` batch stays one coherent thing.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
+
+
+def stable_int(text: str, floor: int = 100000) -> int:
+    """A numeric id derived from `text`, **identical in every process and every run**.
+
+    **Not `hash(text)`.** Python randomises string hashing per process, so the builtin
+    returns a different number each run. Every id a writer derives from it — Telegram
+    `user<id>`, an email `Message-ID`, a LinkedIn conversation id — therefore changed
+    between generations, which makes a re-run or an `append` look like entirely new data
+    to a delta ingest.
+
+    SHA-256 of the UTF-8 bytes is deterministic everywhere, so a world regenerated from
+    the same seed yields byte-identical ids.
+    """
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return floor + int.from_bytes(digest[:8], "big") % 8999999
 
 
 class Filer:

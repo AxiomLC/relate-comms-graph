@@ -573,15 +573,15 @@ def env_status() -> dict:
 
 
 class TruncateRequest(BaseModel):
-    """Wipe the graph. Needs write **and** confirm, like every destructive tool."""
+    """Wipe the graph. Needs write **and** confirm, like every destructive tool.
+
+    **No identity switch.** The owner record goes with the graph because it describes
+    the graph that was deleted; the next ingest derives it from the export. A flag would
+    only let a caller keep a stale owner, which is the bug it used to be.
+    """
 
     write_enabled: bool = False
     confirm: bool = False
-    also_identity: bool = Field(
-        default=False,
-        description="Also drop the per-platform owners and tz offsets. Use when "
-                    "switching accounts, not when re-ingesting the same one.",
-    )
     also_spool: bool = Field(
         default=False,
         description="Also delete the exports in spool/real/. Off by default — those "
@@ -592,12 +592,22 @@ class TruncateRequest(BaseModel):
 @router.post("/ingest/truncate")
 def truncate(request: TruncateRequest) -> dict:
     """Delete the graph and the dedup manifest. Destructive; needs confirm."""
-    return tools.truncate_store(
+    from relate_comms import ui_log
+
+    result = tools.truncate_store(
         write_enabled=request.write_enabled,
         confirm=request.confirm,
-        also_identity=request.also_identity,
         also_spool=request.also_spool,
     )
+    removed = len(result.get("removed") or [])
+    kept = len(result.get("kept") or [])
+    ui_log.append(
+        f"truncate · {removed} path(s) removed"
+        + (f" · {kept} kept" if kept else "")
+        + (" · spool also" if request.also_spool else ""),
+        status="warn", removed=removed, kept=kept,
+    )
+    return result
 
 
 @router.get("/ingest/preview")
@@ -623,10 +633,18 @@ def delete_spool(request: PruneRequest) -> dict:
     Independent of the graph — see `tools.delete_spool` for why this is not
     `truncate(also_spool=True)`.
     """
-    return tools.delete_spool(
+    from relate_comms import ui_log
+
+    result = tools.delete_spool(
         write_enabled=request.write_enabled,
         confirm=request.confirm,
     )
+    count = result.get("count") or 0
+    ui_log.append(
+        f"spool delete · {count} file(s) removed · graph kept",
+        status="warn", files=count,
+    )
+    return result
 
 
 @router.post("/ingest/prune")

@@ -6,12 +6,18 @@ single-chat export has to agree, or the daily ingest and a one-off export will
 disagree about who said what.
 
 Telegram does not always tell us. Real exports from this account (2026-11-14) had
-`personal_information: null` and no Saved Messages chat. So:
+`personal_information: null` and no Saved Messages chat. So the owner is **derived
+from the payload** each run: `personal_information` if stated, else breadth across
+chats, else nothing.
 
-1. If `personal_information.user_id` is present, trust it. That is a fact.
-2. Otherwise, remember whichever owner we inferred before (persisted), so later
-   files reuse it instead of guessing again.
-3. Only if we have never seen an owner do we infer, and then we say so loudly.
+**The stored owner is a record, not evidence.** `owners` is written here so a
+developer can see what each platform's export resolved to; no adapter reads it back
+to decide `is_self`. It used to: a name derived from a test world outranked a later
+real export, and a delta ingest silently re-used a value instead of reading the file
+in front of it. Deriving again is cheap and is the only thing that cannot go stale.
+
+`tz_offsets` is a different matter and **is** read — it is part of the message key,
+not a guess.
 
 The identity is stored outside the graph because it is account metadata, not a
 message property.
@@ -32,17 +38,20 @@ _TZ_KEY = "tz_offsets"
 
 
 def load_owner(profile_dir: str | Path, platform: str | None = None) -> str | None:
-    """The persisted owner id, for one platform.
+    """The owner id recorded for one platform. **For inspection, not for decisions.**
+
+    **Do not use this to resolve `is_self`.** The value is whatever a past run derived;
+    deriving again from the payload is correct and cannot go stale. This exists so a
+    developer can read `identity.json` and see what each platform resolved to, and so a
+    conflict between runs can be reported.
 
     **Owners are per platform, not global.** A Telegram export names the owner
     `user1426445212`; Messenger and LinkedIn name them `Alexander Morgan`. They are the
     same human, but the *identifier* is not interchangeable — comparing a Messenger
-    display name against a Telegram user id matches nothing, so every row lands
-    `is_self=False` while the profile silently claims the owner is known.
+    display name against a Telegram user id matches nothing.
 
     Files written before this was per-platform hold a single `owner_id` string. That
-    value is returned only when no platform is asked for, so old profiles keep
-    working for Telegram and stop leaking into other adapters.
+    value is returned only when no platform is asked for.
     """
     path = Path(profile_dir) / _IDENTITY_FILE
     if not path.exists():
@@ -75,7 +84,13 @@ def save_owner(
     evidence: str,
     platform: str | None = None,
 ) -> None:
-    """Record one platform's owner id without disturbing the others."""
+    """Record one platform's owner id without disturbing the others.
+
+    **Recording, not a source of truth.** Nothing calls `load_owner` to decide
+    `is_self`; this is a developer-visible note of what each platform's export resolved
+    to. Keeping it accurate is still worthwhile — a stale value here is a misleading
+    file, which is why `truncate_store` deletes it with the graph.
+    """
     path = Path(profile_dir) / _IDENTITY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
 

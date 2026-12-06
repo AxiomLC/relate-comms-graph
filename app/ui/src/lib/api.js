@@ -65,10 +65,14 @@ export const api = {
   types: () => request("/api/types"),
 
   /**
-   * Drain the MCP activity trace. **Draining, not tailing** — the server deletes the
-   * rows it returns, so a poll never shows the same call twice.
+   * Activity: the MCP trace (drained) plus the UI's own log (never drained).
+   *
+   * `since` is the timestamp of the newest row already rendered, so the undrained
+   * UI file is not re-pushed on every poll. The server still returns MCP rows in full —
+   * those are deleted server-side, so there is nothing to re-send.
    */
-  activity: () => request("/api/activity"),
+  activity: (since) =>
+    request(`/api/activity${since ? `?since=${since}` : ""}`),
 
   /** One background job's state. `state` is `running`, `done` or `failed`. */
   job: (id) => request(`/api/jobs/${encodeURIComponent(id)}`),

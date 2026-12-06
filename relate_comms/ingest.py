@@ -1419,13 +1419,15 @@ def _owner_forms(
     """
     forms: list[str] = []
 
-    stored = identity.load_owner(profile, result.platform)
-    if stored:
-        forms.append(stored)
-
     caller = parse_kwargs.get("self_id")
     if caller:
         forms.append(str(caller))
+
+    # **No stored owner, and no cross-platform owner.** Both used to be appended here,
+    # and both were contamination: `identity.json` records what a *past* run derived, so
+    # a name left by a test world was compared against a real export's senders, and the
+    # cross-platform loop carried one platform's owner into every other platform's list.
+    # The forms below are evidence; a stored value is a note.
 
     # The strongest evidence available: rows this adapter itself decided were ours.
     # A display name here is the Owner's name *on this platform*, which is the form
@@ -1438,15 +1440,8 @@ def _owner_forms(
 
     # A platform whose owner marker is not a name (`You` on WhatsApp) never marks a
     # row `is_self` under the Owner's real spelling, so the loop above learns nothing.
-    # The profile's owner for *another* platform is still the same human, and a display
-    # name is the form a participant list contains — so it is worth carrying across.
-    # A form that does not apply simply never matches.
-    for platform in ("messenger", "linkedin", "email", "telegram", "outlook", "sms"):
-        if platform == result.platform:
-            continue
-        other = identity.load_owner(profile, platform)
-        if other:
-            forms.append(other)
+    # This is deliberately **not** filled from `identity.json`: that value is a record of
+    # what some past run derived, and deriving again from the payload is the whole point.
 
     # Deduplicate while keeping order, so the list is stable across runs.
     seen: set[str] = set()
@@ -1463,11 +1458,16 @@ def _resolve_owner_once(
     batches: list[Batch],
     profile_dir: Path,
 ) -> tuple[str | None, str]:
-    """Persisted owner if known; otherwise infer from the Telegram file with the most evidence.
+    """Derive the owner from the Telegram files in this run. **Never from `identity.json`.**
 
     Reads `personal_information` from the first file that states it, else infers by
     breadth — the same precedence as the adapter, applied once instead of once per
     worker.
+
+    **A stored owner is not consulted.** It used to short-circuit this whole function,
+    which meant a delta ingest re-used whatever a previous run had derived instead of
+    reading the file in front of it. The record is still written below so the run is
+    inspectable; it is not evidence.
 
     **Strongest file first, not first file.** A spool often holds both a bulk export
     (hundreds of chats) and a single-chat export (one). Taking whichever sorted first
@@ -1476,10 +1476,6 @@ def _resolve_owner_once(
     chat count, and a file that cannot support an inference is not consulted.
     """
     from . import identity
-
-    stored = identity.load_owner(profile_dir, telegram.PLATFORM)
-    if stored:
-        return stored, ""
 
     tg = telegram
     documents: list[tuple[int, Path, dict[str, Any]]] = []

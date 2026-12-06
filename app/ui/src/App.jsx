@@ -118,6 +118,14 @@ export default function App() {
       setGraph(data);
     } catch (err) {
       setGraphError(err.message);
+      // **Also an activity row.** The overlay is a state indicator that vanishes the
+      // moment data arrives; it is not a log. Without this the failure leaves no
+      // history at all, and a user who missed the overlay has nothing to look at.
+      activity.push({
+        source: "canvas",
+        text: `graph load failed: ${err.message}`,
+        status: "error",
+      });
     }
     // `theme.filter.sort/limit` are read as defaults, not dependencies: the modal
     // passes them explicitly, and depending on the whole theme would refetch on
@@ -166,6 +174,19 @@ export default function App() {
   // starts calling tools and goes dark 2 minutes after the last call.
   useEffect(() => {
     let cancelled = false;
+    // The newest row timestamp already rendered. The UI activity file is never drained
+    // server-side, so this is what stops every poll re-pushing the same history.
+    let lastAt = 0;
+    // **Boot watermark.** The UI file keeps 200 rows across restarts, so the very first
+    // poll must not replay yesterday's actions as if they just happened — that is a lie
+    // the viewport cannot afford. The first call is made solely to learn `now` and to
+    // let the server drain its MCP file (skipping it would lose those rows); nothing it
+    // returns is rendered. Everything after that renders only what arrived since.
+    let booted = false;
+    const lastAtRef = {
+      get current() { return lastAt; },
+      set current(value) { lastAt = value; },
+    };
     const tick = () => {
       api
         .health()
@@ -175,18 +196,34 @@ export default function App() {
         .catch(() => {});
       // The trace is drained on the same tick: the MCP server appends rows to a file,
       // and this is the only thing that reads them. Draining means a row appears once.
+      // **The UI's own rows are not drained** (ingest, truncate, spool delete, embed,
+      // flush), so they are requested `since` the newest row already shown — otherwise
+      // every poll would push the same history again.
       api
-        .activity()
-        .then(({ rows }) => {
-          if (cancelled || !rows?.length) return;
-          rows.forEach((row) =>
+        .activity(lastAtRef.current)
+        .then(({ rows, now }) => {
+          if (cancelled) return;
+          if (!booted) {
+            // Swallow history: set the watermark to the server's clock and render none
+            // of it. The MCP file has already been drained by this call.
+            booted = true;
+            lastAt = now || Date.now() / 1000;
+            return;
+          }
+          if (!rows?.length) return;
+          rows.forEach((row) => {
+            const at = row.at || now;
+            if (at > (lastAtRef.current || 0)) lastAtRef.current = at;
             activity.push({
-              source: "mcp",
+              source: row.source || "mcp",
               text: row.text,
               ms: row.ms,
-              status: row.status === "error" ? "error" : undefined,
-            }),
-          );
+              status:
+                row.status === "error" ? "error"
+                : row.status === "warn" ? "warn"
+                : undefined,
+            });
+          });
         })
         .catch(() => {});
     };
@@ -460,12 +497,17 @@ export default function App() {
             onBackgroundClick={() => canvasRef.current?.clearHalo()}
           />
 
-          {graphError && (
+          {/* **Only when there is nothing to draw.** This is not a log — the activity
+              feed is. A failed reload over a canvas that still holds the last good
+              graph must not cover it: the error is in the feed, the drawing stays.
+              When `graph` is null there is nothing else to look at, so the state gets
+              the space and says why the canvas is blank. */}
+          {graphError && !graph && (
             <div
-              className="error"
-              style={{ position: "absolute", left: 16, top: 16, maxWidth: 420, zIndex: 5 }}
+              className="empty"
+              style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }}
             >
-              {graphError}
+              <div className="error" style={{ maxWidth: 420 }}>{graphError}</div>
             </div>
           )}
 

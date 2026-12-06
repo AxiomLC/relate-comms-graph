@@ -21,6 +21,7 @@ from random import Random
 
 from .. import config
 from ..plan import Plan, Thread
+from ..uniquify import stable_int
 from ..world import World
 
 KIND = "telegram"
@@ -31,7 +32,8 @@ TG_ABOUT = (
 
 
 def _stable_id(text: str, floor: int = 100000) -> int:
-    return floor + (abs(hash(text)) % 8999999)
+    """Numeric id for `text`. Deterministic across runs — see `uniquify.stable_int`."""
+    return stable_int(text, floor)
 
 
 def _entities(text: str) -> list[dict]:
@@ -92,6 +94,31 @@ def _spread(thread: Thread, index: int, total: int) -> datetime:
     return start + (end - start) * (index / max(1, total - 1)) if span else start
 
 
+def _owner_id(world: World) -> str:
+    """The owner's Telegram id, in the shape a real export writes it.
+
+    **`user<bigint>`, not a name.** A real `result.json` carries
+    `"from_id": "user1426445212"`; `identity.infer_owner` keys on ids that start with
+    `user`, so a non-numeric literal is a shape Telegram never produces and the sample
+    would be testing a parser input that cannot occur. Derived from the world's seed so
+    it is stable across runs (an `append` must keep the same owner).
+    """
+    return f"user{_stable_id(world.owner, 10_000_000_000)}"
+
+
+def _bot_ids(world: World) -> dict[str, str]:
+    """Numeric ids for the world's placeholder senders (`Facebook user`, and so on).
+
+    Real exports name these accounts in `from` and give them a real `user<id>` in
+    `from_id`. They are not people, but they are senders, so they get the same shape.
+    """
+    ids: dict[str, str] = {}
+    for names in config.PLACEHOLDER_NAMES.values():
+        for name in names:
+            ids[name] = f"user{_stable_id(name, 20_000_000_000)}"
+    return ids
+
+
 def _chat(thread: Thread, world: World, rng: Random, start_id: int) -> tuple[dict, int]:
     messages: list[dict] = []
     msg_id = start_id
@@ -113,8 +140,10 @@ def _chat(thread: Thread, world: World, rng: Random, start_id: int) -> tuple[dic
             messages.append(_service(msg_id, thread.start, "create_group", person.name))
             msg_id += 1
         for index, (name, body) in enumerate(thread.group_lines):
+            ident = (_owner_id(world) if name == world.owner
+                     else f"user{_stable_id(name)}")
             messages.append(_message(msg_id, _spread(thread, index, thread.count), name,
-                                     f"user{_stable_id(name)}", body, rng))
+                                     ident, body, rng))
             msg_id += 1
         # §7: a service row in the MIDDLE of a live group, not just at the head.
         if thread.mark == "service_rows" and config.INCLUDE_SERVICE_ROWS:
@@ -128,11 +157,11 @@ def _chat(thread: Thread, world: World, rng: Random, start_id: int) -> tuple[dic
     else:
         sender_name = (getattr(thread, "placeholder_sender", None)
                        or person.label("telegram"))
-        sender_id = (f"user{_stable_id(sender_name)}"
-                     if sender_name != world.owner else "user_fixture_owner")
+        sender_id = (_bot_ids(world).get(sender_name)
+                     or f"user{_stable_id(sender_name)}")
         for index, (is_owner, body) in enumerate(thread.lines):
             who = world.owner if is_owner else sender_name
-            ident = "user_fixture_owner" if is_owner else sender_id
+            ident = _owner_id(world) if is_owner else sender_id
             messages.append(_message(msg_id, _spread(thread, index, thread.count),
                                      who, ident, body, rng))
             msg_id += 1
@@ -205,6 +234,11 @@ def write_single(plan: Plan, world: World, out_dir: Path, rng: Random,
 WRITERS = {"bulk": write_bulk, "single": write_single}
 
 
-def write(plan: Plan, world: World, out_dir: Path, filer) -> list[Path]:
+def write(plan: Plan, world: World, root_for, filer) -> list[Path]:
+    """`root_for(variant)` gives each variant's output root — demo or alternate."""
     rng = Random(f"{world.seed}:{plan.platform}")
-    return [WRITERS[v](plan, world, out_dir, rng, filer) for v in config.VARIANTS[KIND]]
+    made: list[Path] = []
+    for variant in config.VARIANTS[KIND]:
+        produced = WRITERS[variant](plan, world, root_for(variant), rng, filer)
+        made.extend(produced if isinstance(produced, list) else [produced])
+    return made

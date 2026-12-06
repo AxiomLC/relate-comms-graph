@@ -25,6 +25,10 @@ spool/*
 *.zip
 *.result.json
 
+# Real platform downloads kept for format reference while teaching `sample_writer`
+# the exact shapes. Unencrypted personal history — never committed.
+temp-real-downloads/
+
 # sample_writer reads REAL downloads from in/ and writes fake ones to out/.
 # `in/` holds the user's own history (801 MB on this machine, including an 825 MB
 # SMS export) and must never be committed. `out/` is generated, contains no real
@@ -41,8 +45,12 @@ sample_writer/schemas/
 
 # ...except the scrubbed test fixtures, which hold no real data and must ship
 !tests/fixtures/**/result.json
-# The Outlook fixture is the Aspose sample mailbox — 11 demo messages from 2011,
-# no real correspondence. A .pst cannot be generated in pure Python, so it ships.
+# The Outlook fixture is a real Outlook 2019 mailbox exported from a Microsoft 365
+# account, stripped to shell accounts (no real correspondence: loftcoin / w57th / fraink
+# / yahoo). A `.pst` is a paged binary database with no pure-Python writer, so it ships.
+# It replaced the Aspose demo because it carries what Exchange actually stamps — an X.500
+# RECEIVED_BY, a MAPI alias, header-less Sent Items and CSS-bearing HTML bodies — each of
+# which was a real parser bug.
 !tests/fixtures/outlook/*.pst
 
 # Relate stores — generated, never source

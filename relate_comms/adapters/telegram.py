@@ -137,18 +137,17 @@ def _resolve_owner(
     self_id: str | None,
     profile_dir: str | Path | None,
 ) -> tuple[str | None, str | None]:
-    """Return (owner_id, note-for-warnings), following identity.py's precedence.
+    """Return (owner_id, note-for-warnings), derived from the payload alone.
 
-    Persisting the owner is what makes `is_self` agree between a bulk export and
-    a single-chat export of the same account.
+    **The stored owner is not consulted.** `identity.json` records what was derived so
+    a developer can read it; it is not evidence. Trusting it let a name from a test
+    world outrank a real export and mark the wrong person `is_self`, and it silently
+    made a delta ingest continue a mailbox it was not actually reading.
+
+    The file is still written (`save_owner`) so the run is inspectable.
     """
     if self_id:
         return self_id, None
-
-    if profile_dir:
-        stored = identity.load_owner(profile_dir, PLATFORM)
-        if stored:
-            return stored, None
 
     stated = identity.owner_from_personal_information(document)
     if stated:

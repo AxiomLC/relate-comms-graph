@@ -37,13 +37,35 @@ def graph(
 
     `sort` is not a display preference — `limit` truncates, so the ordering decides
     which nodes the user can never reach.
+
+    **No store is an empty canvas, not a 400.** Truncate leaves no `graph.rl`, and the
+    canvas is redrawn immediately after a wipe (`onIngested` calls this). A 400 there
+    was caught by the modal and reported as a failed truncate, which it never was.
     """
-    return tools.graph_slice(
-        node_types=_split(nodes),
-        edge_types=_split(edges),
-        limit=limit,
-        sort=sort,
-    )
+    try:
+        return tools.graph_slice(
+            node_types=_split(nodes),
+            edge_types=_split(edges),
+            limit=limit,
+            sort=sort,
+        )
+    except tools.ToolError:
+        # Mirrors `graph_slice`'s real shape — the canvas reads `counts` and `truncated`,
+        # so an empty store must still answer with those keys present.
+        wanted_nodes = _split(nodes)
+        wanted_edges = _split(edges)
+        return {
+            "nodes": [],
+            "edges": [],
+            "counts": {"nodes": 0, "edges": 0},
+            "total": 0,
+            "node_types": wanted_nodes,
+            "edge_types": wanted_edges,
+            "limit": limit,
+            "sort": sort,
+            "truncated": False,
+            "edges_skipped": 0,
+        }
 
 
 @router.get("/thread/{thread_key:path}")

@@ -9,7 +9,6 @@ Run:
     python -m sample_writer --platform sms   # wipe & write only SMS
     python -m sample_writer --seed 7         # wipe & write, seed 7
     python -m sample_writer --huge           # wipe & write + 1,600-message thread
-    python -m sample_writer add --seed 5     # write alongside out/ (name (1) on clash)
     python -m sample_writer append           # same world, later END
     python -m sample_writer clean            # wipe out/
     python -m sample_writer capture          # in/ -> schemas/*.json (shape refs)
@@ -31,17 +30,17 @@ SCHEMA_DIR = HERE / "schemas"   # captured shape references; committed
 
 # 2. WORLD CONTRACT --------------------------------------------------------
 
-SEED = 20261114                 # default world; --seed overrides
-OWNER = "Mark Jones"            # the account holder; never fuzzed, never a Correspondent
+SEED = 20261205                 # default world; --seed overrides
+OWNER = "Leonard Neemoi"            # the account holder; never fuzzed, never a Correspondent
 
 # The world's calendar. Quiet threads need to be 3+ years older than the newest message
 # (§10), so the window is deliberately longer than the data it carries.
 START = "2025-06-01"
-END = "2026-11-25"              # set to a past date, then `append`, to test delta ingest
+END = "2026-12-03"              # set to a past date, then `append`, to test delta ingest
 
 # Cast size. Must exceed each platform's thread count, or `_pick_distinct` falls back to
 # people who are not on that platform and CORR_MULTI_PLATFORM stops meaning anything.
-CORRESPONDENTS = (260, 340)     # (min, max) people in the world
+CORRESPONDENTS = (260, 420)     # (min, max) people in the world
 
 # 3. PLATFORMS -------------------------------------------------------------
 
@@ -70,12 +69,65 @@ VARIANTS = {
     "outlook": ("copy",),
 }
 
+# **Which variants are rare enough to keep out of the demo folder.**
+#
+# `out/<platform>/` holds the shape a user actually receives and demos. Anything named
+# here is written to `out/<platform>/alternate_payload/<artifact>/` instead, so the demo
+# folder is not diluted by shapes a real user almost never hands you:
+#
+#   whatsapp   html (Contentdock bulk) is the demo;  web (per-chat chat.txt) is rare
+#   messenger  zip (Meta's archive)    is the demo;  dir (unzipped)          is rare
+#   linkedin   zip (Basic export)      is the demo;  dir (unzipped)          is rare
+#   sms        xml (SyncTech)          is the demo;  xml_zip, json_app       are rare
+#              `json_app` is a deliberate NEGATIVE case — a file the app must refuse —
+#              so it belongs with the rarities, never in the demo set.
+#
+# Telegram is absent on purpose: a real download is either bulk or single-chat, and both
+# are common, so splitting them would misrepresent how Telegram exports.
+ALTERNATE_VARIANTS = {
+    "whatsapp": ("web",),
+    "messenger": ("dir",),
+    "linkedin": ("dir",),
+    "sms": ("xml_zip", "json_app"),
+}
+
+ALTERNATE_DIR = "alternate_payload"
+"""The folder name, inside `out/`, holding non-demo variants."""
+
+# **Platforms that keep their own folder even when the artifact name would do.**
+#
+# Everything else writes straight to `out/<artifact>/` — `out/linkedin_zip/`,
+# `out/messenger_zip/`, `out/sms_xml/`, `out/whatsapp_html/` — because the artifact name
+# already says exactly what is inside, and a `out/linkedin/linkedin_zip/` wrapper is one
+# click of nesting for no information.
+#
+# These three are different:
+#   email      a tree of `Inbox/` and `Sent/` folders; `email` names the platform, which
+#              is the thing a user recognises
+#   outlook    a single `.pst` file; `outlook/` is the drag target
+#   telegram   holds two exports (DataExport + ChatExport) under `Telegram Desktop/`,
+#              which is the folder name Telegram itself writes
+NESTED_PLATFORMS = {"email", "outlook", "telegram"}
+
+# The artifact folder each variant writes, per platform. A writer joins
+# `<root>/<artifact>`; `clean` uses the same names to know what it owns. Kept here rather
+# than exported by each writer so the two never drift.
+ARTIFACTS = {
+    "email": {"eml": "email_eml"},
+    "telegram": {"bulk": "Telegram Desktop", "single": "Telegram Desktop"},
+    "whatsapp": {"html": "whatsapp_html", "web": "whatsapp_web"},
+    "messenger": {"zip": "messenger_zip", "dir": "messenger_dir"},
+    "linkedin": {"zip": "linkedin_zip", "dir": "linkedin_dir"},
+    "sms": {"xml": "sms_xml", "xml_zip": "sms_xml_zip", "json_app": "sms_json_app"},
+    "outlook": {"copy": "Outlook.pst"},
+}
+
 # 4. MESSAGE VOLUME --------------------------------------------------------
 
 # Ordinary threads per platform, before the mandated shapes are added. Each platform rolls
 # its own count within ±THREADS_JITTER, because a real mailbox is lumpy.
-AVG_THREADS_PER_PLATFORM = 32 # Rule of thumb: cast (static Corr list) ≥ threads per platform × 1.5
-THREADS_JITTER = 0.4            # half-width of the band; 0.4 = 15..35 at an average of 25
+AVG_THREADS_PER_PLATFORM = 40 # Rule of thumb: cast (static Corr list) ≥ threads per platform × 1.5
+THREADS_JITTER = 0.5           # half-width of the band; 0.4 = 15..35 at an average of 25
 
 # Message-count weights for ordinary threads. 2-12 dominates; long threads are rare.
 MESSAGE_WEIGHTS = {
@@ -88,7 +140,7 @@ MESSAGE_WEIGHTS = {
 BODY_SENTENCES_WEIGHTS = {1: 55, 2: 30, 3: 15}
 
 # No ordinary thread above this, so the big ones stay identifiable by size.
-ORDINARY_THREAD_MAX = 60
+ORDINARY_THREAD_MAX = 35
 
 # 5. THREAD TIMING ---------------------------------------------------------
 
@@ -120,7 +172,7 @@ QUIET_YEARS = 3                 # §10 minimum age gap
 # subject, so they do not carry one.
 BIG_THREAD_PLATFORMS = ("telegram", "messenger", "whatsapp", "sms")
 BIG_THREAD_COUNT = (3, 7)       # (min, max) big threads in the whole world
-BIG_THREAD_RANGE = (150, 520)   # (min, max) message count
+BIG_THREAD_RANGE = (80, 130)   # (min, max) message count
 BIG_THREAD_LOW_WEIGHT = 2.0     # lower half of the range is this much more likely
 HUGE_THREADS = (1600,)          # §9b opt-in only, via --huge
 

@@ -1,8 +1,14 @@
 """Truncating the store.
 
-The one rule that matters: **the dedup manifest goes with the graph, always.** Leaving
-`ingested.json` behind after a wipe would make the next ingest skip every file it had
-ever seen, producing an empty graph that looks like a successful run.
+Two rules that matter, and both are "the profile facts go with the graph":
+
+  - **the dedup manifest**, or the next ingest skips every file it has ever seen and
+    produces an empty graph that looks like a successful run
+  - **the identity**, or `ingest._owner_forms` unions the dead owner into every
+    platform's match list and labels the wrong person as `is_self`
+
+Both are derived again from the export by the next ingest, which is correct because the
+store it would be continuing no longer exists.
 
 Run: python -m pytest tests -q
 """
@@ -48,24 +54,31 @@ def test_needs_write(sandbox):
     assert paths.store_path().exists()
 
 
-def test_removes_graph_and_manifest(sandbox):
+def test_removes_graph_manifest_and_identity(sandbox):
     result = tools.truncate_store(write_enabled=True, confirm=True)
     assert not paths.store_path().exists()
     assert not (paths.profile_dir() / manifest.MANIFEST_FILE).exists()
-    assert result["store_exists"] is False
-    assert len(result["removed"]) == 2
-
-
-def test_keeps_identity_and_spool_by_default(sandbox):
-    """Re-ingesting the same account needs the owner and tz offsets."""
-    tools.truncate_store(write_enabled=True, confirm=True)
-    assert (paths.profile_dir() / "identity.json").exists()
-    assert (paths.real_dir() / "telegram" / "result.json").exists()
-
-
-def test_can_drop_identity_when_switching_accounts(sandbox):
-    tools.truncate_store(write_enabled=True, confirm=True, also_identity=True)
     assert not (paths.profile_dir() / "identity.json").exists()
+    assert result["store_exists"] is False
+    assert len(result["removed"]) == 3
+
+
+def test_identity_goes_even_when_the_caller_did_not_ask(sandbox):
+    """**The owner is not a preference.** Keeping it across a wipe is how a sample world's
+    owner (a fictional name) reached a real store's match list: `_owner_forms` unions the
+    stored owner into every platform, so the name is compared against real senders.
+
+    There is no flag to keep it. If this test ever needs one, the rule has been undone.
+    """
+    assert (paths.profile_dir() / "identity.json").exists(), "fixture precondition"
+    tools.truncate_store(write_enabled=True, confirm=True)
+    assert not (paths.profile_dir() / "identity.json").exists()
+
+
+def test_keeps_the_spool_by_default(sandbox):
+    """The downloads are the user's, not the graph's."""
+    tools.truncate_store(write_enabled=True, confirm=True)
+    assert (paths.real_dir() / "telegram" / "result.json").exists()
 
 
 def test_can_drop_the_spool_when_asked(sandbox):

@@ -124,6 +124,11 @@ _HTML_TAG = re.compile(r"<[^>]+>")
 # Block-level tags become a newline before the generic tag strip, so an HTML-only
 # body keeps its paragraph breaks instead of collapsing to one line.
 _HTML_BLOCK = re.compile(r"(?i)<\s*(?:br|/p|/div|/tr|/li|/h[1-6])\s*/?\s*>")
+# **`<style>` and `<script>` go entirely, contents included.** Outlook's Sent Items write
+# HTML whose first bytes are a CSS rule block (`P {margin-top:0;margin-bottom:0;}`);
+# stripping only the tags left the rules in the body text. Measured on a real Sent folder:
+# every message began `'P {margin-top:0;margin-bottom:0;}\n\n\n\n<the actual message>'`.
+_HTML_OPAQUE = re.compile(r"(?is)<\s*(style|script)\b.*?<\s*/\s*\1\s*>")
 
 # Folders that are not conversations the user had. Mail in these is still mail, so
 # this is a name list — the one place a name is trusted, because the folder is the
@@ -181,6 +186,7 @@ def _body(message: Any) -> str:
             continue
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
         if getter != "get_plain_text_body":
+            text = _HTML_OPAQUE.sub(" ", text)
             text = html.unescape(_HTML_TAG.sub(" ", _HTML_BLOCK.sub("\n", text)))
         cleaned = "\n".join(_WS.sub(" ", line).rstrip() for line in text.split("\n")).strip()
         if cleaned:
@@ -211,21 +217,89 @@ def _record_value(owner: Any, property_id: int) -> str | None:
     return None
 
 
-def _owner_evidence(message: Any) -> tuple[str, str]:
+def _owner_evidence(message: Any, from_sent: bool = False) -> tuple[str, str]:
     """(address, display_name) for the mailbox this message proves, or ("", "").
 
-    Received mail names the mailbox that received it; sent mail names who it was sent
-    on behalf of. Either is the owner, and a real PST carries one of them on every
-    message — which is what makes the owner derivable without being told.
+    **The precedence is `RECEIVED_BY`, then `To:`, then `SENT_REPRESENTING`.** The last
+    of those is the trap: on a *received* message `PR_SENT_REPRESENTING_EMAIL_ADDRESS`
+    names the **sender**, not the mailbox, so trusting it first labelled every
+    correspondent as the owner. Measured on a real Inbox-only pst (2026-12-05): all
+    four messages reported `davesartori@gmail.com`, `q1fred@yahoo.com` and
+    `ltcc13@yahoo.com` as the owner, because that property was read as the answer.
+
+    **`RECEIVED_BY` is often not an address.** On messages synced from Exchange it is a
+    legacy DN (`/O=FIRST ORGANIZATION/OU=EXCHANGE…/CN=00030000D76B23AE`), which has no
+    `@` and is correctly rejected — but that is why the `To:` header matters: the true
+    owner (`q1fred@outlook.com`) appears only there.
     """
-    for address_prop, name_prop in (
-        (_PROP_RECEIVED_BY_EMAIL, _PROP_RECEIVED_BY_NAME),
-        (_PROP_SENT_REPRESENTING_EMAIL, _PROP_SENT_REPRESENTING_NAME),
-    ):
-        address = (_record_value(message, address_prop) or "").strip().strip("'").lower()
-        if address and "@" in address:
-            return address, (_record_value(message, name_prop) or "").strip()
+    # 1. The mailbox that received it. Authoritative when it is a real SMTP address.
+    address = (_record_value(message, _PROP_RECEIVED_BY_EMAIL) or "").strip().strip("'").lower()
+    if _is_smtp_address(address) and not _is_mapi_alias(address):
+        return address, (_record_value(message, _PROP_RECEIVED_BY_NAME) or "").strip()
+
+    # 2. Who the message was addressed TO. This is the only place a pst that holds just
+    #    an Inbox states the owner, and it is a header every real message carries.
+    headers = _headers(
+        getattr(message, "get_transport_headers", lambda: None)()
+    )
+    names = {}
+    for kind in ("to", "cc"):
+        raw = headers.get(kind) or ""
+        for parsed_name, parsed_addr in email.utils.getaddresses([raw]):
+            addr = (parsed_addr or "").strip().lower()
+            if _is_smtp_address(addr):
+                names.setdefault(addr, (parsed_name or "").strip())
+    if names:
+        # Returned as one candidate each; `_derive_owner` counts across messages and
+        # takes an outright leader, so a correspondent who also appears in `To:` cannot
+        # win on a single row.
+        first = next(iter(names))
+        return first, names[first]
+
+    # 3. Last: sent mail names who it was sent on behalf of. **Only** on mail that
+    #    actually left the mailbox, because on received mail this property names the
+    #    sender. `from_sent` comes from the folder (`_SENT_FOLDER_NAMES`), which is the
+    #    only structural evidence a pst gives for direction.
+    #
+    #    **`From:` before `0x0065`.** On a Microsoft 365 mailbox
+    #    `PR_SENT_REPRESENTING_EMAIL_ADDRESS` carries the MAPI alias
+    #    (`outlook_da309b5c222a27b7@outlook.com`), not the address people write to.
+    #    Measured on a real Sent folder: 2 of 10 messages yielded the alias while the
+    #    rest yielded the real address, so a Sent-heavy mailbox would have resolved the
+    #    OWNER to the alias. The header states the same fact in SMTP.
+    if from_sent:
+        from_name, from_addr = email.utils.parseaddr(headers.get("from") or "")
+        from_addr = (from_addr or "").strip().lower()
+        if _is_smtp_address(from_addr) and not _is_mapi_alias(from_addr):
+            return from_addr, (from_name or "").strip()
+        address = (_record_value(message, _PROP_SENT_REPRESENTING_EMAIL) or "")
+        address = address.strip().strip("'").lower()
+        if _is_smtp_address(address) and not _is_mapi_alias(address):
+            return address, (_record_value(message, _PROP_SENT_REPRESENTING_NAME) or "").strip()
     return "", ""
+
+
+def _is_mapi_alias(value: str) -> bool:
+    """A MAPI/Exchange address-book alias rather than a routable address.
+
+    Exchange Online writes `outlook_<hex>@outlook.com` into `PR_SENT_REPRESENTING_*` on
+    some mail. It has an `@` and a dot, so `_is_smtp_address` accepts it, but nobody
+    sends mail to it and it is not the owner's identity.
+    """
+    local, _, domain = value.lower().partition("@")
+    return local.startswith("outlook_") and domain.endswith("outlook.com")
+
+
+def _is_smtp_address(value: str) -> bool:
+    """A real address, not an Exchange DN.
+
+    Legacy DNs (`/O=FIRST ORGANIZATION/…`) contain no `@`, but a malformed one could, so
+    the leading slash is refused explicitly too.
+    """
+    if not value or value.startswith("/"):
+        return False
+    local, _, domain = value.partition("@")
+    return bool(local and domain and "." in domain and " " not in value)
 
 
 def _derive_owner(evidence: list[tuple[str, str]]) -> tuple[str | None, int, set[str]]:
@@ -526,10 +600,9 @@ def _apply_owner(
     # contradiction between the two is visible instead of silently resolved.
     derived, count, owner_names = _derive_owner(evidence)
 
-    if owner is None and profile_dir:
-        stored = identity.load_owner(profile_dir, PLATFORM)
-        if stored:
-            owner = stored.strip().lower()
+    # **No stored-owner lookup.** `identity.json` records what was derived; it is not
+    # evidence. Consulted here, it outranked the pst itself and could carry a name from
+    # a different world into this mailbox's rows.
 
     if owner is None:
         if derived:
@@ -717,7 +790,7 @@ def _parse_message(
     )
 
     fingerprint = _fingerprint(thread, ts, body)
-    return row, refs, chat, fingerprint, _owner_evidence(message), from_sent
+    return row, refs, chat, fingerprint, _owner_evidence(message, from_sent), from_sent
 
 
 def detect(path: Path) -> bool:

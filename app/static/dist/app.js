@@ -14616,10 +14616,13 @@
     stats: () => request("/api/stats"),
     types: () => request("/api/types"),
     /**
-     * Drain the MCP activity trace. **Draining, not tailing** — the server deletes the
-     * rows it returns, so a poll never shows the same call twice.
+     * Activity: the MCP trace (drained) plus the UI's own log (never drained).
+     *
+     * `since` is the timestamp of the newest row already rendered, so the undrained
+     * UI file is not re-pushed on every poll. The server still returns MCP rows in full —
+     * those are deleted server-side, so there is nothing to re-send.
      */
-    activity: () => request("/api/activity"),
+    activity: (since) => request(`/api/activity${since ? `?since=${since}` : ""}`),
     /** One background job's state. `state` is `running`, `done` or `failed`. */
     job: (id) => request(`/api/jobs/${encodeURIComponent(id)}`),
     /** The job currently holding the store, if any. */
@@ -19647,13 +19650,17 @@
           "warn",
           `truncated \u2014 ${result.removed.length} path(s) removed` + (result.kept?.length ? ` \xB7 kept ${result.kept.length}` : "")
         );
-        refreshPreview();
-        onIngested?.({});
       } catch (err) {
         setError(err.message);
         note("warn", `truncate failed: ${err.message}`);
       } finally {
         setBusy(false);
+      }
+      try {
+        await refreshPreview();
+        onIngested?.({});
+      } catch (err) {
+        note("info", `truncated, but the refresh failed: ${err.message}`);
       }
     };
     const deleteSpool = async () => {
@@ -20553,6 +20560,11 @@
         setGraph(data);
       } catch (err) {
         setGraphError(err.message);
+        activity.push({
+          source: "canvas",
+          text: `graph load failed: ${err.message}`,
+          status: "error"
+        });
       }
     }, []);
     (0, import_react16.useEffect)(() => {
@@ -20579,21 +20591,39 @@
     }, []);
     (0, import_react16.useEffect)(() => {
       let cancelled = false;
+      let lastAt = 0;
+      let booted2 = false;
+      const lastAtRef = {
+        get current() {
+          return lastAt;
+        },
+        set current(value) {
+          lastAt = value;
+        }
+      };
       const tick = () => {
         api.health().then((health) => {
           if (!cancelled) setMcpConnected(!!health.mcp_active);
         }).catch(() => {
         });
-        api.activity().then(({ rows }) => {
-          if (cancelled || !rows?.length) return;
-          rows.forEach(
-            (row) => activity.push({
-              source: "mcp",
+        api.activity(lastAtRef.current).then(({ rows, now }) => {
+          if (cancelled) return;
+          if (!booted2) {
+            booted2 = true;
+            lastAt = now || Date.now() / 1e3;
+            return;
+          }
+          if (!rows?.length) return;
+          rows.forEach((row) => {
+            const at = row.at || now;
+            if (at > (lastAtRef.current || 0)) lastAtRef.current = at;
+            activity.push({
+              source: row.source || "mcp",
               text: row.text,
               ms: row.ms,
-              status: row.status === "error" ? "error" : void 0
-            })
-          );
+              status: row.status === "error" ? "error" : row.status === "warn" ? "warn" : void 0
+            });
+          });
         }).catch(() => {
         });
       };
@@ -20797,12 +20827,12 @@
               onBackgroundClick: () => canvasRef.current?.clearHalo()
             }
           ),
-          graphError && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+          graphError && !graph && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
             "div",
             {
-              className: "error",
-              style: { position: "absolute", left: 16, top: 16, maxWidth: 420, zIndex: 5 },
-              children: graphError
+              className: "empty",
+              style: { position: "absolute", inset: 0, display: "grid", placeItems: "center" },
+              children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "error", style: { maxWidth: 420 }, children: graphError })
             }
           ),
           !graph && !graphError && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(

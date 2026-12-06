@@ -112,12 +112,60 @@ def start(kind: str, work: Callable[[Job], Any]) -> Job:
             job.progress["traceback"] = traceback.format_exc()[-2000:]
             job.finished_at = time.time()
             job.state = "failed"
+            # **One row either way.** An ingest that crashed is exactly the run a user
+            # needs a record of, and the modal's own log dies with the tab. The row is
+            # short on purpose; the traceback stays in the job for the modal to read.
+            try:
+                from relate_comms import ui_log
+
+                ui_log.append(
+                    f"ingest FAILED · {type(exc).__name__}: {exc}"[:200],
+                    status="error",
+                    ms=(job.finished_at - job.started_at) * 1000,
+                )
+            except Exception:  # noqa: BLE001 - a log must never mask the failure
+                pass
         else:
             job.finished_at = time.time()
             job.state = "done"
+            _log_ingest_done(job)
 
     threading.Thread(target=runner, name=f"job-{job.id}", daemon=True).start()
     return job
+
+
+def _log_ingest_done(job: Job) -> None:
+    """Summarise a finished ingest as one viewport line.
+
+    **A success here is not "0 new messages" at face value.** `written` is what the
+    store took; a delta re-run over an unchanged spool writes nothing and is still a
+    successful run, so the row says which it was rather than leaving the reader to
+    assume failure.
+    """
+    try:
+        from relate_comms import ui_log
+
+        result = job.result or {}
+        batches = [b for b in (result.get("batches") or []) if not b.get("error")]
+        platforms = sorted({b.get("platform") or "?" for b in batches})
+        written = result.get("written")
+        msgs = result.get("messages")
+        if msgs is None:
+            msgs = sum(b.get("messages") or 0 for b in batches)
+        parts = [f"{msgs} msgs"] if msgs else []
+        if platforms:
+            parts.append(", ".join(platforms))
+        if written is not None and written != msgs:
+            parts.append(f"{written} new")
+        row = "ingest · " + (" · ".join(parts) if parts else "nothing read")
+        elapsed = ((job.finished_at or time.time()) - job.started_at) * 1000
+        ui_log.append(
+            row,
+            ms=elapsed,
+            messages=msgs, written=written, platforms=platforms,
+        )
+    except Exception:  # noqa: BLE001 - a log must never break a finished job
+        pass
 
 
 def status(job_id: str) -> dict[str, Any] | None:

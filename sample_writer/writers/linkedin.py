@@ -15,6 +15,7 @@ from random import Random
 
 from .. import config
 from ..plan import Plan
+from ..uniquify import stable_int
 from ..world import World
 
 KIND = "linkedin"
@@ -39,7 +40,7 @@ def _rows(plan: Plan, world: World, rng: Random) -> list[dict[str, str]]:
         if thread.silent:
             continue
         person = thread.participants[0]
-        conversation = f"2-{abs(hash(thread.key)):032X}"
+        conversation = f"2-{stable_int(thread.key):032d}"
         subject = thread.subject if config.SUBJECT_ON_LINKEDIN else ""
         # §5: `LinkedIn Member` / `LinkedIn Talent Solutions` are senders in real exports
         # that are not people. The placeholder name replaces the correspondent's.
@@ -122,6 +123,11 @@ def write_dir(plan: Plan, world: World, out_dir: Path, rng: Random,
 WRITERS = {"zip": write_zip, "dir": write_dir}
 
 
-def write(plan: Plan, world: World, out_dir: Path, filer) -> list[Path]:
+def write(plan: Plan, world: World, root_for, filer) -> list[Path]:
+    """`root_for(variant)` gives each variant's output root — demo or alternate."""
     rng = Random(f"{world.seed}:{plan.platform}")
-    return [WRITERS[v](plan, world, out_dir, rng, filer) for v in config.VARIANTS[KIND]]
+    made: list[Path] = []
+    for variant in config.VARIANTS[KIND]:
+        produced = WRITERS[variant](plan, world, root_for(variant), rng, filer)
+        made.extend(produced if isinstance(produced, list) else [produced])
+    return made

@@ -526,13 +526,20 @@ export default function IngestModal({ onClose, onIngested }) {
         `truncated — ${result.removed.length} path(s) removed` +
           (result.kept?.length ? ` · kept ${result.kept.length}` : ""),
       );
-      refreshPreview();
-      onIngested?.({});
     } catch (err) {
       setError(err.message);
       note("warn", `truncate failed: ${err.message}`);
     } finally {
       setBusy(false);
+    }
+    // **After the verdict, outside the try.** A refresh that fails is not a failed
+    // truncate: the wipe already returned 200. Reporting the two as one sentence sent
+    // a user chasing a graph that had in fact been deleted exactly as asked.
+    try {
+      await refreshPreview();
+      onIngested?.({});
+    } catch (err) {
+      note("info", `truncated, but the refresh failed: ${err.message}`);
     }
   };
 

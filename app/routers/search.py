@@ -108,6 +108,10 @@ def flush_embeds(request: EmbedRequest) -> dict:
     Rewrites the store rather than nulling a property: measured on this engine,
     `SET m.emb = null` frees nothing and `DROP INDEX` frees nothing. Only a fresh
     write reclaims. Measured 64.7 MB -> 3.6 MB in 1.9 s on the live store.
+
+    **The step-by-step record is written by `tools.flush_embeddings` itself**, not here:
+    the failure this button once caused was a truncated store, and the only useful
+    evidence is the phase it died in, which this route never sees.
     """
     return tools.flush_embeddings(
         write_enabled=request.write_enabled, confirm=True,
@@ -138,6 +142,19 @@ def embed(request: EmbedRequest) -> dict:
     profiles = tools.embed_profiles(
         limit=request.limit, write_enabled=request.write_enabled,
     )
+    # One row per batch, not per message: the viewport shows the run's shape, and the
+    # modal already prints the per-batch detail. A batch that embeds nothing is not a
+    # row — the loop calls this until `done`, and empty tails would drown the feed.
+    if messages["embedded"] or profiles["embedded"] or messages["skipped"]:
+        from relate_comms import ui_log
+
+        left = messages["remaining"] + profiles["remaining"]
+        ui_log.append(
+            f"embed · {messages['embedded']} msgs, {profiles['embedded']} nodes"
+            + (f" · {left} left" if left else " · complete"),
+            embedded=messages["embedded"], nodes=profiles["embedded"],
+            remaining=left,
+        )
     return {
         # Message keys keep their old names so a stale client still reads them.
         "embedded": messages["embedded"],

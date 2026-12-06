@@ -384,11 +384,12 @@ def parse(
     result = IngestResult(platform=PLATFORM, export_path=str(path))
 
     # Resolved *before* the walk when it can be, because group thread keys depend on
-    # it. Only when neither the caller nor the profile names the owner does the walk
+    # it. Only when neither the caller nor the payload names the owner does the walk
     # have to derive it, which it does after the last row.
+    #
+    # **No stored-owner lookup.** `identity.json` records what was derived; it is not
+    # evidence, and reading it here let a name from another world reach this backup.
     owner = (self_id or "").strip() or None
-    if owner is None and profile_dir:
-        owner = identity.load_owner(profile_dir, PLATFORM)
 
     xml_path, cleanup = _open_xml(path)
     try:
@@ -726,7 +727,9 @@ def _apply_owner(
 
     Precedence follows `identity.py`: an explicit `self_id`, then the persisted owner
     for this platform, then what the file states (`derived`, from `_derive_owner`).
-    Persisting it is what makes a second backup of the same phone agree with the first.
+
+    **`identity.json` is written, never read.** A stored owner outranking the backup
+    is how the wrong person got labelled `is_self`.
 
     `is_self` is **not** touched here — SMS states direction, so it is already right.
 
@@ -734,8 +737,6 @@ def _apply_owner(
     before emitting any MMS row. This function only cleans up the display side.
     """
     owner = (self_id or "").strip() or None
-    if owner is None and profile_dir:
-        owner = identity.load_owner(profile_dir, PLATFORM)
     if owner is None:
         owner = derived
     if owner is None:

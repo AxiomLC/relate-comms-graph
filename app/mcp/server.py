@@ -35,7 +35,7 @@ from __future__ import annotations
 import inspect
 import sys
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from mcp.server.fastmcp import FastMCP
 
@@ -121,21 +121,43 @@ def job_list() -> dict[str, Any]:
     return {"running": current.to_dict() if current else None}
 
 
-def activity(limit: int = 40) -> dict[str, Any]:
-    """Recent tool calls across every surface, newest last.
+def activity(
+    limit: int = 40,
+    source: Literal["mcp", "ui", "both"] = "both",
+) -> dict[str, Any]:
+    """Recent actions across every surface, newest last.
 
-    **Read-only, and it does not drain.** The UI's `/api/activity` drains the file so a
-    row is shown once; this peeks instead, because an agent asking "what has been
-    happening" must not consume the user's view of it.
+    **Read-only, and it drains nothing.** The UI's `/api/activity` drains the MCP file so
+    a row is shown once; this peeks, because an agent asking "what has been happening"
+    must not consume the user's view of it.
 
-    Rows carry the source (`search`, `chat`, `mcp`), the call, the milliseconds and a
-    status. Arguments are summarised, never dumped — a Cypher query is capped at 300
-    characters and a message body never appears.
+    `source` picks the file:
+
+    - `mcp`  — tool calls made through this server (`mcp.activity.jsonl`, drained by the
+      UI, so rows can be missed; this reads what remains)
+    - `ui`   — the user's own button presses — ingest, truncate, spool delete, embed and
+      every phase of a flush (`ui.activity.jsonl`, never drained, self-pruning to 200)
+    - `both` — merged by timestamp, which is the default because a question about "what
+      happened" is rarely polite enough to name the file
+
+    **`ui` is the one to read after a failed button.** `tools.flush_embeddings` writes a
+    row before each destructive step, so the last `flush …` line names the phase that
+    died. `detail` on that row carries the byte and node counts the line had to omit.
     """
+    from relate_comms import ui_log
+
     from app.mcp import config
 
-    rows = config.peek_activity(limit=max(1, min(int(limit), 200)))
-    return {"rows": rows, "count": len(rows)}
+    capped = max(1, min(int(limit), 200))
+    rows: list[dict[str, Any]] = []
+    if source in ("mcp", "both"):
+        rows.extend(config.peek_activity(limit=capped))
+    if source in ("ui", "both"):
+        rows.extend(ui_log.read(limit=ui_log.MAX_LINES))
+    if source == "both":
+        rows.sort(key=lambda row: row.get("at") or 0)
+    rows = rows[-capped:]
+    return {"rows": rows, "count": len(rows), "source": source}
 
 
 def _level() -> str | None:

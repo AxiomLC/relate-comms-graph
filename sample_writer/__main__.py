@@ -1,4 +1,4 @@
-"""build / add / capture / clean. See `config` for every knob."""
+"""build / append / capture / clean. See `config` for every knob."""
 from __future__ import annotations
 
 import argparse
@@ -30,8 +30,7 @@ def build(seed: int | None = None, platforms: list[str] | None = None,
     """Write the chosen platforms into `out/<platform>/`.
 
     `clean=True` (the default) wipes each chosen platform before writing — this replaces
-    the set. `clean=False` with an enabled `filer` is `add`: no wipe, and clashing names
-    become `name (1)` so a second set sits alongside the first without clobbering it.
+    the set. `clean=False` keeps whatever is already there.
     """
     say = log or (lambda _line: None)
     started = time.perf_counter()
@@ -75,9 +74,26 @@ def build(seed: int | None = None, platforms: list[str] | None = None,
 
     if clean:
         for name in chosen:
-            target = config.OUT_DIR / MODULES[name].KIND
-            if target.exists():
-                shutil.rmtree(target)
+            kind = MODULES[name].KIND
+            # **The roots this platform actually writes to, in both layouts.** A nested
+            # platform owns `out/<kind>/`; a flat one owns one `out/<artifact>/` per
+            # variant. `alternate_payload/` is shared, so its per-artifact folders are
+            # removed by name — never the directory itself, which would wipe platforms
+            # that were not chosen.
+            targets: list[Path] = []
+            if kind in config.NESTED_PLATFORMS:
+                targets.append(config.OUT_DIR / kind)
+            else:
+                for artifact in config.ARTIFACTS[kind]:
+                    if artifact not in config.ALTERNATE_VARIANTS.get(kind, ()):
+                        targets.append(config.OUT_DIR / f"{kind}_{artifact}")
+            for variant in config.ALTERNATE_VARIANTS.get(kind, ()):
+                targets.append(
+                    config.OUT_DIR / config.ALTERNATE_DIR / f"{kind}_{variant}"
+                )
+            for target in targets:
+                if target.exists():
+                    shutil.rmtree(target)
 
     written: list[str] = []
     plans = []
@@ -91,9 +107,26 @@ def build(seed: int | None = None, platforms: list[str] | None = None,
         messages = plan_module.total_messages([plan_obj])
         say(f"{name:<10} {threads:>3} threads {messages:>6} messages")
 
-        out_dir = config.OUT_DIR / module.KIND
-        out_dir.mkdir(parents=True, exist_ok=True)
-        produced = module.write(plan_obj, world, out_dir, filer)
+        # **Flat: the artifact name IS the folder name.** A writer always joins
+        # `<root>/<artifact>`, so passing `out/` itself yields `out/linkedin_zip/`,
+        # `out/messenger_zip/`, `out/sms_xml/`, `out/whatsapp_html/` — one folder per
+        # payload, named exactly what is inside it. `NESTED_PLATFORMS` is the exception:
+        # email, outlook and telegram keep a platform folder because they hold more than
+        # one thing (a tree, a file, or two exports).
+        nested = module.KIND in config.NESTED_PLATFORMS
+        base = config.OUT_DIR / module.KIND if nested else config.OUT_DIR
+        base.mkdir(parents=True, exist_ok=True)
+
+        # Rarities go to `alternate_payload/`, flattened the same way. The split is
+        # decided here, not in each writer: `config.ALTERNATE_VARIANTS` names the ones
+        # that are not the shape a user actually receives.
+        alternate = config.ALTERNATE_VARIANTS.get(module.KIND, ())
+        alt_root = config.OUT_DIR / config.ALTERNATE_DIR
+        produced = module.write(
+            plan_obj, world,
+            lambda variant: (alt_root if variant in alternate else base),
+            filer,
+        )
         written.extend(str(p) for p in produced)
         # Aggregate per artifact variant: a whatsapp dialect writes one file per chat,
         # which is 20+ lines of noise. One summary line per variant keeps the log usable.
@@ -128,20 +161,6 @@ def build(seed: int | None = None, platforms: list[str] | None = None,
     return written
 
 
-def add(seed: int | None = None, platforms: list[str] | None = None,
-        huge: bool = False, log: Callable[[str], None] | None = None) -> list[str]:
-    """Write a new set alongside anything already in `out/`, never clobbering.
-
-    Fixed names (all platforms share `result.json`, `Outlook.pst`, …) and any thread that
-    repeats become `name (1)`, `name (2)`, … Windows-style. The user picks what to drag
-    into the app; a `clean` run is the way to start an out/ folder from scratch.
-    """
-    say = log or (lambda _line: None)
-    say("add        no wipe — writing alongside existing out/ (name (1) on clash)")
-    return build(seed, platforms, clean=False, huge=huge,
-                 filer=Filer(True), log=say)
-
-
 def clean() -> None:
     if config.OUT_DIR.exists():
         for entry in config.OUT_DIR.iterdir():
@@ -154,7 +173,7 @@ def clean() -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sample_writer")
     parser.add_argument("command", nargs="?", default="build",
-                        choices=["build", "add", "append", "clean", "capture", "knobs"])
+                        choices=["build", "append", "clean", "capture", "knobs"])
     parser.add_argument("--seed", type=int, default=None,
                         help="world seed (default: config.SEED)")
     parser.add_argument("--default", action="store_true",
@@ -196,8 +215,6 @@ def main(argv: list[str] | None = None) -> int:
             # byte-identical and only the new messages are new.
             build(seed=args.seed, platforms=args.platforms, huge=args.huge, log=print,
                   append=True)
-        else:  # add
-            add(seed=args.seed, platforms=args.platforms, huge=args.huge, log=print)
     except AssertionError as error:
         # A missing mandated shape is a generator bug, not a user error. Say what and
         # where, without a traceback.

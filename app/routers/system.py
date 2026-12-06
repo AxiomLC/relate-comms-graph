@@ -9,6 +9,8 @@ It is not the export file (`export_path`) and not the user's download.
 """
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -47,21 +49,48 @@ def health() -> dict:
 
 
 @router.get("/activity")
-def activity() -> dict:
-    """Drain the MCP activity trace.
+def activity(since: float | None = None) -> dict:
+    """Two traces, one response.
 
-    **Draining, not tailing.** The MCP server is a separate process, so it appends rows
-    to a file; this reads them and deletes the file. That means the UI never shows the
-    same row twice and the file cannot grow without bound. Search and chat rows are
-    pushed in the browser and never come through here.
+    **MCP rows drain; UI rows do not.** The MCP server is a separate process appending
+    to a file, so its rows are read-and-deleted: the viewport must never show a row
+    twice, and the file cannot grow. The UI's own rows (`ui.activity.jsonl`) are the
+    durable record of ingest, truncate, spool delete, embed and flush — deleting them
+    on read would make a hard refresh lose exactly the history an agent is asked about.
+
+    `since` is a unix timestamp: the browser passes the last row it rendered, so the
+    undrained UI file is not re-pushed on every poll. The browser still keeps its rows
+    in memory; this only stops duplicates entering them.
     """
-    return {"rows": mcp_config.drain_activity()}
+    from relate_comms import ui_log
+
+    rows = mcp_config.drain_activity()
+    for row in ui_log.read(limit=ui_log.MAX_LINES):
+        if since is None or (row.get("at") or 0) > since:
+            rows.append(row)
+    rows.sort(key=lambda row: row.get("at") or 0)
+    return {"rows": rows, "now": time.time()}
 
 
 @router.get("/stats")
 def stats() -> dict:
-    """The evidence panel: counts, withheld aliases, non-text kinds, platforms."""
-    return tools.evidence_counts()
+    """The evidence panel: counts, withheld aliases, non-text kinds, platforms.
+
+    **An absent store is an empty store, not an error.** Truncate is a supported
+    action and leaves no `graph.rl` behind, so a 400 here made the modal report a
+    successful wipe as "truncate failed: 500" — the refresh ran after the wipe and the
+    error was raised by this route, not by the truncate. `health()` already reports
+    `store_exists`; this must agree with it.
+    """
+    try:
+        return tools.evidence_counts()
+    except tools.ToolError:
+        # Same keys as a live answer: the evidence panel reads each one unconditionally.
+        return {
+            "messages": 0, "threads": 0, "correspondents": 0, "attachments": 0,
+            "withheld": {}, "withheld_total": 0,
+            "non_text": {}, "non_text_total": 0, "platforms": {},
+        }
 
 
 @router.get("/selfcheck")

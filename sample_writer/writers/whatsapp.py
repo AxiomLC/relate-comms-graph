@@ -27,6 +27,13 @@ from ..world import World
 
 KIND = "whatsapp"
 
+# **The owner marker the export itself uses.** WhatsApp states no id: the literal `You` is
+# the only thing in a `chat.txt` that says "this is me", and the adapter keys `is_self`
+# on it (`adapters/whatsapp.py:61`). Writing the owner's display name here instead would
+# produce a file WhatsApp never writes and every owner row would ingest as
+# `is_self=False` — the sample would then be testing a shape that cannot occur.
+SELF_NAME = "You"
+
 MEMBERSHIP_ROWS = [
     "changed the group name to '{title}'",
     "created group '{title}'",
@@ -79,7 +86,7 @@ def _rows(thread: Thread, world: World, rng: Random) -> list[tuple[datetime, str
 
     rows: list[tuple[str, str]] = (
         [(name, body) for name, body in thread.group_lines] if thread.is_group
-        else [(world.owner if is_owner
+        else [("You" if is_owner
                else (getattr(thread, "placeholder_sender", None)
                      or thread.participants[0].label("whatsapp")), body)
               for is_owner, body in thread.lines]
@@ -172,7 +179,7 @@ def _page(thread: Thread, world: World, rng: Random) -> str:
                         f"<div class=\"txt\">{html.escape(text)}</div>"
                         f'<div class="time">{moment:%H:%M}</div></div></div>')
             continue
-        is_owner = sender == world.owner
+        is_owner = sender == SELF_NAME
         sender_div = ("" if is_owner or not thread.is_group
                       else f'<div class="sender">{html.escape(sender)}</div>')
         body.append(
@@ -220,11 +227,11 @@ WRITERS = {
 }
 
 
-def write(plan: Plan, world: World, out_dir: Path, filer) -> list[Path]:
+def write(plan: Plan, world: World, root_for, filer) -> list[Path]:
     """Some dialects write one file per chat, so every result is normalised to a list."""
     rng = Random(f"{world.seed}:{plan.platform}")
     made: list[Path] = []
     for variant in config.VARIANTS[KIND]:
-        produced = WRITERS[variant](plan, world, out_dir, rng, filer)
+        produced = WRITERS[variant](plan, world, root_for(variant), rng, filer)
         made.extend(produced if isinstance(produced, list) else [produced])
     return made

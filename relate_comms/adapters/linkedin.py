@@ -289,7 +289,13 @@ def _resolve_owner(
     profile_dir: str | Path | None,
     result: IngestResult,
 ) -> str | None:
-    """Same precedence as every adapter (§9.2): caller, persisted, then infer."""
+    """The owner, derived from the payload alone (§9.2).
+
+    **`identity.json` is written, never read.** A stored owner outranking the file is
+    how a sample world's fictional name survived into a real export and labelled the
+    wrong person `is_self`. The record is kept for a developer to inspect, not as
+    evidence.
+    """
     from .. import identity
 
     if self_id:
@@ -300,11 +306,6 @@ def _resolve_owner(
             except ValueError:
                 pass
         return self_id
-
-    if profile_dir:
-        stored = identity.load_owner(profile_dir, PLATFORM)
-        if stored:
-            return stored
 
     # Breadth across conversations, never raw volume: one long thread must not be
     # able to elect its own author as the owner (the Messenger lesson).

@@ -45,21 +45,75 @@ One section per platform, with the traps each one has.
 - **Re-ingesting is safe.** Every write is a keyed merge, so the same export twice is the
   same graph. This is what makes the weekly refresh in §5 work.
 
+### The tested payloads — and `sample_writer/out/`
+
+The download shapes below are the ones this app is **verified against**, taken from real
+per-platform exports. `sample_writer` reproduces them, so a fresh clone can exercise every
+parser without holding anyone's history:
+
+```
+python -m sample_writer          # writes sample_writer/out/
+```
+
+**Ingest from `sample_writer/out/`, not from the folder's contents piecemeal** — each
+`<platform>/<artifact>/` directory is one payload, shaped exactly like the real download for
+that platform. Dropping `out/` in as a whole is the fastest way to see every parser run.
+
+| platform | tested real shape | `out/` artifact |
+|---|---|---|
+| Telegram | `Telegram Desktop/{ChatExport,DataExport}_<date>/result.json` | same, in the same folder |
+| WhatsApp | Contentdock bulk `chats/*.html` (**primary**); per-chat `chat.txt` (fallback) | `whatsapp_html/`, `whatsapp_web/` |
+| Messenger | `your_facebook_activity/messages/…` in Meta's zip | `messenger_zip/`, `messenger_dir/` |
+| LinkedIn | `Basic_LinkedInDataExport_<date>.zip.zip` | `linkedin_zip/`, `linkedin_dir/` |
+| SMS | SyncTech `<smses>` with `<sms>` and `<mms>` | `sms_xml/`, `sms_xml_zip/` |
+| Outlook | `.pst` (binary — only ever copied, see below) | `outlook_copy/` |
+| Email | **live IMAP only** — no downloaded archive is read | `email_eml/` (**no real-world equivalent**) |
+
+**Two rows are deliberately not like-for-like.** Outlook's `.pst` cannot be generated, so the
+fixture is a public demo mailbox with a different owner. Email's `email_eml/` folder has no real
+producer: it is the shape the app parses, built from what IMAP returns, and it exists so the
+adapter has something to test against. Neither is a claim that the platform hands you that file.
+
 ### Telegram
 
 Desktop app → Settings → Advanced → **Export Telegram data** → pick **Machine-readable JSON**.
 Drop the resulting `.zip` in. Grade A: documented schema, complete history.
 
+Tested payload: `Telegram Desktop/ChatExport_<date>/result.json` (one chat) and
+`DataExport_<date>/result.json` (all chats, `chats:{about,list}`). The owner is the only sender
+id with breadth — in a real export, 39 of 535 chats and nothing else appears twice.
+
 ### WhatsApp
 
-**No official bulk export.** Two routes work:
+**No official bulk export** — but one route is the right one and the other is a fallback.
 
-1. **Per chat**, from the phone: open the chat → ⋮ → **More** → **Export chat** → *Without
-   media*. Writes a `.txt` or `.zip`.
-2. **The whole account**, via a third-party exporter that writes the same shapes.
+#### The solution: a bulk HTML export from the browser extension
 
-Both dialects are read — the native `chat.txt` and the browser extension's HTML. The app
-picks the parser per file, so you do not choose.
+Install a WhatsApp chat exporter browser extension (**Contentdock** and equivalents), choose
+the **account and a date range**, and it writes **one `.zip` holding a folder of `chats/*.html`
+pages plus an `index.html`** — every chat, in one file, in one action.
+
+**This is the only route that supports the weekly refresh in §5**, and it is what the delta
+ingest is built for:
+
+- **One request, whole account.** A date range is exactly the unit the delta wants — re-export
+  last week's window and only the new messages are written.
+- **Scriptable.** It is a browser download, not a phone interaction, so a scheduled job can
+  request it, wait for the `.zip`, and drop it in `spool/real/whatsapp/`.
+- **Every chat at once.** 500 threads in one ingest instead of 500 exports.
+
+> **Per-chat export is a fallback, not a plan.** Phone → open chat → ⋮ → **More** → **Export
+> chat** → *Without media* writes a single `chat.txt` zip. It works, and the app reads it — but
+> it is one chat per interaction on a phone, and **it can never feed a cron-driven delta**: you
+> cannot export an account's history that way, so the graph fills in one thread at a time and
+> the weekly refresh has nothing to request. Use it for a one-off chat, not for the graph.
+
+Both dialects are read and the app picks the parser per file:
+
+| shape | owner marker | produced by |
+|---|---|---|
+| `chats/*.html` in one zip | `<div class="row out">` | **browser extension, date range** — the bulk route |
+| flat `chat.txt` (+ `chat.md`) | literal `You:` | phone, per chat — the fallback |
 
 > A chat downloaded both ways is **one thread, not two**: the chat id hashes the title and the
 > message key truncates to the minute.
@@ -81,6 +135,9 @@ Settings & Privacy → Data privacy → **Get a copy of your data** → **Basic*
 The Basic archive is enough: it holds `messages.csv` and `Connections.csv`, which is all this
 reads. The full archive adds media and takes far longer to arrive for no benefit here.
 
+Tested payload: `Basic_LinkedInDataExport_<date>.zip.zip` (note the double extension — that is
+what LinkedIn sends). `messages.csv` carries the owner in its `FROM` column.
+
 ### SMS (Android)
 
 **No official bulk export.** Use *SMS Backup & Restore* (SyncTech): Backup → Messages → it
@@ -88,6 +145,10 @@ writes an `.xml` or `.xml.zip`.
 
 Both the plain `.xml` and the compressed form are read. A JSON export from a different app is
 reported as **unrecognised** — the app does not guess at a format it cannot verify.
+
+Tested payload: `sms-<timestamp>.xml` — `<smses count=…>` with `<sms>` rows (`type="1"`
+received, `type="2"` sent) **and `<mms>` rows**. Direction is stated in the file, so `is_self`
+is correct without ever needing the owner.
 
 ### Email — live IMAP, nothing downloaded
 
@@ -99,8 +160,19 @@ Enter the address, password, host and port in the Ingest modal. Credentials are 
 | Gmail | `imap.gmail.com:993` | needs an **App Password**: Google Account → Security → 2-Step Verification → App passwords |
 | Hostinger / cPanel / Yahoo / iCloud / Zoho | provider's IMAP host, port 993 | normal password |
 
-**Email is IMAP only.** Gmail Takeout `.mbox` and webmail `.eml` zips are not read, and show
-up as `unrecognised`.
+**Email is IMAP only.** The app reads no downloaded mail archive at all.
+
+> **Gmail Takeout is a no-go.** Google Takeout's Mail export is `Inbox.mbox` /
+> `Sent.mbox`, and there is **no `.mbox` parser** in this app (`relate_comms/ingest.py:57`
+> accepts `.eml` only). A Takeout zip lands as `unrecognised`. This is not a bug to work
+> around — use IMAP.
+>
+> A folder of `.eml` files **is** read (`email_eml/`), because that is the shape `sample_writer`
+> produces and the one the adapter is tested against. No real provider gives you that folder;
+> live IMAP is how real mail gets in.
+
+**If you only have a Takeout zip**, connect IMAP instead and let the delta ingest read the
+mailbox directly — that is the supported path and the one with a tested payload.
 
 ### Outlook — `.pst` only
 
@@ -108,6 +180,12 @@ Microsoft killed basic auth for Outlook/O365, so a live IMAP connection is not a
 
 File → Open & Export → Import/Export → Export to a file → **Outlook Data File (.pst)**. Choose
 the mailbox, tick *Include subfolders*, save. Drop the `.pst` in.
+
+Tested payload: `Outlook.pst`. **The committed fixture is the Aspose demo mailbox, not a real
+account** — a `.pst` is a paged binary database and no pure-Python writer exists, so
+`sample_writer` can only copy it. Its owner (`saqib.razzaq@xp.local`) belongs to a different
+world and will not match your other platforms. That is expected; it exists to exercise the
+parser.
 
 **Outlook is its own platform (`outlook`), not a variant of Email.** A `.pst` is a file exported
 at a point in time; IMAP is a live mailbox. Different provenance, different keys — merging them
@@ -244,9 +322,21 @@ several can be scripted — a cron job that requests the export, polls for the l
 the file into `spool/real/` turns this into a weekly refresh. The app does not do that for you;
 it only reads what lands in the spool.
 
-**Truncate and Delete spool are different buttons.** Truncate empties the graph (and its
-`ingested.json`), keeping `identity.json` and the spool. Delete spool empties `spool/real/` and
-keeps the graph. IMAP has no spool at all, so the spool button does nothing to it.
+**WhatsApp is the clearest case, and the reason the bulk export matters.** The browser extension
+(§2) exports *an account over a date range* into one zip — so a weekly job re-exports the last
+seven days and the delta writes only what is new. The phone's per-chat export cannot do this:
+it is one chat per interaction, so it can never be scheduled and the graph only ever gains one
+thread at a time. **Bulk export is what makes WhatsApp graphable at scale.**
+
+**Truncate and Delete spool are different buttons.** Truncate empties the graph, its
+`ingested.json` **and** its `identity.json`, keeping only the spool. Delete spool empties
+`spool/real/` and keeps the graph. IMAP has no spool at all, so the spool button does nothing
+to it.
+
+> **The identity goes with the graph, and there is no flag to keep it.** `identity.json`
+> records which owner each export resolved to; it is *written, never read back* to decide
+> `is_self`, so re-deriving it on the next ingest is both cheap and correct. Keeping it across
+> a wipe is how a name from a test world leaked into a real one.
 
 **To try the loop without real exports**, `sample_writer` can extend a world's clock: set `END`
 in [`sample_writer/config.py`](sample_writer/config.py) to a past date, build and ingest, move

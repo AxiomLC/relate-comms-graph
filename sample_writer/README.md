@@ -62,18 +62,32 @@ python -m sample_writer knobs      # every knob and its current value
 
 ## Platforms
 
-Every run writes to `out/<platform>/<artifact>/`. This is the current surface, **not a
-ceiling** — real exporters gain file types and zips over time.
+Every run writes the **shape a user actually receives**. The folder name *is* the payload
+name — `out/linkedin_zip/`, `out/messenger_zip/`, `out/sms_xml/`, `out/whatsapp_html/` —
+because a `out/linkedin/linkedin_zip/` wrapper adds a click and no information. Three
+platforms keep a platform folder because they hold more than one thing: `email/` (an
+`Inbox/`+`Sent/` tree), `outlook/` (a single `.pst`) and `telegram/` (`Telegram Desktop/`
+with both exports). Everything else goes to `out/alternate_payload/<artifact>/` — the
+variants a real exporter can also produce but you rarely hand someone.
 
-| Platform | Artifacts today | What the app sees |
+| Platform | Demo payload (what you hand over) | `alternate_payload/` (rare) |
 |---|---|---|
-| **Facebook Messenger** | `messenger_zip/`, `messenger_dir/` | `your_facebook_activity/messages/{inbox,filtered_threads,message_requests,e2ee_cutover}/…` |
-| **Telegram** | `Telegram Desktop/DataExport_<date>/`, `ChatExport_<date>/` | bulk DataExport and single-chat ChatExport, in the real folder so it drops in as-is |
-| **WhatsApp** | `whatsapp-chats-<date>.zip` + `whatsapp_web/` | the extension's bulk zip, plus WhatsApp-Web single-chat zips |
-| **LinkedIn** | `linkedin_zip/`, `linkedin_dir/` | `messages.csv` + `Connections.csv` |
-| **SMS** | `sms_xml/`, `sms_xml_zip/`, `sms_json_app/` | SyncTech `<smses>`, the compressed form, and a deliberate negative case |
-| **Email** | `email_eml/<thread>/*.eml` | one RFC 5322 message per file |
-| **Outlook** | `outlook_copy/Outlook.pst` | copy of the committed fixture; a `.pst` cannot be synthesised |
+| **Facebook Messenger** | `messenger_zip/` — Meta's archive | `messenger_dir/` — unzipped |
+| **Telegram** | `telegram/Telegram Desktop/DataExport_<date>/`, `ChatExport_<date>/` — both common, both demo | — |
+| **WhatsApp** | `whatsapp_html/` — the extension's bulk zip | `whatsapp_web/` — per-chat `chat.txt` zips |
+| **LinkedIn** | `linkedin_zip/` — the Basic export `.zip.zip` | `linkedin_dir/` — unzipped |
+| **SMS** | `sms_xml/` — SyncTech `<smses>` | `sms_xml_zip/` — compressed; `sms_json_app/` — a deliberate negative case the app must refuse |
+| **Email** | `email/email_eml/<thread>/*.eml` | — |
+| **Outlook** | `outlook/Outlook.pst` — **flat**, no wrapper folder | — |
+
+**Why the split exists.** The demo folder should show what a developer will actually be
+given. A per-chat WhatsApp `chat.txt` and an unzipped Messenger folder are real formats,
+but they are not what bulk-downloading produces, and listing them beside the primary
+shape made `out/` look like seven variants of everything. `config.ALTERNATE_VARIANTS`
+holds the list; the split is applied by the runner, so no writer knows about it.
+
+**Outlook is a file, not a folder.** A real Outlook export is `Outlook.pst` on its own;
+`outlook_copy/Outlook.pst` misrepresented that, so the wrapper was dropped.
 
 Quirks worth knowing:
 
@@ -88,6 +102,23 @@ Quirks worth knowing:
   paged MS-PST database with an on-disk B-tree; no maintained pure-Python writer exists and
   every reader is read-only. If you need new Outlook mail, replace the fixture.
 
+  **The fixture is a real Outlook 2019 mailbox**, exported from a Microsoft 365 account and
+  stripped to shell accounts. It is *not* this sample world: its owner and correspondents
+  have nothing to do with `OWNER`, and they cannot — a `.pst` cannot be generated. Expect
+  `identity.json` to record an Outlook owner that appears nowhere else, and do not read
+  that as a bug.
+
+  It earns its place by carrying what Exchange actually stamps: an X.500
+  `legacyExchangeDN` in `PR_RECEIVED_BY_EMAIL_ADDRESS`, a MAPI alias in
+  `PR_SENT_REPRESENTING_SMTP_ADDRESS`, transport headers on received mail and none on Sent
+  Items, and HTML bodies opening with a `<style>` block. Each was a real parser bug.
+
+  **A real `.pst` is still the better test when you have one.** Export it from Outlook
+  (File → Open & Export → Import/Export → Export to a file → *Outlook Data File*) and drop it
+  in instead; the adapter reads the mailbox's own `RECEIVED_BY` / `To:` evidence from the
+  file. Note that Outlook exports **one folder at a time**, so an Inbox-only `.pst` contains
+  no sent mail and every row will be `is_self=False` — that is correct, not a failure.
+
 > **Naming note.** The store key and artifact folders keep the code name `messenger` (it is
 > part of every `Message.key` and must not change). The UI calls the platform **Facebook
 > Messenger** — never bare "Messenger", which reads as "a message".
@@ -96,7 +127,9 @@ Quirks worth knowing:
 
 ## Use
 
-Run from the **repo root**. `build` **wipes then writes**; `add` **writes alongside**.
+Run from the **repo root**. Every command that writes **wipes then writes** — there is no
+"write alongside" mode, because two worlds in one `out/` makes the folder ambiguous to drag
+into Ingest.
 
 | Command | Wipe | Write |
 |---|---|---|
@@ -104,12 +137,8 @@ Run from the **repo root**. `build` **wipes then writes**; `add` **writes alongs
 | `python -m sample_writer --seed 7` | all | all, seed 7 |
 | `python -m sample_writer --platform sms` | that platform | that platform |
 | `python -m sample_writer --huge` | all | all + the 1,600-message thread |
-| `python -m sample_writer add --seed 5` | **none** | all, no clobber |
 | `python -m sample_writer append` | all | same world, later clock |
 | `python -m sample_writer clean` | all | nothing — just wipe |
-
-`add` never overwrites: an existing name becomes `name (1)`, `name (2)`, … You are the
-source of truth for which files reach the app.
 
 A missing required shape fails the build with a readable list, not a traceback.
 
