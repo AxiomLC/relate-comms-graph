@@ -17,6 +17,7 @@ Run: python -m pytest tests/test_delta.py -q
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -109,6 +110,48 @@ def test_the_original_result_is_not_mutated():
     ingest.apply_delta(result, "2030-01-01T00:00:00Z")
 
     assert len(result.messages) == 1
+
+
+# ------------------------------------------------- owner evidence across a delta
+
+
+def _self_message(chat: Chat, index: int, minutes: int) -> Message:
+    return Message(
+        key=make_key(chat.platform, chat.chat_id, f"self{index:04d}"),
+        platform=chat.platform, chat_id=chat.chat_id, message_id=f"self{index:04d}",
+        ts_utc=_BASE + timedelta(minutes=minutes),
+        sender_name="Leonard Neemoi", sender_id=None, body="sent",
+        reply_to=None, has_attachments=False, is_self=True, raw_kind="text",
+    )
+
+
+def test_the_owner_is_known_even_when_the_delta_drops_every_owner_row():
+    """The Owner's name must survive the filter, or `participant_names` mints them.
+
+    `is_self` is structural, so the Owner's forms are captured from the **full** parse.
+    A batch whose only owner rows were already stored keeps no `is_self` row; reading
+    the forms back off the filtered result found nothing, the guard in
+    `write_correspondents()` went inert, and the owner was written as a Correspondent
+    (measured: `person:leonard neemoi` on 102 threads).
+    """
+    chat = _chat("messenger", "m1", ("Dave", "Leonard Neemoi"))
+    owner = _self_message(chat, 0, 0)
+    result = _result("messenger", chat, [owner, _message(chat, 1, "their reply")])
+
+    full_forms = ingest._owner_sender_forms(result)
+    assert "Leonard Neemoi" in full_forms
+
+    delta, dropped = ingest.apply_delta(result, "2030-01-01T00:00:00Z")
+    assert dropped == 2, "the fixture must drop everything, or it proves nothing"
+    assert not any(m.is_self for m in delta.messages)
+
+    # What the writer would have been given before the fix: no owner form at all.
+    starved = ingest._owner_forms(Path("nonexistent-profile"), delta, {})
+    assert "Leonard Neemoi" not in starved
+
+    forms = ingest._owner_forms(Path("nonexistent-profile"), delta, {},
+                                extra_forms=full_forms)
+    assert "Leonard Neemoi" in forms
 
 
 # ------------------------------------------------------------------- watermark

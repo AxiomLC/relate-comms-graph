@@ -242,7 +242,7 @@ CLOSERS = [
 ]
 WHEN = ["tonight", "tomorrow", "Saturday", "Monday", "next week", "the weekend", "this afternoon"]
 SMALLTALK = [
-    "how's the dog?", "still playing baseball?", "how's Mary Jones doing?",
+    "how's the dog?", "still playing baseball?", "how's Jackie Jones doing?",
     "any news on the Boeing Co thing?", "how are the kids?",
 ]
 MEDIA_BODIES = [

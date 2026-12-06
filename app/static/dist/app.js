@@ -19648,7 +19648,7 @@
         setReport(null);
         note(
           "warn",
-          `truncated \u2014 ${result.removed.length} path(s) removed` + (result.kept?.length ? ` \xB7 kept ${result.kept.length}` : "")
+          `truncated \u2014 graph + manifest + identity removed` + (result.kept?.length ? ` \xB7 kept ${result.kept.length}` : "")
         );
       } catch (err) {
         setError(err.message);

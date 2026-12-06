@@ -18,7 +18,7 @@ TOPIC_WORDS = {
     "dog": ["the dog", "Biscuit", "the vet", "walkies", "the lead", "kennel"],
     "baseball": ["the game", "the Sox", "the season", "tickets", "the bullpen", "Saturday's match"],
     "cola": ["the Coca-Cola thing", "the Coke account", "the campaign", "the vending machine"],
-    "mary": ["Mary Jones", "Mary's birthday", "Mary Jones's place"],
+    "mary": ["Jackie Jones", "Mary's birthday", "Jackie's place"],
     "boeing": ["Boeing Co", "the Boeing contract", "the Boeing invoice", "their accounts team"],
     "invoice": ["the invoice", "the payment run", "the statement", "the remittance"],
     "weekend": ["the weekend", "Sunday", "the drive up", "the weather"],
@@ -209,14 +209,14 @@ LAST_NAME = [
 ]
 
 # Organisations quoted in bodies and subjects, and drawn by `PEOPLE_ROLES`.
-# The first five are the original cast's employers and must stay: `Boeing Co` and
-# `Northwind Supplies` are written into the fixed cast's `org` below.
+# The first six are the original cast's employers and must stay: `Boeing Co`, `Skybot`
+# and `Northwind Supplies` are written into the fixed cast's `org` below.
 #
 # **An explicit list, not a slice.** These were `ORGS[5:24]` and `[24:]`, which
 # silently broke whenever an entry was added or moved. An org belongs to a pool because
 # it is listed there, not because of where it happens to sit in the array.
 ORGS = [
-    "Boeing Co", "Northwind Supplies", "Talent Partners", "Coca-Cola", "Sox Tickets",
+    "Boeing Co", "Skybot", "Northwind Supplies", "Talent Partners", "Coca-Cola", "Sox Tickets",
     # --- data and infrastructure ---------------------------------------------
     "Databricks", "Snowflake", "Confluent", "HashiCorp", "Datadog", "Cloudflare",
     "Elastic", "MongoDB", "Neo4j", "Cloudera", "Teradata", "Informatica", "Fivetran",
@@ -585,17 +585,17 @@ class World:
 
         # The fixed cast, so the names the brief asks for are always present.
         fixed = [
-            Person("Mary Jones", "mary.jones@example.com", "+447700900001",
+            Person("Jackie Jones", "jackie.jones@datadb.com", "+447700900001",
                    {"whatsapp", "sms", "email"}, "family", None,
                    ["mary", "dog", "weekend"], is_fixed=True),
-            Person("Mary Olver", "mary.olver@boeingco.example", "+447700900002",
+            Person("Mary Oliver", "mary.oliver@boeingco.example", "+447700900002",
                    {"whatsapp", "email"}, "colleague", "Boeing Co",
                    ["boeing", "invoice", "work"], is_fixed=True),
             Person("Brandon Steinhart", "brandon@northwindsupplies.example", "+447700900003",
                    {"telegram", "linkedin"}, "supplier", "Northwind Supplies",
                    ["invoice", "work"], is_fixed=True),
-            Person("Boeing Co", "accounts@boeingco.example", "+441134960000",
-                   {"email", "linkedin"}, "client", "Boeing Co", ["boeing", "invoice"],
+            Person("Alan Mercer", "alan.mercer@skybot.com", "+441134960000",
+                   {"email", "linkedin"}, "client", "Skybot", ["boeing", "invoice"],
                    is_fixed=True),
         ]
         self.people.extend(fixed)

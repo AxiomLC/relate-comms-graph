@@ -1019,6 +1019,15 @@ def ingest(
             # neither a scrub decision nor an NER pass. The watermark is per platform;
             # a batch for a platform with nothing in the store keeps all of its rows.
             # See `apply_delta` for why this is safe ahead of `MERGE`.
+            #
+            # **Owner evidence is taken from the full parse, before the filter.** The
+            # delta drops rows the store already has, and a batch can legitimately end up
+            # with no `is_self` row left — the Owner simply did not send anything new.
+            # `_owner_forms()` reads the Owner's name from `is_self` rows, so filtering
+            # first emptied its evidence, disarmed the guard in `write_correspondents()`
+            # and let `participant_names` mint the Owner as a Correspondent. Measured:
+            # `person:leonard neemoi` on 102 threads from a "+4 on top of 3" run.
+            owner_senders = _owner_sender_forms(result)
             if delta and batch.platform:
                 result, outcome.delta_dropped = apply_delta(
                     result, cutoff_by_platform.get(batch.platform)
@@ -1057,7 +1066,8 @@ def ingest(
                 counted = writer.write_correspondents(
                     conn, result,
                     owner=parse_kwargs.get("self_id"),
-                    owner_forms=_owner_forms(profile, result, parse_kwargs),
+                    owner_forms=_owner_forms(profile, result, parse_kwargs,
+                                              extra_forms=owner_senders),
                 )
                 outcome.correspondents = counted["correspondents"]
             except Exception as exc:  # noqa: BLE001 - never fail the batch over this
@@ -1401,10 +1411,33 @@ def _drop_sponsored_threads(
         result.note_skip("sponsored thread (owner never took part)")
 
 
+def _owner_sender_forms(result: IngestResult) -> list[str]:
+    """The Owner's own senders in a **full** parse, captured before any filter.
+
+    Only `is_self` rows count: `is_self` is structural on every adapter (folder for
+    email/Outlook, sender id for Telegram, CSV columns for LinkedIn), so this names the
+    Owner without deriving *who* they are — it reports what the export already said.
+
+    Call this **before** `apply_delta()`. After it, a batch holding nothing new by the
+    Owner has no `is_self` row left, and a guard with no form to compare is no guard.
+    """
+    forms: list[str] = []
+    for message in result.messages:
+        if not message.is_self:
+            continue
+        if message.sender_name:
+            forms.append(message.sender_name)
+        if message.sender_id:
+            forms.append(str(message.sender_id))
+    return forms
+
+
 def _owner_forms(
     profile: Path,
     result: IngestResult,
     parse_kwargs: dict[str, Any],
+    *,
+    extra_forms: Iterable[str] = (),
 ) -> list[str]:
     """Every form the Owner is known by on this platform.
 
@@ -1413,11 +1446,21 @@ def _owner_forms(
     names them an address. Comparing one form against another matches nothing, which
     is exactly how the Owner ended up written as a `Correspondent` in 236 threads.
 
-    So collect all of them — the persisted owner, the caller's `self_id`, and every
-    sender this result marks `is_self` — and let `canon.canonical` compare against the
-    lot. A form that does not apply simply never matches.
+    So collect all of them — the caller's `self_id`, every sender this result marks
+    `is_self`, and any evidence the caller captured before a filter ran — and let
+    `canon.canonical` compare against the lot. A form that does not apply simply never
+    matches.
+
+    `extra_forms` exists for the delta run: `apply_delta()` drops rows the store already
+    holds, so a batch may keep **no** `is_self` row even though the Owner is in its
+    `participant_names`. The caller captures the owner's senders from the full parse and
+    passes them here, so the guard still has a name to compare against.
+
+    **`identity.json` is never a source.** The Owner is derived from the export in front
+    of us; a stored value is a note for a human, and comparing it against a real export
+    let a name left by a test world filter a real run.
     """
-    forms: list[str] = []
+    forms: list[str] = [form for form in extra_forms if form]
 
     caller = parse_kwargs.get("self_id")
     if caller:

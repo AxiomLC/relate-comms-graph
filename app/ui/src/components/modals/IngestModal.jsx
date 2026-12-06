@@ -523,7 +523,7 @@ export default function IngestModal({ onClose, onIngested }) {
       setReport(null);
       note(
         "warn",
-        `truncated — ${result.removed.length} path(s) removed` +
+        `truncated — graph + manifest + identity removed` +
           (result.kept?.length ? ` · kept ${result.kept.length}` : ""),
       );
     } catch (err) {

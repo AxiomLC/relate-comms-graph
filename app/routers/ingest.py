@@ -602,7 +602,7 @@ def truncate(request: TruncateRequest) -> dict:
     removed = len(result.get("removed") or [])
     kept = len(result.get("kept") or [])
     ui_log.append(
-        f"truncate · {removed} path(s) removed"
+        "truncated — graph + manifest + identity removed"
         + (f" · {kept} kept" if kept else "")
         + (" · spool also" if request.also_spool else ""),
         status="warn", removed=removed, kept=kept,

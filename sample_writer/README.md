@@ -188,12 +188,12 @@ world. Delete `sample_writer/.schedule.json` to start a fresh clock.
 
 ## The world
 
-One seed, one cast, one clock. `Mary Olver` is the same person on WhatsApp and in email;
+One seed, one cast, one clock. `Mary Oliver` is the same person on WhatsApp and in email;
 `ABC Corp` is a colleague's employer *and* an email domain. Same seed → byte-identical
 output.
 
-Fixed cast: `Mark Jones` (Owner, every platform), `Mary Jones`, `Mary Olver`,
-`Brandon Steinhart`, `ABC Corp`. Only `CORR_MULTI_PLATFORM` (**8%**) of the generated names
+Fixed cast: `Mark Jones` (Owner, every platform), `Jackie Jones`, `Mary Oliver`,
+`Brandon Steinhart`, `Alan Mercer`. Only `CORR_MULTI_PLATFORM` (**8%**) of the generated names
 appear on more than one platform — deliberately sparse, so the graph stays honestly
 disconnected.
 
@@ -206,7 +206,7 @@ knob of 8%.** At 260–340 every pool exceeds its thread count, the fallback nev
 the knob is the only thing that creates a merge. Measured now: **13 of 172 (8%)**.
 
 `FIRST_NAME` (460) and `LAST_NAME` (798) are wide for the same reason — a narrow pool
-produced `Mary Olver` and `Mary Jones` as the only two Marys in the world.
+produced `Mary Oliver` and `Jackie Jones` as the only two in the world.
 
 ### Long-running threads
 
