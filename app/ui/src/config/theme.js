@@ -33,22 +33,22 @@ export const THEME = {
    * fcose. Measured in the author's other app at ~1.5k nodes.
    */
   physics: {
-    nodeRepulsion: 20000, // 8000 = tight clumps, 40000 = airy
-    idealEdgeLength: 22, // 12 = very dense, 60 = airy
+    nodeRepulsion: 32000, // 8000 = tight clumps, 40000 = airy
+    idealEdgeLength: 10, // 12 = very dense, 60 = airy
     // fcose adds each compound's estimated size to every edge that crosses a bag
     // boundary (`layout-base.js` `calcIdealEdgeLengths`). With a 31-node Telegram bag
     // that is ~250px of ideal length on every merged-node edge — the long lines.
     // Off, an inter-bag edge is just `idealEdgeLength` like any other.
     smartEdgeLength: true, // true = the old, very long cross-bag edges
-    gravity: 0.1, // 0 = drifts apart, 0.5 = pulled into a ball
-    nodeSeparation: 75, // BETWEEN disconnected components only
-    numIter: 2500, // 1000 = fast and messy, 5000 = slow and settled
+    gravity: 2.9, // 0 = drifts apart, 0.5 = pulled into a ball
+    nodeSeparation: 95, // BETWEEN disconnected components only
+    numIter: 2750, // 1000 = fast and messy, 5000 = slow and settled
     // Compound gravity. Each platform is a bag (an invisible parent node), and this
     // is what squeezes a bag's children toward its own centre — NOT `gravity`, which
     // pulls everything toward the middle of the screen and would crush all seven bags
     // into one ball. 1.0 is fcose's default; raise it if a big bag sprawls.
-    gravityCompound: 3.0, // 0.5 = loose bag, 2.0 = tight ball
-    gravityRangeCompound: 0.5, // how far the compound pull reaches, in bag radii
+    gravityCompound: 0.2, // 0.5 = loose bag, 2.0 = tight ball
+    gravityRangeCompound: 0.6, // how far the compound pull reaches, in bag radii
     // Labels are part of a node's layout box. Without this a 120px label sits on a
     // 18px node and the solver has no idea it is there — which is most of the
     // "nodes on top of nodes" overlap.
@@ -56,7 +56,7 @@ export const THEME = {
     randomize: true, // MANDATORY: elements are re-added on filter change and
     // fresh nodes all start at (0,0) — without this the layout has no spread
     // and clicks land on the wrong node.
-    zoomDistance: 1.8, // multiplies the post-layout fit zoom. `fit: true` shrinks
+    zoomDistance: 1.9, // multiplies the post-layout fit zoom. `fit: true` shrinks
     // until everything is visible, which at this node count puts neighbours
     // closer than a node's own diameter.
     wheelSensitivity: 1.8, // default 1.0 is genuinely slow (1.047x per notch)
@@ -122,12 +122,12 @@ export const THEME = {
    */
   tiers: {
     sizes: {
-      A: { size: 66, font: 16 },
+      A: { size: 62, font: 16 },
       B: { size: 50, font: 14 },
       C: { size: 38, font: 12 },
       D: { size: 30, font: 10 },
-      E: { size: 24, font: 10 },
-      F: { size: 18, font: 9 },
+      E: { size: 26, font: 10 },
+      F: { size: 22, font: 9 },
     },
     // Fractions of one source's node count. 0.2 / 0.3 = big 20%, mid 30%, rest
     // small. Deliberately not a percentile of the values — a skewed distribution
@@ -146,9 +146,9 @@ export const THEME = {
     // (opacity 0.3), so it is a soft band rather than a hard line — see `visual` for
     // why a real glow is not possible.
     edge: [
-      { min: 60, width: 4, opacity: 0.3 },
-      { min: 12, width: 0.7, opacity: 1 },
-      { min: 0, width: 0.4, opacity: 1 },
+      { min: 60, width: 5, opacity: 0.3 },
+      { min: 12, width: 0.8, opacity: 1 },
+      { min: 0, width: 0.3, opacity: 1 },
     ],
   },
 
@@ -170,13 +170,15 @@ export const THEME = {
     // There is no falloff available: Cytoscape has no blur, and an edge gradient runs
     // source->target, not across the stroke. The only soft-edge lever is width +
     // transparency, which is what `tiers.edge`'s top rung uses.
-    glowBlur: 18, // shadow-blur on the selected node
+    glowBlur: 18, // retained for reference; no live rule uses it (see below)
     hazeOpacity: 0.2, // static radial gradient behind the canvas
-    // Correspondents glow permanently, so they read as a different class of thing
-    // against the threads. Selection therefore cannot also be a glow — it is a
-    // bright border plus a much larger blur (see `node:selected` below).
+    // **Only merged nodes glow.** These two knobs are kept so the values are not silently
+    // lost, but nothing reads them: the correspondent glow was a dead `shadow-*` block in
+    // 3.35, and making it live as `underlay-*` drew a solid disc around every non-merged
+    // correspondent and entity. The design has no glow there. Delete them when something
+    // else is touched in this block.
     correspondentGlow: 50,
-    correspondentGlowOpacity: 1.2,
+    correspondentGlowOpacity: 1,
     // A MERGED node — the same person seen on more than one platform. It draws a
     // neutral grey glyph and an orange halo, so it reads as a bridge between clusters
     // rather than a member of any one of them.
@@ -296,7 +298,7 @@ export const THEME = {
     bagRing: true,
     // Multiplier on the ring radius. 1.0 packs the bags shoulder to shoulder;
     // raise it to open the middle up for the bridges.
-    bagRingSpread: 0.6,
+    bagRingSpread: 0.5,
   },
 
   /* ------------------------------------------------------------------ filter

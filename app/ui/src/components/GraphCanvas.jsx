@@ -332,6 +332,11 @@ const GraphCanvas = forwardRef(function GraphCanvas(
         return {
           group: "nodes",
           classes: "synthetic bag",
+          // `selectable` / `grabbable` are element options, NOT style properties —
+          // Cytoscape logs "The style property `selectable` is invalid" if they are put
+          // in the stylesheet, and they silently do nothing there. They belong here.
+          selectable: false,
+          grabbable: false,
           data: { id: node.id, type: "Bag", platform: node.platform || "" },
         };
       }
@@ -843,7 +848,13 @@ function buildStylesheet(theme) {
       // visible. Making the icon styling the base instead would leave every node
       // with no fill and no border, and an unknown platform would draw as nothing at
       // all — an invisible node, which is the one failure this app must never have.
-      selector: "node",
+      // `[?size]` and not `node` alone: `size` / `fontSize` are data fields only leaf
+      // nodes carry, and a bag (`type: "Bag"`) has neither. A `node` selector here
+      // makes Cytoscape warn on every bag on every restyle — "no mapping for property
+      // `height` with data field `size`" — which buried the console in hundreds of
+      // lines and would hide a real error the moment one appeared. The bag rule below
+      // overrides the rest, but the mapping still fires without this guard.
+      selector: "node[?size]",
       style: {
         "background-color": "data(color)",
         "background-opacity": 0.92,
@@ -1003,11 +1014,11 @@ function buildStylesheet(theme) {
           color: labels.correspondentColor,
           "border-color": "data(color)",
           "border-opacity": 1,
-          "shadow-blur": visual.correspondentGlow,
-          "shadow-color": "data(color)",
-          "shadow-opacity": visual.correspondentGlowOpacity,
-          "shadow-offset-x": 0,
-          "shadow-offset-y": 0,
+          // No glow. These were `shadow-*` lines, which Cytoscape 3.35 does not support —
+          // they logged "The style property … is invalid" and drew nothing. Converting
+          // them to `underlay-*` (a real glow) drew a large solid disc around every
+          // non-merged node, which is not the design: only MERGED nodes glow. Deleted
+          // outright so there is nothing left to revive by accident.
         },
       })),
     {
@@ -1043,6 +1054,11 @@ function buildStylesheet(theme) {
       selector: "node.merged",
       style: {
         "border-width": 0,
+        // **Stark white labels on a merged node.** A merged node is a bridge and has to be
+        // findable at a glance; it was inheriting `labels.color` (`#c8d2e0`), which reads
+        // grey against the halo. White, not a tint: this is the one node whose text needs
+        // to win over its own glow.
+        color: "#ffffff",
         "underlay-fill": "radial-gradient",
         "underlay-color": visual.mergedGlowColor,
         "underlay-gradient-stop-colors": visual.mergedGlowStops,
@@ -1069,6 +1085,16 @@ function buildStylesheet(theme) {
           // the SAME hue. Must be `rgba(...)`: Cytoscape's colour parser rejects
           // 8-digit hex, and a null stop takes the whole stylesheet down.
           "underlay-gradient-stop-colors": mergedStopsFor(meta.mergedGlowColor),
+          // A kind may ask for a larger halo (`mergedGlowScale`, Product = 1.3). Both the
+          // reach and the strength scale, so it reads as a bigger AND brighter glow
+          // rather than a faint ring of the same size. Opacity is clamped to 1.
+          ...(meta.mergedGlowScale && meta.mergedGlowScale !== 1
+            ? {
+                "underlay-padding": visual.mergedGlowPadding * meta.mergedGlowScale,
+                "bounds-expansion": visual.mergedGlowPadding * meta.mergedGlowScale,
+                "underlay-opacity": Math.min(1, visual.mergedGlowOpacity * meta.mergedGlowScale),
+              }
+            : {}),
         },
       })),
 
@@ -1081,11 +1107,6 @@ function buildStylesheet(theme) {
         "border-width": 3,
         "border-color": "#ffffff",
         "border-opacity": 1,
-        "shadow-blur": visual.glowBlur * 2,
-        "shadow-color": "#ffffff",
-        "shadow-opacity": 0.9,
-        "shadow-offset-x": 0,
-        "shadow-offset-y": 0,
         "z-index": 9999,
       },
     },
@@ -1138,17 +1159,22 @@ function buildStylesheet(theme) {
         "background-image-opacity": 0,
         "border-width": 0,
         "border-opacity": 0,
-        "shadow-opacity": 0,
         "overlay-opacity": 0,
         label: "",
         "text-opacity": 0,
         events: "no",
-        selectable: false,
-        grabbable: false,
         "z-compound-depth": "bottom",
         "z-index-compare": "manual",
         "z-index": 0,
         padding: 24,
+        // A compound's box is derived from its children (`compound-sizing-wrt-labels:
+        // "exclude"`), so an explicit size is not what positions it — but leaving
+        // `width`/`height` unset stopped being harmless when the base rule was scoped to
+        // `node[?size]`: the bag no longer inherits a numeric size from it, and a
+        // compound with an undefined size is exactly the kind of thing that renders as
+        // nothing. Explicit zeros keep every size value numeric.
+        width: 0,
+        height: 0,
         "compound-sizing-wrt-labels": "exclude",
       },
     },

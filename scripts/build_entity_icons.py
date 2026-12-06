@@ -47,7 +47,12 @@ MERGED_COLORS = {
     # read as "disabled" rather than neutral. Kept BELOW the Correspondent grey
     # (`#8a97a8`) so a merged Place still reads as the weaker claim of the two.
     "place": "#9aa3ad",
-    "organization": "#8a97a8",
+    # **Stark white (requested).** The grey glyph was hard to find against its own halo
+    # at a glance; a merged Organization is a bridge and needs to be legible first. Pure
+    # white, matching the merged label colour, so the glyph and its text carry the same
+    # weight. `person` / `person-extracted` stay grey — they were not part of the request
+    # and are already distinguishable by shape.
+    "organization": "#ffffff",
     "person": "#8a97a8",
     # The extracted `Person` glyph, kept apart from the Correspondent's `person-*`
     # files so the two kinds never share artwork.

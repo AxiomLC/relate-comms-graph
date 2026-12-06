@@ -14770,9 +14770,9 @@
      * fcose. Measured in the author's other app at ~1.5k nodes.
      */
     physics: {
-      nodeRepulsion: 2e4,
+      nodeRepulsion: 32e3,
       // 8000 = tight clumps, 40000 = airy
-      idealEdgeLength: 22,
+      idealEdgeLength: 10,
       // 12 = very dense, 60 = airy
       // fcose adds each compound's estimated size to every edge that crosses a bag
       // boundary (`layout-base.js` `calcIdealEdgeLengths`). With a 31-node Telegram bag
@@ -14780,19 +14780,19 @@
       // Off, an inter-bag edge is just `idealEdgeLength` like any other.
       smartEdgeLength: true,
       // true = the old, very long cross-bag edges
-      gravity: 0.1,
+      gravity: 2.9,
       // 0 = drifts apart, 0.5 = pulled into a ball
-      nodeSeparation: 75,
+      nodeSeparation: 95,
       // BETWEEN disconnected components only
-      numIter: 2500,
+      numIter: 2750,
       // 1000 = fast and messy, 5000 = slow and settled
       // Compound gravity. Each platform is a bag (an invisible parent node), and this
       // is what squeezes a bag's children toward its own centre — NOT `gravity`, which
       // pulls everything toward the middle of the screen and would crush all seven bags
       // into one ball. 1.0 is fcose's default; raise it if a big bag sprawls.
-      gravityCompound: 3,
+      gravityCompound: 0.2,
       // 0.5 = loose bag, 2.0 = tight ball
-      gravityRangeCompound: 0.5,
+      gravityRangeCompound: 0.6,
       // how far the compound pull reaches, in bag radii
       // Labels are part of a node's layout box. Without this a 120px label sits on a
       // 18px node and the solver has no idea it is there — which is most of the
@@ -14802,7 +14802,7 @@
       // MANDATORY: elements are re-added on filter change and
       // fresh nodes all start at (0,0) — without this the layout has no spread
       // and clicks land on the wrong node.
-      zoomDistance: 1.8,
+      zoomDistance: 1.9,
       // multiplies the post-layout fit zoom. `fit: true` shrinks
       // until everything is visible, which at this node count puts neighbours
       // closer than a node's own diameter.
@@ -14870,12 +14870,12 @@
      */
     tiers: {
       sizes: {
-        A: { size: 66, font: 16 },
+        A: { size: 62, font: 16 },
         B: { size: 50, font: 14 },
         C: { size: 38, font: 12 },
         D: { size: 30, font: 10 },
-        E: { size: 24, font: 10 },
-        F: { size: 18, font: 9 }
+        E: { size: 26, font: 10 },
+        F: { size: 22, font: 9 }
       },
       // Fractions of one source's node count. 0.2 / 0.3 = big 20%, mid 30%, rest
       // small. Deliberately not a percentile of the values — a skewed distribution
@@ -14894,9 +14894,9 @@
       // (opacity 0.3), so it is a soft band rather than a hard line — see `visual` for
       // why a real glow is not possible.
       edge: [
-        { min: 60, width: 4, opacity: 0.3 },
-        { min: 12, width: 0.7, opacity: 1 },
-        { min: 0, width: 0.4, opacity: 1 }
+        { min: 60, width: 5, opacity: 0.3 },
+        { min: 12, width: 0.8, opacity: 1 },
+        { min: 0, width: 0.3, opacity: 1 }
       ]
     },
     /* ------------------------------------------------------------------- visual */
@@ -14919,14 +14919,16 @@
       // source->target, not across the stroke. The only soft-edge lever is width +
       // transparency, which is what `tiers.edge`'s top rung uses.
       glowBlur: 18,
-      // shadow-blur on the selected node
+      // retained for reference; no live rule uses it (see below)
       hazeOpacity: 0.2,
       // static radial gradient behind the canvas
-      // Correspondents glow permanently, so they read as a different class of thing
-      // against the threads. Selection therefore cannot also be a glow — it is a
-      // bright border plus a much larger blur (see `node:selected` below).
+      // **Only merged nodes glow.** These two knobs are kept so the values are not silently
+      // lost, but nothing reads them: the correspondent glow was a dead `shadow-*` block in
+      // 3.35, and making it live as `underlay-*` drew a solid disc around every non-merged
+      // correspondent and entity. The design has no glow there. Delete them when something
+      // else is touched in this block.
       correspondentGlow: 50,
-      correspondentGlowOpacity: 1.2,
+      correspondentGlowOpacity: 1,
       // A MERGED node — the same person seen on more than one platform. It draws a
       // neutral grey glyph and an orange halo, so it reads as a bridge between clusters
       // rather than a member of any one of them.
@@ -15055,7 +15057,7 @@
       bagRing: true,
       // Multiplier on the ring radius. 1.0 packs the bags shoulder to shoulder;
       // raise it to open the middle up for the bridges.
-      bagRingSpread: 0.6
+      bagRingSpread: 0.5
     },
     /* ------------------------------------------------------------------ filter
      * VIEW ONLY. A hidden toggle must never narrow what an agent can query
@@ -16608,7 +16610,12 @@
       // so it already reads as its own kind; the glow is free to say something more
       // useful — blue is the one hue no platform owns (see `PLATFORM_COLORS`), so a blue
       // halo can never be mistaken for a platform tint.
-      mergedGlowColor: "#4c8dff"
+      mergedGlowColor: "#4c8dff",
+      // Product's halo reads weaker than its siblings' at the shared opacity/padding, so
+      // it is scaled up 30% (both the reach and the strength). Per-kind because the halo
+      // strength lives in `theme.visual` and is shared; this is the one kind that needed
+      // more to be legible.
+      mergedGlowScale: 1.3
     },
     Message: {
       drawable: false,
@@ -16898,6 +16905,11 @@
           return {
             group: "nodes",
             classes: "synthetic bag",
+            // `selectable` / `grabbable` are element options, NOT style properties —
+            // Cytoscape logs "The style property `selectable` is invalid" if they are put
+            // in the stylesheet, and they silently do nothing there. They belong here.
+            selectable: false,
+            grabbable: false,
             data: { id: node.id, type: "Bag", platform: node.platform || "" }
           };
         }
@@ -17239,7 +17251,13 @@
         // visible. Making the icon styling the base instead would leave every node
         // with no fill and no border, and an unknown platform would draw as nothing at
         // all — an invisible node, which is the one failure this app must never have.
-        selector: "node",
+        // `[?size]` and not `node` alone: `size` / `fontSize` are data fields only leaf
+        // nodes carry, and a bag (`type: "Bag"`) has neither. A `node` selector here
+        // makes Cytoscape warn on every bag on every restyle — "no mapping for property
+        // `height` with data field `size`" — which buried the console in hundreds of
+        // lines and would hide a real error the moment one appeared. The bag rule below
+        // overrides the rest, but the mapping still fires without this guard.
+        selector: "node[?size]",
         style: {
           "background-color": "data(color)",
           "background-opacity": 0.92,
@@ -17386,12 +17404,12 @@
         style: {
           color: labels.correspondentColor,
           "border-color": "data(color)",
-          "border-opacity": 1,
-          "shadow-blur": visual.correspondentGlow,
-          "shadow-color": "data(color)",
-          "shadow-opacity": visual.correspondentGlowOpacity,
-          "shadow-offset-x": 0,
-          "shadow-offset-y": 0
+          "border-opacity": 1
+          // No glow. These were `shadow-*` lines, which Cytoscape 3.35 does not support —
+          // they logged "The style property … is invalid" and drew nothing. Converting
+          // them to `underlay-*` (a real glow) drew a large solid disc around every
+          // non-merged node, which is not the design: only MERGED nodes glow. Deleted
+          // outright so there is nothing left to revive by accident.
         }
       })),
       {
@@ -17427,6 +17445,11 @@
         selector: "node.merged",
         style: {
           "border-width": 0,
+          // **Stark white labels on a merged node.** A merged node is a bridge and has to be
+          // findable at a glance; it was inheriting `labels.color` (`#c8d2e0`), which reads
+          // grey against the halo. White, not a tint: this is the one node whose text needs
+          // to win over its own glow.
+          color: "#ffffff",
           "underlay-fill": "radial-gradient",
           "underlay-color": visual.mergedGlowColor,
           "underlay-gradient-stop-colors": visual.mergedGlowStops,
@@ -17450,7 +17473,15 @@
           // Derived from the same hex, so the gradient tapers to a transparent stop of
           // the SAME hue. Must be `rgba(...)`: Cytoscape's colour parser rejects
           // 8-digit hex, and a null stop takes the whole stylesheet down.
-          "underlay-gradient-stop-colors": mergedStopsFor(meta.mergedGlowColor)
+          "underlay-gradient-stop-colors": mergedStopsFor(meta.mergedGlowColor),
+          // A kind may ask for a larger halo (`mergedGlowScale`, Product = 1.3). Both the
+          // reach and the strength scale, so it reads as a bigger AND brighter glow
+          // rather than a faint ring of the same size. Opacity is clamped to 1.
+          ...meta.mergedGlowScale && meta.mergedGlowScale !== 1 ? {
+            "underlay-padding": visual.mergedGlowPadding * meta.mergedGlowScale,
+            "bounds-expansion": visual.mergedGlowPadding * meta.mergedGlowScale,
+            "underlay-opacity": Math.min(1, visual.mergedGlowOpacity * meta.mergedGlowScale)
+          } : {}
         }
       })),
       {
@@ -17462,11 +17493,6 @@
           "border-width": 3,
           "border-color": "#ffffff",
           "border-opacity": 1,
-          "shadow-blur": visual.glowBlur * 2,
-          "shadow-color": "#ffffff",
-          "shadow-opacity": 0.9,
-          "shadow-offset-x": 0,
-          "shadow-offset-y": 0,
           "z-index": 9999
         }
       },
@@ -17518,17 +17544,22 @@
           "background-image-opacity": 0,
           "border-width": 0,
           "border-opacity": 0,
-          "shadow-opacity": 0,
           "overlay-opacity": 0,
           label: "",
           "text-opacity": 0,
           events: "no",
-          selectable: false,
-          grabbable: false,
           "z-compound-depth": "bottom",
           "z-index-compare": "manual",
           "z-index": 0,
           padding: 24,
+          // A compound's box is derived from its children (`compound-sizing-wrt-labels:
+          // "exclude"`), so an explicit size is not what positions it — but leaving
+          // `width`/`height` unset stopped being harmless when the base rule was scoped to
+          // `node[?size]`: the bag no longer inherits a numeric size from it, and a
+          // compound with an undefined size is exactly the kind of thing that renders as
+          // nothing. Explicit zeros keep every size value numeric.
+          width: 0,
+          height: 0,
           "compound-sizing-wrt-labels": "exclude"
         }
       }

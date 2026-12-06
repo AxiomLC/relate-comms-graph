@@ -132,6 +132,11 @@ export const NODE_TYPES = {
     // useful — blue is the one hue no platform owns (see `PLATFORM_COLORS`), so a blue
     // halo can never be mistaken for a platform tint.
     mergedGlowColor: "#4c8dff",
+    // Product's halo reads weaker than its siblings' at the shared opacity/padding, so
+    // it is scaled up 30% (both the reach and the strength). Per-kind because the halo
+    // strength lives in `theme.visual` and is shared; this is the one kind that needed
+    // more to be legible.
+    mergedGlowScale: 1.3,
   },
   Message: {
     drawable: false,
