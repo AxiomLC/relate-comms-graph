@@ -78,7 +78,7 @@ variants a real exporter can also produce but you rarely hand someone.
 | **LinkedIn** | `linkedin_zip/` — the Basic export `.zip.zip` | `linkedin_dir/` — unzipped |
 | **SMS** | `sms_xml/` — SyncTech `<smses>` | `sms_xml_zip/` — compressed; `sms_json_app/` — a deliberate negative case the app must refuse |
 | **Email** | `email/email_eml/<thread>/*.eml` | — |
-| **Outlook** | `outlook/Outlook.pst` — **flat**, no wrapper folder | — |
+| **Outlook** | `outlook/backup.pst` — **flat**, no wrapper folder | — |
 
 **Why the split exists.** The demo folder should show what a developer will actually be
 given. A per-chat WhatsApp `chat.txt` and an unzipped Messenger folder are real formats,
@@ -86,7 +86,7 @@ but they are not what bulk-downloading produces, and listing them beside the pri
 shape made `out/` look like seven variants of everything. `config.ALTERNATE_VARIANTS`
 holds the list; the split is applied by the runner, so no writer knows about it.
 
-**Outlook is a file, not a folder.** A real Outlook export is `Outlook.pst` on its own;
+**Outlook is a file, not a folder.** A real Outlook export is `backup.pst` on its own;
 `outlook_copy/Outlook.pst` misrepresented that, so the wrapper was dropped.
 
 Quirks worth knowing:
@@ -98,9 +98,9 @@ Quirks worth knowing:
 - **WhatsApp has two dialects.** The writer emits the Web shape (`[10/9/26, 10:23:45 AM]`,
   flat `chat.txt`). The Android export is different — dir-first dates, `.vcf` cards, the
   text file at archive root. The app reads both.
-- **Outlook is a byte-for-byte copy** of `tests/fixtures/outlook/Outlook.pst`. A `.pst` is a
+- **Outlook is a byte-for-byte copy** of `sample_writer/in/backup.pst`. A `.pst` is a
   paged MS-PST database with an on-disk B-tree; no maintained pure-Python writer exists and
-  every reader is read-only. If you need new Outlook mail, replace the fixture.
+  every reader is read-only. If you need new Outlook mail, replace that file.
 
   **The fixture is a real Outlook 2019 mailbox**, exported from a Microsoft 365 account and
   stripped to shell accounts. It is *not* this sample world: its owner and correspondents

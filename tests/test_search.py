@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -219,6 +220,57 @@ def test_flush_keeps_the_graph_and_reclaims_disk(store):
     assert after["total"] == before["total"]
 
 
+def test_flush_deletes_emb_profile_too(store):
+    """**The bug this pins.** `flush_embeddings` stripped `emb`/`emb_skipped` but NOT
+    `emb_profile`, so "delete every vector" left 838 profile vectors on the real store and
+    it stayed ~26 MB above its clean size (measured 2026-12-07: 42.9 -> 28.7 MB).
+
+    Both vector properties must be gone after a flush, and `embed_status` must report both.
+    """
+    chat = _chat("telegram", "c1", "Alicia Moreno", ("Alicia Moreno", "Mark Jones"))
+    _write(store, IngestResult(
+        platform="telegram", export_path="fixture", chats=[chat],
+        messages=[
+            _message(chat, 0, "Mark Jones", "did the invoice get sorted?", is_self=True),
+            _message(chat, 1, "Alicia Moreno", "yes, all done"),
+        ],
+    ))
+
+    # Stamp a message vector and a profile vector on a Thread/Correspondent, exactly as
+    # `embed_messages` / `embed_profiles` would (the model is not needed to test the strip).
+    vec = [0.01] * tools.EMBED_DIMENSIONS
+    conn = writer.connect(store)
+    try:
+        conn.cursor().execute(
+            "MATCH (m:Message) SET m.emb = $v", {"v": vec})
+        conn.cursor().execute(
+            "MATCH (t:Thread) SET t.emb_profile = $v", {"v": vec})
+        conn.cursor().execute(
+            "MATCH (c:Correspondent) SET c.emb_profile = $v", {"v": vec})
+        conn.commit()
+    finally:
+        conn.close()
+
+    before = tools.embed_status()
+    assert before["embedded"] > 0
+    assert before["profile_embedded"] > 0, "profile vectors were not stamped"
+
+    tools.flush_embeddings(write_enabled=True, confirm=True)
+
+    # Neither vector property may survive the "delete every vector" flush.
+    leftover = tools.run_cypher(
+        "MATCH (n) WHERE n.emb IS NOT NULL OR n.emb_profile IS NOT NULL RETURN count(n) AS n"
+    )["rows"][0]["n"]
+    assert leftover == 0, f"{leftover} nodes kept a vector after flush"
+
+    after = tools.embed_status()
+    assert after["embedded"] == 0
+    assert after["profile_embedded"] == 0
+    assert after["ready"] is False, "an un-embedded store is not 'ready'"
+    # The graph itself survives.
+    assert tools.run_cypher("MATCH (m:Message) RETURN count(m) AS n")["rows"][0]["n"] == 2
+
+
 def test_search_works_immediately_after_a_flush(store):
     """The rebuild copies nodes and edges, not indexes — so it must recreate them.
 
@@ -244,6 +296,44 @@ def test_flush_needs_write_and_confirm(store):
         tools.flush_embeddings(write_enabled=True, confirm=False)
 
 
+def test_rename_retry_survives_a_transient_lock(store, monkeypatch):
+    """The Windows `WinError 32` swap must retry a lock held briefly, then succeed.
+
+    Delete Embeds 500'd because `path.rename(backup)` hit a share violation while a
+    concurrent request held the store open. `_rename_with_retry` backs off and tries
+    again; here the first two attempts raise `PermissionError` and the third lands.
+    """
+    calls = {"n": 0}
+    real_rename = Path.rename
+
+    def flaky(self, target):
+        # Fail the first two attempts on the FIRST file involved, then behave.
+        if calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError("[WinError 32] in use")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky)
+    src = store.parent / "a.rl"
+    dst = store.parent / "b.rl"
+    src.write_bytes(b"x")
+    tools._rename_with_retry(src, dst, what="test")
+    assert dst.exists() and not src.exists()
+
+
+def test_rename_retry_raises_a_clear_error_on_a_persistent_lock(store, monkeypatch):
+    """A lock that never clears must become an actionable ToolError, not a raw 500."""
+    def always_locked(self, target):
+        raise PermissionError("[WinError 32] in use")
+
+    monkeypatch.setattr(Path, "rename", always_locked)
+    src = store.parent / "a.rl"
+    dst = store.parent / "b.rl"
+    src.write_bytes(b"x")
+    with pytest.raises(tools.ToolError, match="WinError 32"):
+        tools._rename_with_retry(src, dst, what="test")
+
+
 def _dump(path):
     """Every node (labels + all properties) and every edge, minus the vectors."""
     import relate
@@ -257,6 +347,7 @@ def _dump(path):
         data = dict(row)
         props = dict(data["props"] or {})
         props.pop("emb", None)
+        props.pop("emb_profile", None)
         props.pop("emb_skipped", None)
         nodes.append((tuple(sorted(data["labels"] or [])), props))
 

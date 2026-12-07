@@ -1,8 +1,8 @@
 {
   "owners": {
-    "telegram": "user10008607587",
     "linkedin": "Leonard Neemoi",
+    "outlook": "q1fred@outlook.com",
     "messenger": "Leonard Neemoi"
   },
-  "evidence": "owner inferred as 'Leonard Neemoi' (present in 58 threads); pass self_id= or profile_dir= to pin it"
+  "evidence": "pst received-by/sent-representing (26 rows)"
 }

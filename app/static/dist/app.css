@@ -824,10 +824,14 @@ textarea::placeholder {
   background: rgb(214 178 43 / 0.22);
 }
 .embed-log {
-  margin: 0;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0 0;
   padding: 8px;
   max-height: 120px;
   overflow-y: auto;
+  overflow-x: auto;
   background: var(--panel-sunken, rgb(0 0 0 / 0.18));
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -835,6 +839,7 @@ textarea::placeholder {
   line-height: 1.5;
   color: var(--muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .pill.kind {
   color: var(--orange-text);

@@ -266,6 +266,10 @@ export default function IngestModal({ onClose, onIngested }) {
   });
   const [spamThreads, setSpamThreads] = useState(true);
   const [spamPlatforms, setSpamPlatforms] = useState({ email: true, outlook: true });
+  // The inverse gate — OFF by default. Owner-sent threads nobody answered are legitimate
+  // outbound mail once threading folds them, so this is a deliberate cleanup, not default.
+  const [unansweredSent, setUnansweredSent] = useState(false);
+  const [unansweredPlatforms, setUnansweredPlatforms] = useState({ email: true, outlook: true });
   const [spamGroups, setSpamGroups] = useState(false);
   const [sponsoredThreads, setSponsoredThreads] = useState(true);
 
@@ -496,6 +500,8 @@ export default function IngestModal({ onClose, onIngested }) {
         silent_group_platforms: silentGroups ? ticked(silentPlatforms) : null,
         exclude_spam_threads: spamThreads,
         spam_thread_platforms: spamThreads ? ticked(spamPlatforms) : null,
+        exclude_unanswered_sent: unansweredSent,
+        unanswered_sent_platforms: unansweredSent ? ticked(unansweredPlatforms) : null,
         exclude_spam_groups: spamGroups,
         exclude_sponsored_threads: sponsoredThreads,
         sponsored_thread_platforms: sponsoredThreads ? ["linkedin"] : null,
@@ -816,7 +822,10 @@ export default function IngestModal({ onClose, onIngested }) {
             </>
           )}
           {spoolResult && spoolStep === 0 && (
-            <span className="pager-info" style={{ color: "var(--orange-text)" }}>
+            <span
+              className="pager-info"
+              style={{ color: "var(--orange-text)", whiteSpace: "nowrap", flexShrink: 0 }}
+            >
               spool deleted
             </span>
           )}
@@ -855,7 +864,10 @@ export default function IngestModal({ onClose, onIngested }) {
             </>
           )}
           {wipeResult && wipeStep === 0 && (
-            <span className="pager-info" style={{ color: "var(--orange-text)" }}>
+            <span
+              className="pager-info"
+              style={{ color: "var(--orange-text)", whiteSpace: "nowrap", flexShrink: 0 }}
+            >
               graph truncated
             </span>
           )}
@@ -1201,6 +1213,29 @@ export default function IngestModal({ onClose, onIngested }) {
               checked={spamPlatforms[key]}
               onChange={(value) =>
                 setSpamPlatforms((prev) => ({ ...prev, [key]: value }))
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      {/* The INVERSE gate, off by default. Owner-sent threads nobody answered. Kept as a
+          separate toggle on purpose: a different axis from the spam rule above. */}
+      <Check
+        label="Exclude email threads the Owner sent with no reply"
+        checked={unansweredSent}
+        onChange={setUnansweredSent}
+        hint="Parse time, permanent. Off by default: once threading folds a subject with its correspondent, a sent-only thread is real outbound mail. Tick only to drop one-way mail you never got an answer to."
+      />
+      {unansweredSent && (
+        <div style={{ display: "flex", gap: 16, margin: "2px 0 10px 22px" }}>
+          {[["email", "Email"], ["outlook", "Outlook"]].map(([key, label]) => (
+            <Check
+              key={key}
+              label={label}
+              checked={unansweredPlatforms[key]}
+              onChange={(value) =>
+                setUnansweredPlatforms((prev) => ({ ...prev, [key]: value }))
               }
             />
           ))}

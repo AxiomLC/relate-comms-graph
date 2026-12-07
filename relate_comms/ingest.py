@@ -106,6 +106,13 @@ _SILENT_GROUP_PLATFORMS = {telegram.PLATFORM, whatsapp.PLATFORM, messenger.PLATF
 _SPAM_THREAD_PLATFORMS = {email_imap.PLATFORM, outlook_pst.PLATFORM}
 SPAM_THREAD_MIN_MESSAGES = 10
 
+# The inverse gate: drop threads the OWNER sent but nobody answered (no non-owner row).
+# **Off by default and a SEPARATE flag from the spam rule.** They are different axes:
+#   spam rule      — long INBOUND thread, owner never replied  (someone else's blast)
+#   this gate      — owner-sent thread, nobody replied          (owner's own one-way mail)
+# Merging them would make one toggle mean two opposite things. Applies to mailboxes only.
+_UNANSWERED_SENT_PLATFORMS = {email_imap.PLATFORM, outlook_pst.PLATFORM}
+
 # The LinkedIn outreach gate. **Not a message count, and not the email rule.** On the
 # real export (292 rows / 205 threads) the owner's own outreach is the *same shape* as
 # inbound InMail spam: one message, no reply. Silence therefore cannot separate them —
@@ -776,6 +783,8 @@ def ingest(
     silent_group_platforms: Iterable[str] | None = None,
     exclude_spam_threads: bool = False,
     spam_thread_platforms: Iterable[str] | None = None,
+    exclude_unanswered_sent: bool = False,
+    unanswered_sent_platforms: Iterable[str] | None = None,
     exclude_sponsored_threads: bool = False,
     sponsored_thread_platforms: Iterable[str] | None = None,
     prune: bool = False,
@@ -993,6 +1002,12 @@ def ingest(
         for _batch, result, _error in parsed:
             if result is not None:
                 _drop_spam_threads(result, spam_thread_platforms)
+
+    # The inverse gate: owner-sent threads nobody answered. Separate flag, off by default.
+    if exclude_unanswered_sent:
+        for _batch, result, _error in parsed:
+            if result is not None:
+                _drop_unanswered_sent(result, unanswered_sent_platforms)
 
     # Same place, same reason: a post-pass over the whole batch, before the write, so a
     # dropped thread leaves no orphan Thread or Correspondent behind.
@@ -1361,6 +1376,50 @@ def _drop_spam_threads(
     result.chats = [c for c in result.chats if c.chat_id not in doomed]
     for _ in doomed:
         result.note_skip("spam thread (long, owner silent)")
+
+
+def _drop_unanswered_sent(
+    result: IngestResult,
+    platforms: Iterable[str] | None = None,
+) -> None:
+    """Drop threads the OWNER sent but nobody answered, in place. **Opt-in, off by default.**
+
+    The rule: **at least one `is_self` row and NO non-owner row.** This is the exact
+    inverse of `_drop_spam_threads` — that gate removes someone else's blast the owner
+    ignored; this one removes the owner's own one-way mail nobody replied to.
+
+    **Why off by default.** With subject+party threading in place, a sent-only thread is a
+    real conversation with a real person (e.g. `wheres the ballgame` to a correspondent) —
+    dropping it loses legitimate outbound mail. It is offered as a deliberate cleanup, not
+    a default, and must stay a separate toggle from the spam gate (different axis).
+
+    Runs after parsing and before writing, so a dropped thread leaves no orphan messages.
+    Counted in `skipped`, never silently lost.
+    """
+    allowed = set(platforms) if platforms is not None else _UNANSWERED_SENT_PLATFORMS
+    if result.platform not in allowed:
+        return
+
+    saw_self: dict[str, bool] = {}
+    saw_other: dict[str, bool] = {}
+    for message in result.messages:
+        if message.is_self:
+            saw_self[message.chat_id] = True
+        else:
+            saw_other[message.chat_id] = True
+
+    doomed = {
+        chat_id for chat_id in saw_self
+        if not saw_other.get(chat_id)
+    }
+    if not doomed:
+        return
+
+    result.messages = [m for m in result.messages if m.chat_id not in doomed]
+    result.attachments = [a for a in result.attachments if a.chat_id not in doomed]
+    result.chats = [c for c in result.chats if c.chat_id not in doomed]
+    for _ in doomed:
+        result.note_skip("unanswered sent thread (owner-sent, no reply)")
 
 
 def _drop_sponsored_threads(
@@ -1759,7 +1818,7 @@ def stage(paths_in: Iterable[str | Path], *, root: str | Path | None = None) -> 
             # Keep one folder level so two chats sharing a filename never collide.
             destination = target_root / item.parent.name / item.name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            # Same rule for a fixed filename: `Outlook.pst` is always `Outlook.pst`.
+            # Same rule for a fixed filename: `backup.pst` is always `backup.pst`.
             # Dated exports never reach this branch twice, so nothing else is affected.
             shutil.copy2(item, destination)
             staged.append(destination)

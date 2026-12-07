@@ -1,7 +1,7 @@
 """Name disambiguation for `add` runs.
 
 Writers emit files with fixed names many of them share (`result.json`,
-`facebook-...zip`, `Outlook.pst`). In a plain build that is fine — `clean` wipes the
+`facebook-...zip`, `backup.pst`). In a plain build that is fine — `clean` wipes the
 target first. But `add` writes *alongside* whatever is already in `out/` with no wipe,
 so a second set must not clobber the first.
 

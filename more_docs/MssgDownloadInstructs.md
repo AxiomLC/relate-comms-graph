@@ -210,7 +210,7 @@ You get a line per file:
   ok       whatsapp  Downloads/+1 (555) 000-0111.zip  160 msgs, 2 attach
   ok       linkedin  Downloads/Basic_LinkedInDataExport_11-14-2026.zip  292 msgs
   ok       messenger Downloads/facebook-davidmorgan796-...zip  10,605 msgs, 14 attach
-  ok       outlook   Downloads/outlook.pst  1,204 msgs, 18 attach
+  ok       outlook   Downloads/backup.pst  1,204 msgs, 18 attach
 ```
 
 - **ok** — parsed, written, and every message confirmed present in the store.

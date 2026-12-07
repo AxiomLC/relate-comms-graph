@@ -1014,10 +1014,17 @@ textarea::placeholder {
 
 /* The embed pass log. Monospace and scrollable: it is a progress trace, not prose. */
 .embed-log {
-  margin: 0;
+  /* A block BELOW the button row, not a flex child: it must span the panel and
+     scroll, not wrap one character per line. Without `width` a flex item shrinks
+     to its narrowest column and the box grows tall to fit the wrapped text. */
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 8px 0 0;
   padding: 8px;
   max-height: 120px;
   overflow-y: auto;
+  overflow-x: auto;
   background: var(--panel-sunken, rgb(0 0 0 / 0.18));
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -1025,6 +1032,7 @@ textarea::placeholder {
   line-height: 1.5;
   color: var(--muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* The node type, made obvious. Every Viewer state leads with one, so you always

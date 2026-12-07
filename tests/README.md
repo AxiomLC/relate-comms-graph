@@ -87,7 +87,7 @@ world**, committed under `spool/real/`, so the suite runs on any clone.
 | `test_linkedin_ingest.py` | `spool/real/linkedin/Basic_LinkedInDataExport_11-01-2026.zip.zip` | LinkedIn zip, 167 msgs |
 | `test_messenger_ingest.py` | `spool/real/messenger/facebook-sampleuser-2026-11-01-1G300tUX.zip` | Messenger zip, 668 msgs |
 | `test_whatsapp_ingest.py` | `spool/real/whatsapp/whatsapp-chats-20261101.zip` | **HTML** dialect, 136 msgs |
-| `test_outlook_ingest.py` | `tests/fixtures/outlook/Outlook.pst`, else `spool/real/outlook/**/*.pst` | Aspose sample mailbox |
+| `test_outlook_ingest.py` | `sample_writer/in/backup.pst`, else `spool/real/outlook/**/*.pst` | Real Outlook mailbox |
 
 `spool/real/gmail/`, `spool/real/imap/` and `spool/real/outlook/` are **empty by design**.
 Email is one platform with many providers, and a mailbox is not a file you can commit —

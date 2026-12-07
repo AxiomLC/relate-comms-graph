@@ -206,11 +206,14 @@ attachment's **name, type and size** and never reads its bytes, so pruning large
 before export costs you nothing and makes the parse fast. If you cannot prune, ingest anyway —
 a multi-GB `.pst` still parses, it just takes longer.
 
-Tested payload: `Outlook.pst`. **The committed fixture is the Aspose demo mailbox, not a real
-account** — a `.pst` is a paged binary database and no pure-Python writer exists, so
-`sample_writer` can only copy it. Its owner (`saqib.razzaq@xp.local`) belongs to a different
-world and will not match your other platforms. That is expected; it exists to exercise the
-parser.
+Tested payload: the Outlook `backup.pst` — Outlook desktop's default export name. **The
+committed copy is a real account, not a synthesised demo** — a `.pst` is a paged binary
+database and no pure-Python writer exists, so `sample_writer` can only copy it. Its owner
+belongs to that mailbox and will not match your other platforms. That is expected; it
+exists to exercise the parser.
+
+Any `.pst` name works: the adapter detects a `.pst` by its file signature, not its
+filename, so `backup (1).pst`, `Inbox.pst` or an `.ost` all ingest the same way.
 
 **Outlook is its own platform (`outlook`), not a variant of Email.** A `.pst` is a file exported
 at a point in time; IMAP is a live mailbox. Different provenance, different keys — merging them

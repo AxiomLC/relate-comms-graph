@@ -1,8 +1,8 @@
 """Staging replaces a fixed-name export instead of skipping it.
 
-`Outlook.pst` and `email_eml/` never change their name, so a re-export collides with the
-copy already in the spool. Skipping meant the new snapshot never landed and the ingest
-re-read the old one — the delta then found nothing new, forever, with no error.
+`backup.pst` and `email_eml/` keep their name across a re-export, so a second drop collides
+with the copy already in the spool. Skipping meant the new snapshot never landed and the
+ingest re-read the old one — the delta then found nothing new, forever, with no error.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def spool(tmp_path, monkeypatch):
 def test_a_fixed_name_file_is_replaced(spool, tmp_path):
     source = tmp_path / "src"
     source.mkdir()
-    payload = source / "Outlook.pst"
+    payload = source / "backup.pst"
 
     payload.write_bytes(b"first export")
     ingest.stage([payload], root=spool)
@@ -32,7 +32,7 @@ def test_a_fixed_name_file_is_replaced(spool, tmp_path):
     payload.write_bytes(b"second export, newer")
     ingest.stage([payload], root=spool)
 
-    landed = list(spool.rglob("Outlook.pst"))
+    landed = list(spool.rglob("backup.pst"))
     assert len(landed) == 1
     assert landed[0].read_bytes() == b"second export, newer"
 

@@ -40,26 +40,30 @@ def real_dir() -> Path:
     return spool_dir() / "real"
 
 
-# **The spool scaffold mirrors `sample_writer/out/`.**
+# **The spool scaffold mirrors `sample_writer/out/` only where a platform stages a
+# FOLDER.** A file-only platform (a zip, a `.xml`, a `.pst`) is staged flat at
+# `real/<platform>/`, and `discover()` walks the platform subtree recursively — so an
+# empty artifact folder for it was a decoy: it promised a home the staging step never
+# used, and sat empty beside the file that actually landed. Only the two platforms that
+# stage a tree keep their artifact folder.
 #
-# Two levels: platform, then the one artifact folder a real export arrives in. The shape
-# is fixed rather than derived from what happens to be present, so an empty spool looks
-# the same on every clone and after every wipe — and a user can see where a file is
-# supposed to go.
+# `email` stages a folder of `.eml` (`email_eml/`), and it is here even though a live
+# mailbox has no file to drop: a saved mailbox is a real export shape, and it is the one
+# the sample world writes.
 #
-# `email` is here even though a live mailbox has no file to drop: a saved mailbox (a
-# folder of `.eml`) is a real export shape, and it is the one the sample world writes.
+# `telegram` keeps `Telegram Desktop/` because `peel()` is gated on that literal name —
+# it is a container to expand, not a bare artifact name.
 #
 # `imap` and `gmail` are gone. They were folders nothing ever wrote to — a live mailbox
 # is fetched, not staged — and they made the scaffold claim a shape the app does not use.
 SPOOL_SCAFFOLD: dict[str, tuple[str, ...]] = {
     "email": ("email_eml",),
-    "linkedin": ("linkedin_zip",),
-    "messenger": ("messenger_zip",),
-    "outlook": ("outlook_copy",),
-    "sms": ("sms_xml",),
+    "linkedin": (),
+    "messenger": (),
+    "outlook": (),
+    "sms": (),
     "telegram": ("Telegram Desktop",),
-    "whatsapp": ("whatsapp_html",),
+    "whatsapp": (),
 }
 
 # Every platform folder, in scaffold order. Kept as a flat tuple for callers that only
@@ -114,8 +118,16 @@ def ensure_spool_scaffold(root: str | Path | None = None) -> list[Path]:
     top = Path(root) if root else real_dir()
     made: list[Path] = []
     for platform, artifacts in SPOOL_SCAFFOLD.items():
+        # **Every platform folder exists, even one that stages files flat.** A file-only
+        # platform has no artifact subfolder, but its top folder is still where a drop
+        # lands (`real/<platform>/<file>`) — `discover()` walks it. Creating only
+        # `platform/artifact` left the bare platform folder missing for the five file
+        # platforms, so the shape a user saw depended on which ones they had used.
+        base = top / platform
+        base.mkdir(parents=True, exist_ok=True)
+        made.append(base)
         for artifact in artifacts:
-            folder = top / platform / artifact
+            folder = base / artifact
             folder.mkdir(parents=True, exist_ok=True)
             made.append(folder)
     return made

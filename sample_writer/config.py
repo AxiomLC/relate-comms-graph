@@ -119,15 +119,15 @@ ARTIFACTS = {
     "messenger": {"zip": "messenger_zip", "dir": "messenger_dir"},
     "linkedin": {"zip": "linkedin_zip", "dir": "linkedin_dir"},
     "sms": {"xml": "sms_xml", "xml_zip": "sms_xml_zip", "json_app": "sms_json_app"},
-    "outlook": {"copy": "Outlook.pst"},
+    "outlook": {"copy": "backup.pst"},
 }
 
 # 4. MESSAGE VOLUME --------------------------------------------------------
 
 # Ordinary threads per platform, before the mandated shapes are added. Each platform rolls
 # its own count within ±THREADS_JITTER, because a real mailbox is lumpy.
-AVG_THREADS_PER_PLATFORM = 40 # Rule of thumb: cast (static Corr list) ≥ threads per platform × 1.5
-THREADS_JITTER = 0.5           # half-width of the band; 0.4 = 15..35 at an average of 25
+AVG_THREADS_PER_PLATFORM = 33 # Rule of thumb: cast (static Corr list) ≥ threads per platform × 1.5
+THREADS_JITTER = 0.6           # half-width of the band; 0.4 = 15..35 at an average of 25
 
 # Message-count weights for ordinary threads. 2-12 dominates; long threads are rare.
 MESSAGE_WEIGHTS = {

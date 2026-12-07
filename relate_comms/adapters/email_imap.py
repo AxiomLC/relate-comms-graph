@@ -325,21 +325,33 @@ def _addresses(raw: str | None) -> list[tuple[str, str]]:
         return []
 
 
-def thread_key(message: EmailMessage, fallback: str) -> str:
-    """Gmail/Outlook thread ids when present; otherwise the subject.
+def thread_key(message: EmailMessage, fallback: str,
+               party: str | None = None) -> str:
+    """Thread id: `(subject, party)`, shared with the `.pst` adapter.
 
-    `References` and `In-Reply-To` are standards-defined, unlike a vendor header, so
-    they are tried first.
+    **The party is what stops two unrelated conversations with the same subject from
+    merging.** `references`/`in-reply-to` are authoritative when present, but a mailbox
+    that lacks them (and a PST Sent side always does) must still fold a received `Re: X`
+    from Alice with a sent `X` to Alice. `party` is that one non-owner correspondent,
+    computed by the caller; `threads.thread_key` is the shared rule.
+
+    When `party` is not supplied the old subject-only behaviour is kept, so an existing
+    caller that cannot identify the party still threads (weakly) rather than crashing.
     """
+    from .. import threads
+
     references = message.get("References") or ""
     first = references.split()[0] if references.split() else ""
-    if first:
+    if first and not party:
         return _stable(first)
     in_reply_to = (message.get("In-Reply-To") or "").strip()
-    if in_reply_to:
+    if in_reply_to and not party:
         return _stable(in_reply_to)
-    subject = _normalise_subject(message.get("Subject") or "")
-    return _stable(subject) if subject else fallback
+    subject = message.get("Subject") or ""
+    if party:
+        return threads.thread_key(subject, party)
+    normalised = _normalise_subject(subject)
+    return _stable(normalised) if normalised else fallback
 
 
 def _normalise_subject(raw: str) -> str:
@@ -482,13 +494,29 @@ def _parse_raw(
         result.note_kind("missing message-id")
         message_id = f"uid:{uidvalidity}:{uid}"
 
-    thread = thread_key(message, _stable(folder))
     sender_pairs = _addresses(message.get("From"))
     sender_name, sender_addr = sender_pairs[0] if sender_pairs else ("", "")
     recipients = _addresses(message.get("To")) + _addresses(message.get("Cc"))
 
     body, attachments = _body_and_attachments(message)
     subject = _normalise_subject(message.get("Subject") or "")
+
+    # Ownership is structural, not guessed from a name. A message sitting in a
+    # `\Sent`-class folder was sent by the account, and mail whose From address is
+    # the account's own address is also ours (some servers file it in INBOX).
+    # Matching display names like `David` vs `Dave` would be an inference; this is
+    # a fact (§3.1: don't guess when the data says).
+    is_self = (folder_is_sent(folder, special_use)
+               or (sender_addr and sender_addr.lower() == account_address.lower()))
+
+    # **The one non-owner party, shared with the `.pst` adapter.** Received → sender;
+    # sent → first `To` recipient (Cc is not the party: a silent cc must not fork the
+    # thread, and a cc who replies becomes a sender and mints its own thread naturally).
+    if is_self:
+        party = recipients[0][1] if recipients else ""
+    else:
+        party = sender_addr or (recipients[0][1] if recipients else "")
+    thread = thread_key(message, _stable(folder), party=party or None)
 
     key = f"{PLATFORM}:{thread}:{message_id}"
     if key in seen_keys:
@@ -503,14 +531,6 @@ def _parse_raw(
         result.note_kind(raw_kind)
 
     from ..schema import AttachmentRef
-
-    # Ownership is structural, not guessed from a name. A message sitting in a
-    # `\Sent`-class folder was sent by the account, and mail whose From address is
-    # the account's own address is also ours (some servers file it in INBOX).
-    # Matching display names like `David` vs `Dave` would be an inference; this is
-    # a fact (§3.1: don't guess when the data says).
-    is_self = (folder_is_sent(folder, special_use)
-               or (sender_addr and sender_addr.lower() == account_address.lower()))
 
     result.messages.append(Message(
         key=key, platform=PLATFORM, chat_id=thread,

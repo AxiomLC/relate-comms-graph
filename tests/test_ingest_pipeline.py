@@ -141,6 +141,52 @@ def test_spam_thread_rule_ignores_platforms_it_does_not_cover():
     assert not result.skipped
 
 
+def test_unanswered_sent_rule_drops_owner_oneway_threads():
+    """The inverse gate: owner SENT, nobody replied. Off by default, opt-in only."""
+    result = IngestResult(platform="outlook", export_path="imap://test")
+    for chat_id, rows in (
+        # (is_self per row) — a thread is dropped iff it has >=1 self and NO non-self.
+        ("mine-no-reply", [True]),           # dropped
+        ("mine-two", [True, True]),          # dropped
+        ("they-replied", [True, False]),     # kept: someone answered
+        ("inbound-only", [False, False]),    # kept: not owner-initiated
+        ("self-thread", [True, False, True]), # kept: a reply exists
+    ):
+        result.chats.append(Chat(platform="outlook", chat_id=chat_id, title=chat_id,
+                                 kind="personal_chat", is_group=False))
+        for index, is_self in enumerate(rows):
+            result.messages.append(Message(
+                key=make_key("outlook", chat_id, str(index)), platform="outlook",
+                chat_id=chat_id, message_id=str(index),
+                ts_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                sender_name="me" if is_self else "them", sender_id=None, body="x",
+                reply_to=None, has_attachments=False, is_self=is_self, raw_kind="text",
+            ))
+
+    ingest_module._drop_unanswered_sent(result)
+
+    assert {c.chat_id for c in result.chats} == {
+        "they-replied", "inbound-only", "self-thread"}
+    assert result.skipped.get("unanswered sent thread (owner-sent, no reply)") == 2
+
+
+def test_unanswered_sent_rule_ignores_non_mail_platforms():
+    """Email/Outlook only — a one-way Telegram thread is not the same thing."""
+    result = IngestResult(platform="telegram", export_path="result.json")
+    result.chats.append(Chat(platform="telegram", chat_id="c", title="c",
+                             kind="personal_chat", is_group=False))
+    result.messages.append(Message(
+        key=make_key("telegram", "c", "0"), platform="telegram", chat_id="c",
+        message_id="0", ts_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        sender_name="me", sender_id=None, body="x", reply_to=None,
+        has_attachments=False, is_self=True, raw_kind="text",
+    ))
+
+    ingest_module._drop_unanswered_sent(result)
+    assert len(result.messages) == 1
+    assert not result.skipped
+
+
 def test_detects_and_ingests_both_telegram_shapes(spool, tmp_path):
     report = _run(spool, tmp_path / "g.rl")
     assert report.ok, ingest_module.format_report(report)

@@ -21,7 +21,14 @@ def spool(tmp_path, monkeypatch):
     return root
 
 
-def test_the_scaffold_mirrors_the_sample_writer_out_tree(spool):
+def test_the_scaffold_keeps_only_the_folder_staging_platforms(spool):
+    """Only the platforms that stage a FOLDER get an artifact subfolder.
+
+    A file-only platform (a zip, `.xml`, `.pst`) stages flat at `real/<platform>/`, and
+    `discover()` walks the subtree — so an empty artifact folder for it was a decoy that
+    promised a home the staging step never used. `email` (a saved-mailbox folder) and
+    `telegram` (`Telegram Desktop/`, which `peel()` expands) keep theirs.
+    """
     paths.ensure_spool_scaffold(spool)
 
     made = sorted(
@@ -30,12 +37,12 @@ def test_the_scaffold_mirrors_the_sample_writer_out_tree(spool):
     )
     assert made == [
         "email", "email/email_eml",
-        "linkedin", "linkedin/linkedin_zip",
-        "messenger", "messenger/messenger_zip",
-        "outlook", "outlook/outlook_copy",
-        "sms", "sms/sms_xml",
+        "linkedin",
+        "messenger",
+        "outlook",
+        "sms",
         "telegram", "telegram/Telegram Desktop",
-        "whatsapp", "whatsapp/whatsapp_html",
+        "whatsapp",
     ]
 
 
@@ -61,7 +68,7 @@ def test_a_wipe_leaves_the_scaffold_and_nothing_else(spool):
     (spool / "telegram" / "ChatExport_2026-01-01").mkdir(parents=True)
     (spool / "email" / "Inbox" / "thread-1").mkdir(parents=True)
     (spool / "email" / "Inbox" / "thread-1" / "a.eml").write_text("x", encoding="utf-8")
-    (spool / "outlook" / "outlook_copy" / "Outlook.pst").write_bytes(b"pst")
+    (spool / "outlook" / "backup.pst").write_bytes(b"pst")
 
     tools.delete_spool(write_enabled=True, confirm=True)
 
@@ -71,12 +78,12 @@ def test_a_wipe_leaves_the_scaffold_and_nothing_else(spool):
     )
     assert remaining == [
         "email", "email/email_eml",
-        "linkedin", "linkedin/linkedin_zip",
-        "messenger", "messenger/messenger_zip",
-        "outlook", "outlook/outlook_copy",
-        "sms", "sms/sms_xml",
+        "linkedin",
+        "messenger",
+        "outlook",
+        "sms",
         "telegram", "telegram/Telegram Desktop",
-        "whatsapp", "whatsapp/whatsapp_html",
+        "whatsapp",
     ]
     assert not any(p.is_file() for p in spool.rglob("*"))
 

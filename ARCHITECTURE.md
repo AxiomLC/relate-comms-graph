@@ -229,7 +229,7 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | **An unlabelled `MATCH (a {key: …})` scans every node** | Grouping edges by endpoint labels took a 3,183-edge rebuild from 83 s to under a second. |
 | **A WhatsApp chat downloaded both ways is one thread, not two** | `_chat_id()` hashes the chat *title*; `message_key()` truncates to the **minute**. Measured: 46 of 47 keys identical. |
 | **A failed leg restarts, it does not resume** | Continue re-runs the whole ingest without the failed leg. |
-| **A fixed-name export is replaced, not skipped** | `Outlook.pst` and `email_eml/` never change their name, so a re-export collides. Skipping meant the new snapshot never landed and the ingest re-read the old one — the delta then found nothing new, forever, silently. |
+| **A fixed-name export is replaced, not skipped** | `backup.pst` and `email_eml/` keep their name across a re-export, so a second drop collides. Skipping meant the new snapshot never landed and the ingest re-read the old one — the delta then found nothing new, forever, silently. |
 | **The spool scaffold is one definition** | `paths.SPOOL_SCAFFOLD` — `real/<platform>/<artifact>/`, mirroring `sample_writer/out/`. `ensure_layout()` and `delete_spool()` both call `ensure_spool_scaffold()`, so a wipe leaves the scaffold rather than a skeleton of every directory any ingest ever created. |
 | **Truncating the graph always truncates the manifest** | Left behind, the next ingest skips every file it has seen and produces an empty graph that looks successful. |
 | **A redirected store redirects the profile** | `ingest(store=…)` puts the manifest and tz offsets beside that store unless `profile_dir` is given. |

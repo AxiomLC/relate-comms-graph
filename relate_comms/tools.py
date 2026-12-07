@@ -1829,6 +1829,15 @@ def embed_status() -> dict[str, Any]:
             conn,
             "MATCH (m:Message) WHERE m.emb_skipped IS NOT NULL RETURN count(m) AS n",
         ) or 0
+        # **The SECOND vector property must be counted, or a flush that leaves profiles
+        # behind looks clean.** `embed_profiles` writes `emb_profile` on Thread /
+        # Correspondent / entity nodes; before this, `embed_status` reported
+        # `embedded: 0` while 838 profile vectors were still on disk (measured
+        # 2026-12-07). Reported separately because they are a different pass over
+        # different nodes, but a reader must be able to see both.
+        profile_embedded = _scalar(
+            conn, "MATCH (n) WHERE n.emb_profile IS NOT NULL RETURN count(n) AS n"
+        ) or 0
     from . import models
 
     path = store_path()
@@ -1837,12 +1846,16 @@ def embed_status() -> dict[str, Any]:
     # `missing` counts only what the pass would still do, so a store where every
     # meaningful body is embedded reads as ready even though the greetings are not.
     missing = max(0, total - done - skipped)
+    # **`ready` requires BOTH vector kinds to be gone/complete.** A message pass at
+    # `missing: 0` with profile vectors still present is not a clean store; the file
+    # still carries profile bytes and a flush has not reclaimed them.
     return {
         "total": total,
         "embedded": done,
         "skipped": skipped,
         "missing": missing,
-        "ready": total > 0 and missing == 0,
+        "profile_embedded": profile_embedded,
+        "ready": total > 0 and missing == 0 and profile_embedded == 0,
         "model": models.EMBED_MODEL,
         "store_bytes": store_bytes,
         "store_mb": round(store_bytes / 1_000_000, 1),
@@ -2125,6 +2138,40 @@ def embed_profiles(
     }
 
 
+def _rename_with_retry(src: Path, dst: Path, *, what: str = "store") -> None:
+    """`src.rename(dst)`, retrying the Windows share-violation while a handle lingers.
+
+    **Why this exists.** On Windows, renaming `graph.rl` fails with `WinError 32`
+    ("being used by another process") whenever *any* handle to the file is still open —
+    including a read-only connection another request thread holds, or a memory map the
+    engine has not released yet after `.close()`. Measured 2026-12-07: the flush rebuilt
+    a correct 1.3 MB store but `path.rename(backup)` threw `PermissionError`, so Delete
+    Embeds 500'd while the app was up, and only worked once the app was stopped.
+
+    The lock is transient (a concurrent read finishing, or GC releasing a handle), so a
+    short backoff — the same schedule `_connect` uses for `storage locked` — clears it
+    in almost every case. If it never clears, raise a `ToolError` naming the fix rather
+    than letting a raw `PermissionError` become an opaque 500.
+    """
+    last: Exception | None = None
+    for delay in (0.0, *_LOCK_RETRY_SECONDS, 1.5, 2.0):
+        if delay:
+            time.sleep(delay)
+        try:
+            src.rename(dst)
+            return
+        except PermissionError as exc:  # WinError 32: share violation
+            last = exc
+            import gc
+            gc.collect()  # nudge a lingering mmap handle from a just-closed conn
+    raise ToolError(
+        f"could not swap the {what}: {src.name} is locked by another process "
+        f"(Windows WinError 32). Close the app (the running server holds the store "
+        f"open) and try Delete Embeds again. The store was NOT modified: {dst.name} "
+        f"is the untouched original."
+    ) from last
+
+
 def flush_embeddings(
     *,
     write_enabled: bool = False,
@@ -2138,8 +2185,14 @@ def flush_embeddings(
     The only thing that reclaims is writing the graph into a fresh file.
 
     So: read every node and relationship, write them into a sibling `.rl` with no
-    `emb`/`emb_skipped`, then swap it in. The original is kept as `.rl.bak` until the
-    swap succeeds, so a failure mid-way leaves the store intact.
+    `emb`/`emb_profile`/`emb_skipped`, then swap it in. The original is kept as `.rl.bak`
+    until the swap succeeds, so a failure mid-way leaves the store intact.
+
+    **All THREE vector properties are stripped.** `emb` is the Message vector;
+    `emb_profile` is the Thread/Correspondent/entity profile vector written by
+    `embed_profiles`; `emb_skipped` is the screener's stamp. Omitting `emb_profile` from
+    the strip left 838 profile vectors behind on a real store (42.9 MB -> only 28.7 MB
+    after "delete every vector", measured 2026-12-07).
 
     **Measured on the live store: 64.7 MB -> 3.6 MB in 1.9 s**, 3,113 nodes and
     3,183 edges kept. Three things made it fast, each found by timing a phase:
@@ -2227,7 +2280,14 @@ def flush_embeddings(
             props = {
                 key: value
                 for key, value in (node["props"] or {}).items()
-                if key not in ("emb", "emb_skipped")
+                # **`emb_profile` MUST be here.** It is the second vector property
+                # (`embed_profiles` writes Thread/Correspondent/entity vectors). Leaving it
+                # out of this strip list meant a "delete every vector" flush silently kept
+                # 838 profile vectors and the store stayed ~26 MB above its clean size —
+                # measured 2026-12-07: 42.9 -> 28.7 MB instead of -> ~3 MB. `emb` is the
+                # Message vector, `emb_profile` the node-profile vector, `emb_skipped` the
+                # screener's stamp; all three are vector-pass state and none is graph data.
+                if key not in ("emb", "emb_profile", "emb_skipped")
             }
             if not labels or "key" not in props:
                 continue
@@ -2290,15 +2350,20 @@ def flush_embeddings(
         f"flush swap · {len(nodes)} nodes, {len(edges)} edges -> backup",
         phase="swap", nodes=len(nodes), edges=len(edges), bytes=before,
     )
-    path.rename(backup)
+    # **The live file must be moved aside before the scratch can take its name, and this
+    # is the rename that failed on Windows while the app held a handle.** Retry it: a
+    # concurrent read finishing, or GC releasing a just-closed connection's mmap, clears
+    # the share violation in a moment. If it truly cannot move, raise a clear ToolError
+    # (the store is untouched — only the scratch exists beside it).
+    _rename_with_retry(path, backup, what="live store")
     try:
-        scratch.rename(path)
+        _rename_with_retry(scratch, path, what="graph")
     except Exception as exc:
         ui_log.append(
             f"flush swap FAILED ({type(exc).__name__}) · backup restored",
             status="error", phase="swap",
         )
-        backup.rename(path)
+        _rename_with_retry(backup, path, what="restored store")
         raise
 
     # **Verify before the backup is deleted.** The old code unlinked the only surviving
@@ -2326,7 +2391,7 @@ def flush_embeddings(
             path.unlink()
         except OSError:
             pass
-        backup.rename(path)
+        _rename_with_retry(backup, path, what="restored store")
         ui_log.append(
             f"flush ABORTED · rebuilt {found} nodes, expected {len(nodes)} · "
             f"graph.rl restored from backup",
@@ -3063,6 +3128,8 @@ def ingest(
     silent_group_platforms: Sequence[str] | None = None,
     exclude_spam_threads: bool = False,
     spam_thread_platforms: Sequence[str] | None = None,
+    exclude_unanswered_sent: bool = False,
+    unanswered_sent_platforms: Sequence[str] | None = None,
     exclude_sponsored_threads: bool = False,
     sponsored_thread_platforms: Sequence[str] | None = None,
     prune: bool = False,
@@ -3098,6 +3165,11 @@ def ingest(
     messages where the owner never replied is dropped as likely spam. Separate from
     the group gate on purpose — different scope, different threshold.
     `spam_thread_platforms` narrows it the same way.
+
+    `exclude_unanswered_sent` applies to Email and Outlook, **off by default**: a thread
+    the owner SENT that nobody replied to is dropped. The inverse of the spam rule (its
+    axis is owner-one-way mail, not someone else's blast), so it is a SEPARATE flag, not
+    part of `exclude_spam_threads`. `unanswered_sent_platforms` narrows it.
 
     `exclude_sponsored_threads` applies to LinkedIn: a thread is dropped when the owner
     never sent anything in it and at least one row is promotional (LinkedIn's InMail
@@ -3138,6 +3210,8 @@ def ingest(
         silent_group_platforms=silent_group_platforms,
         exclude_spam_threads=bool(exclude_spam_threads),
         spam_thread_platforms=spam_thread_platforms,
+        exclude_unanswered_sent=bool(exclude_unanswered_sent),
+        unanswered_sent_platforms=unanswered_sent_platforms,
         exclude_sponsored_threads=bool(exclude_sponsored_threads),
         sponsored_thread_platforms=sponsored_thread_platforms,
         prune=bool(prune),

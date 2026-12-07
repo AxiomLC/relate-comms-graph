@@ -96,7 +96,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import identity
+from .. import identity, threads
 from ..schema import AttachmentRef, Chat, IngestResult, Message
 
 PLATFORM = "outlook"
@@ -118,6 +118,15 @@ _PROP_RECEIVED_BY_EMAIL = 0x0076
 _PROP_SENT_REPRESENTING_EMAIL = 0x0065
 _PROP_RECEIVED_BY_NAME = 0x0040
 _PROP_SENT_REPRESENTING_NAME = 0x0042
+# **Recipients live in MAPI, not the transport headers, on Sent Items.** A sent PST
+# message has NO `From:`/`To:` header at all — measured on a real mailbox: all 33 Sent
+# rows carried their addressee only in `PR_DISPLAY_TO`. These are the display-string
+# recipient properties (the same ones Outlook writes in its header pane). Read them as a
+# fallback when the transport block names nobody, or every sent mail looks addressed to
+# no-one and mints no correspondent. `PR_DISPLAY_TO` may be quote-wrapped (`'a@b.com'`).
+_PROP_DISPLAY_TO = 0x0E04
+_PROP_DISPLAY_CC = 0x0E03
+_PROP_DISPLAY_BCC = 0x0E02
 
 _WS = re.compile(r"[ \t]+")
 _HTML_TAG = re.compile(r"<[^>]+>")
@@ -215,6 +224,65 @@ def _record_value(owner: Any, property_id: int) -> str | None:
     except (AttributeError, TypeError, OSError):
         return None
     return None
+
+
+def _display_recipients(message: Any) -> list[str]:
+    """Recipient display strings from MAPI, for a message whose headers name nobody.
+
+    **The Sent side has no transport headers at all** — the addressee is only in
+    `PR_DISPLAY_TO` (CC/BCC likewise). Without this every sent mail reads as addressed to
+    no-one, mints no Correspondent, and floats as a conversation with only the owner.
+
+    A value is either an SMTP address (`axiom@loftcoin.net`) or, in some files, a bare
+    display name (`AxiomLC`) — both are returned, the caller canonicalises. The stored
+    value is frequently **wrapped in literal quotes** (`'axiom@loftcoin.net'`), which
+    would put a quote character in every downstream key, so it is stripped here.
+
+    `PR_DISPLAY_TO` is a single comma-joined string when there are several recipients;
+    it is split on commas so `Alice, Bob` becomes two parties. A comma inside a quoted
+    display name is rare enough that the simple split is the honest choice.
+    """
+    found: list[str] = []
+    for prop in (_PROP_DISPLAY_TO, _PROP_DISPLAY_CC, _PROP_DISPLAY_BCC):
+        raw = _record_value(message, prop)
+        if not raw:
+            continue
+        for part in raw.split(";") if ";" in raw else raw.split(","):
+            cleaned = part.strip().strip("'\"").strip()
+            if cleaned:
+                found.append(cleaned)
+    return found
+
+
+def _learn_names(message: Any, mapping: dict[str, str]) -> None:
+    """Record `display_name -> address` from a message that names both.
+
+    The Inbox side gives `AxiomLC <Axiom@loftcoin.net>`; the Sent side gives only
+    `AxiomLC`. Learning the pair here lets `_party_key` resolve the bare name on the sent
+    side to the same address the received side uses, so the two fold into one thread.
+    Only a name seen *with* an address can be resolved; a name never seen paired falls
+    back to itself.
+    """
+    sources: list[str] = []
+    try:
+        hdrs = _headers(message.get_transport_headers())
+    except (AttributeError, TypeError, OSError):
+        hdrs = {}
+    for header in ("from", "to", "cc"):
+        raw = hdrs.get(header) or ""
+        if raw:
+            sources.append(raw)
+    for label in _display_recipients(message):
+        sources.append(label)
+    for raw in sources:
+        try:
+            for name, addr in email.utils.getaddresses([raw]):
+                name = (name or "").strip().strip("'\"")
+                addr = (addr or "").strip().lower()
+                if name and addr and "@" in addr:
+                    mapping.setdefault(name.lower(), addr)
+        except (TypeError, ValueError):
+            continue
 
 
 def _owner_evidence(message: Any, from_sent: bool = False) -> tuple[str, str]:
@@ -361,39 +429,80 @@ def _attachment_meta(attachment: Any) -> tuple[str, str | None, int | None]:
 
 
 def _thread_id(conversation_index: bytes | None, folder_path: str,
-               headers: dict[str, str], subject: str, identifier: str) -> str:
-    """Outlook's own conversation id first, then the standards-defined chain.
+               headers: dict[str, str], subject: str, identifier: str,
+               party: str = "") -> str:
+    """Thread id: `(subject, party)` — the one rule both email adapters share.
 
-    `conversation_index` is what makes the Inbox copy and the Sent copy of one mail
-    the same thread. It is only unique within one store, which is why it is hashed
-    rather than used raw.
+    **`conversation_index` and `references` are NOT used for grouping.** Measured on real
+    PSTs here: `conversation_index` is unique per message (one thread per message), and a
+    `References` header is sparse *and* can be inaccurate in a synthetic/exported file — a
+    shared reference token folded a `big Fraink` mail into `AxiomLC`'s thread with a
+    different subject body. The user's rule is explicit and simple:
+
+        same subject + same correspondent = one thread; different correspondent = new
+        thread. No time window.
+
+    `threads.thread_key(subject, party)` is exactly that. `party` is the single non-owner
+    correspondent, supplied by the caller (sender for received mail, `PR_DISPLAY_TO` for
+    sent). A silent cc never enters `party`; a cc who replies becomes a message's sender
+    and so gets its own `(subject, that-party)` thread for free.
     """
-    if conversation_index:
-        return _stable("conv:" + conversation_index.hex())
-    references = headers.get("references") or ""
-    if references.split():
-        return _stable("ref:" + references.split()[0])
-    in_reply_to = (headers.get("in-reply-to") or "").strip()
-    if in_reply_to:
-        return _stable("irt:" + in_reply_to)
-    topic = _normalise_subject(subject)
-    if topic:
-        return _stable("subj:" + topic)
-    return _stable("folder:" + (folder_path or identifier))
+    return threads.thread_key(subject, party or None)
 
 
 def _normalise_subject(raw: str | None) -> str:
-    text = raw or ""
-    while True:
-        stripped = re.sub(r"^\s*(re|fw|fwd|aw|sv)\s*:\s*", "", text, flags=re.I)
-        if stripped == text:
-            break
-        text = stripped
-    return " ".join(text.split())
+    return threads.normalise_subject(raw)
 
 
 def _stable(value: str) -> str:
     return "pst_" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def _party_key(label: str | None, name_to_addr: dict[str, str] | None = None) -> str:
+    """Stable party key for a recipient/sender label: the address if there is one.
+
+    A PST names a party three ways across its two sides:
+      * Inbox sender    — `AxiomLC <Axiom@loftcoin.net>`  (name + address)
+      * Sent `PR_DISPLAY_TO` — `axiom@loftcoin.net`  or  `AxiomLC`  (either)
+
+    The thread key must be the SAME string on both sides, so the address always wins
+    when one is present, and a bare name is resolved to its known address through
+    `name_to_addr` (learned while walking the file, from any `Name <addr>`). A name that
+    is never seen with an address falls back to the name itself.
+
+    **No `canon.canonical` here.** That resolver is for *people* (`big Fraink` -> `big`,
+    `Dave S | Ltcc13` -> `david`) — correct for a Correspondent node, wrong for a thread
+    key, where a truncating fold merges unrelated parties. Mailbox parties are matched by
+    address (or exact name), full stop.
+    """
+    text = (label or "").strip().strip("'\"").strip()
+    if not text:
+        return ""
+    # **Only trust `parseaddr` when an address is actually delimited.** `parseaddr("big
+    # Fraink")` misreads a bare two-word name as name="" address="big" — which broke the
+    # Fraink fold (Inbox name -> `big`, Sent address -> `info@fraink.app`). If there is no
+    # `@` and no angle brackets, the whole string is the display name.
+    if "@" in text:
+        _, addr = email.utils.parseaddr(text)
+        if addr and "@" in addr:
+            return addr.lower()
+    if "<" not in text:
+        # A bare display name: resolve through the map the walk built, else keep the name.
+        if name_to_addr:
+            resolved = name_to_addr.get(text.lower())
+            if resolved:
+                return resolved
+        return text.lower()
+    # `Name <addr>` — take the address.
+    _, addr = email.utils.parseaddr(text)
+    target = (addr or text).strip()
+    if "@" in target:
+        return target.lower()
+    if name_to_addr:
+        resolved = name_to_addr.get(target.lower())
+        if resolved:
+            return resolved
+    return target.lower()
 
 
 def _fingerprint(thread: str, ts: datetime, body: str) -> str:
@@ -510,6 +619,24 @@ def parse(
         # message has been read.
         owner_evidence: list[tuple[str, str]] = []
         sent_rows: set[int] = set()
+        # **name -> address, learned before the main pass.** The Sent side stores a
+        # recipient as a bare display name (`AxiomLC`) while the Inbox side stores
+        # `AxiomLC <Axiom@loftcoin.net>`; the thread key must be the same on both, so a
+        # name seen anywhere with an address is resolved to that address everywhere.
+        name_to_addr: dict[str, str] = {}
+        for _, folder in _walk(root, ""):
+            try:
+                n = folder.get_number_of_sub_messages()
+            except (AttributeError, TypeError, OSError):
+                n = 0
+            for j in range(min(n, 100000)):
+                try:
+                    m = folder.get_sub_message(j)
+                except (AttributeError, TypeError, OSError):
+                    continue
+                if m is None:
+                    continue
+                _learn_names(m, name_to_addr)
 
         for folder_path, folder in _walk(root, ""):
             leaf = folder_path.rsplit("/", 1)[-1].strip().lower()
@@ -540,7 +667,8 @@ def parse(
                     result.note_skip("unreadable message")
                     continue
 
-                parsed = _parse_message(message, folder_path, result, since, until)
+                parsed = _parse_message(message, folder_path, result, since, until,
+                                        name_to_addr)
                 if parsed is None:
                     continue
                 row, attachments, chat, fingerprint, evidence, from_sent = parsed
@@ -663,6 +791,7 @@ def _parse_message(
     result: IngestResult,
     since: datetime | None,
     until: datetime | None,
+    name_to_addr: dict[str, str] | None = None,
 ) -> tuple[Message, list[AttachmentRef], Chat, str, tuple[str, str], bool] | None:
     """One sub_message -> (row, attachments, chat, fingerprint, owner evidence,
     from-sent-folder), or None if skipped."""
@@ -724,9 +853,6 @@ def _parse_message(
         result.note_kind("missing message-id")
         message_id = f"pst:{identifier or _stable(folder_path + str(ts))}"
 
-    thread = _thread_id(conversation_index, folder_path, headers, subject, identifier)
-    key = f"{PLATFORM}:{thread}:{message_id}"
-
     try:
         sender_name = (message.get_sender_name() or "").strip()
     except (AttributeError, TypeError, OSError):
@@ -746,6 +872,32 @@ def _parse_message(
                     recipients.append(label)
         except (TypeError, ValueError):
             continue
+    # **The Sent side names nobody in headers; the addressee is in MAPI.** Fall back to
+    # `PR_DISPLAY_TO/CC/BCC` so a sent mail mints a real Correspondent instead of a
+    # self-only thread with no counterparty.
+    if not recipients:
+        recipients = _display_recipients(message)
+
+    # Ownership by folder is structural; the address half is finished by `_apply_owner`.
+    leaf = folder_path.rsplit("/", 1)[-1].strip().lower()
+    from_sent = leaf in _SENT_FOLDER_NAMES
+    is_self = from_sent
+
+    # The one non-owner party, for the thread key. **Direction decides which side is the
+    # counterparty**: a received mail's is the SENDER, a sent mail's is the first
+    # RECIPIENT. Using `recipients[0]` for both made an Inbox message's party its own
+    # `To:` (the owner), so it never met the sent copy. `_party_key` then prefers the
+    # address on either side, resolving a bare display name through `name_to_addr` so
+    # `AxiomLC` (sent) meets `axiom@loftcoin.net` (received) on one key.
+    if from_sent:
+        party_raw = recipients[0] if recipients else sender_name or sender_addr
+    else:
+        party_raw = sender_name or from_header or sender_addr or (recipients[0] if recipients else "")
+    party = _party_key(party_raw, name_to_addr)
+
+    thread = _thread_id(conversation_index, folder_path, headers, subject, identifier,
+                        party=party)
+    key = f"{PLATFORM}:{thread}:{message_id}"
 
     attachments: list[tuple[str, str | None, int | None]] = []
     try:
@@ -759,14 +911,6 @@ def _parse_message(
     raw_kind = "attachment" if attachments and not body else ("text" if body else "empty")
     if raw_kind != "text":
         result.note_kind(raw_kind)
-
-    # Ownership is structural, not guessed from a name: mail out of a sent-class
-    # folder was sent by the owner. The address-based half of the rule needs the
-    # owner, which is only known once the whole file has been read — `_apply_owner`
-    # finishes the job.
-    leaf = folder_path.rsplit("/", 1)[-1].strip().lower()
-    from_sent = leaf in _SENT_FOLDER_NAMES
-    is_self = from_sent
 
     row = Message(
         key=key, platform=PLATFORM, chat_id=thread, message_id=message_id,
