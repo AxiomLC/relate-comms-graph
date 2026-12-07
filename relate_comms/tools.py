@@ -1688,24 +1688,25 @@ def _embed(texts: Sequence[str]) -> list[list[float]]:
 def embed_query(text: str) -> dict[str, Any]:
     """Embed one term or phrase: words in, the query vector out.
 
-    **This is the `$v` factory for hand-written hybrid Cypher.** Relate has no
-    `embed()` function in Cypher, so a vector leg's query vector must be produced
-    outside the statement and bound as a parameter — exactly what the template runner
-    does internally (`query.py` binds `$vec` from the `topic` slot before running the
-    query) and what `tools/hybrid_demo.py` demonstrates end-to-end. Until now that
-    helper was private (`_embed`), so an agent with `run_cypher` could write a hybrid
-    statement and then had no way to produce the vector it needs. The flow is:
+    **This is the ONLY way to make the `$v` a vector leg needs.** Relate has no
+    `embed()` function in Cypher, so a `SEARCH … (VECTOR INDEX msg_emb FOR $v LIMIT k)`
+    cannot take text — it needs a pre-embedded vector bound as a parameter. Call this
+    first, take the `vector` field of the result, and bind it as `$v`:
 
-        embed_query("European travel")  ->  [768 floats]
+        v = embed_query("European travel")          ->  {vector: [768 floats], ...}
+        run_cypher("... SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT 50) ...",
+                   {"v": v["vector"]})
 
-    then bind that list as the `$v` parameter of a
-    `SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT k)` leg.
+    **A bare list of numbers that is NOT a real embedding returns an empty result with
+    no error** — the engine cannot tell a hand-built vector from a genuine one. If a
+    vector leg comes back empty, the first thing to check is "did I actually call
+    embed_query?". The template runner does this internally (binds `$vec` from the
+    `topic` slot); `tools/hybrid_demo.py` shows it end to end.
 
-    **One text, one vector** — it is a query-side helper, not a batch embedder; the
-    store-side pass is `embed_messages`. The returned vector is a plain list of floats;
-    the dimension is the embed model's own (`EMBED_DIMENSIONS`), reported alongside so
-    a caller can assert before binding rather than getting a silent empty result from
-    the index.
+    **One text, one vector** — a query-side helper, not a batch embedder; the
+    store-side pass is `embed_messages`. The dimension is the embed model's own
+    (`EMBED_DIMENSIONS`), reported as `dimensions` so a caller can assert before
+    binding: a wrong length raises `VectorIndexDimensionalityMismatch` on the query.
     """
     import httpx
 
@@ -1728,8 +1729,9 @@ def embed_query(text: str) -> dict[str, Any]:
         "ms": round((time.perf_counter() - started) * 1000, 1),
         "host": host,
         "usage": (
-            "bind as $v for SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT k); "
-            "see tools/hybrid_demo.py for the fused statement"
+            "bind the `vector` field as $v: SEARCH m IN (VECTOR INDEX msg_emb FOR $v LIMIT k). "
+            "A hand-built list of numbers returns empty with no error — always use this tool. "
+            "See tools/hybrid_demo.py for the fused statement."
         ),
     }
 
@@ -3483,10 +3485,20 @@ def _run_cypher_template_registered():
         # measured 2026-12-02 it sent `{"name=find_messages_vehicles": "", …}` instead of
         # `{"template": …, "params": {…}}`. A caller that still uses `params` keeps working:
         # an explicit `params` wins, and flat keys only fill in what it does not name.
-        flat = {k: v for k, v in kwargs.items() if k in _SLOT_NAMES and v is not None}
+        #
+        # **Keep only the slots THIS template declares.** `_SLOT_NAMES` is the union across
+        # every template; a client that echoes the whole advertised schema sends `entity` to
+        # `merged_people`, which declares only `min_platforms`, and the validator refuses it
+        # ("has no slot 'entity'"). Filtering to the chosen template's own slots fixes every
+        # such over-send, and is still a no-op for a caller that sends only what it needs.
+        declared = set((tpl_module.TEMPLATE_BY_ID.get(name) or {}).get("slots") or {})
+        flat = {
+            k: v for k, v in kwargs.items()
+            if k in _SLOT_NAMES and k in declared and v is not None
+        }
         # `date_from`/`date_to` are the advertised names for the `from`/`to` slots.
         for outer, slot in _FLAT_TO_SLOT.items():
-            if kwargs.get(outer) is not None:
+            if kwargs.get(outer) is not None and slot in declared:
                 flat[slot] = kwargs[outer]
         if flat:
             merged = dict(flat)
@@ -3550,11 +3562,16 @@ def _non_slot(kwargs: dict[str, Any]) -> dict[str, Any]:
 
     `limit`, `write_enabled` and anything a surface adds travel here; a slot value is consumed
     by `call` and must not be passed twice.
+
+    **Filter against BOTH the slot names and the advertised aliases.** `_SLOT_NAMES` holds the
+    template slots (`from`, `to`, `topic`, `person_a`, …); the schema advertises `from`/`to` as
+    `date_from`/`date_to` (`_FLAT_ALIASES`). An MCP client echoes the whole advertized schema, so
+    `date_from`/`date_to` arrive even when the template ignores them — testing only against
+    `_SLOT_NAMES` + `_FLAT_TO_SLOT` left one spelling un-stripped, and it reached the raw runner
+    as `unexpected keyword argument 'date_to'`. Drop every alias name too.
     """
-    return {
-        k: v for k, v in kwargs.items()
-        if (k not in _SLOT_NAMES and k not in _FLAT_TO_SLOT) or v is None
-    }
+    dropped = set(_SLOT_NAMES) | set(_FLAT_TO_SLOT) | set(_FLAT_ALIASES.values())
+    return {k: v for k, v in kwargs.items() if k not in dropped}
 
 
 register(Tool(

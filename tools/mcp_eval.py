@@ -242,7 +242,10 @@ def _hybrid_trials() -> list[dict[str, Any]]:
     labels = enum.get("enum") or []
     out.append({
         "check": "topic_messages-in-template-enum",
-        "pass": any(str(lbl).startswith("messages_topic_h") for lbl in labels),
+        # Labels are description-first (`messages about a topic: messages_topic_h(topic)`), so the
+        # id is never at the start. Match it anywhere in the label; a `startswith` here failed
+        # 8 valid ids on 2026-12-07.
+        "pass": any("messages_topic_h" in str(lbl) for lbl in labels),
         "detail": f"{len(labels)} ids offered",
     })
     return out
@@ -326,16 +329,50 @@ def main(argv: list[str] | None = None) -> int:
             # Recorded rather than asserted here: if it is exposed, the sweep reports it.
             trials.append(_trial("run_cypher", "read", {"query": probe}, read))
 
-    # **`hybrid_messages`, by id.** The whole point of the template was to reach hybrid by
-    # choosing, so the eval calls it the way a model would and checks the rows are usable.
+    # **`run_cypher_template`, the flat way a client actually calls it.** This must send every
+    # slot as a sibling of `template` — the far end echoes the whole advertised schema — because
+    # the nested `params={...}` form hid a real bug (2026-12-07): an over-sent slot reached the
+    # raw runner as `unexpected keyword argument` and broke every template. A model in an IDE
+    # fills the flat fields; the eval must too, or it grades a path no client uses.
     if "run_cypher_template" in write:
         trials.append(_trial(
             "run_cypher_template", "write",
-            {"template": "messages_topic_h", "params": {"topic": "car service"}},
+            {
+                "template": "messages about a topic: messages_topic_h(topic)",
+                "topic": "car service",
+                # Over-send, as a schema-echoing client does: these are NOT slots of this
+                # template and must be ignored rather than forwarded.
+                "entity": "__none__",
+                "person": "",
+                "date_from": "",
+                "date_to": "",
+                "since": "",
+                "min_platforms": "",
+            },
             write,
         ))
 
     checks = _key_sweep(trials) + _hybrid_trials()
+
+    # **The regression, named.** One template that declares no `entity`/`person`/dates, called
+    # with all of them present, must return rows, not `unexpected keyword argument`.
+    if "run_cypher_template" in write:
+        probe = _trial(
+            "run_cypher_template", "write",
+            {
+                "template": "people on several platforms: merged_people(min_platforms)",
+                "min_platforms": "2",
+                "entity": "__none__", "person": "", "person_a": "", "person_b": "",
+                "date_from": "", "date_to": "", "since": "", "topic": "",
+            },
+            write,
+        )
+        trials.append(probe)
+        checks.append({
+            "check": "template-ignores-over-sent-slots",
+            "pass": probe["error"] is None and probe["rows"] > 0,
+            "detail": probe.get("error") or f"{probe['rows']} rows",
+        })
 
     out = paths.profile_dir() / "mcp_eval.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)

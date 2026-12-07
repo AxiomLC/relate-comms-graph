@@ -62,7 +62,7 @@ MCP. Each carries an access level, and the surface enforces it.
 
 | access | tools |
 |---|---|
-| read | `search_fulltext`, `search_vector`, `search_messages`, `run_cypher`, `run_cypher_template`, `thread_arc`, `message_view`, `graph_slice`, `types_present`, `evidence_counts`, `kb`, `embed_status`, `screen_body`, `job_list`, `job_status` |
+| read | `search_fulltext`, `search_vector`, `search_messages`, `run_cypher`, `run_cypher_template`, `thread_arc`, `message_view`, `graph_slice`, `types_present`, `evidence_counts`, `kb`, `embed_status`, `embed_query`, `screen_body`, `job_list`, `job_status` |
 | write | the above + `ingest`, `preview_ingest`, `verify_ingest`, `embed_messages`, `embed_profiles` |
 | destructive | the above + `truncate_store`, `prune_spool`, `delete_spool`, `flush_embeddings` |
 
@@ -161,6 +161,14 @@ seed nodes."
 BM25 score is not comparable to a cosine. **Corpus-tuned, not universal**: a different embedder
 needs its own measurement.
 
+**STALE AS OF 2026-12-07 — the floor now leaks.** Re-measured on the current store: `medieval
+castles` still sits at 0.698 (dropped), but `xyzzy` scores **0.7833**, *above* the 0.75 floor, so
+it is no longer gated. The store was re-ingested since the table above, and the noise band has
+moved up to overlap the real band. **Treat 0.75 as provisional:** re-measure the noise set before
+trusting the gate, and prefer deciding by score in `run_cypher` results rather than assuming a
+sub-0.75-only answer. Do not raise the floor blindly — the real band's low end is ~0.749, so a
+higher cutoff starts dropping real topics too.
+
 Verified: `who_topic_h("sourdough baking")` returned 10 junk rows before the gate and **0**
 after; `bridged_threads_h(Detroit, "contract review")` bridges two real threads.
 
@@ -187,6 +195,17 @@ The demo statement — words, meaning, and a graph hop fused in one call — is
 
 ## 6. Raw Cypher — the brief a capable agent must be given
 
+**First, which tool.** Two very different animals sit behind vector search:
+
+- **`run_cypher_template(template, slots)`** — the agent fills **slots** (`topic`, `person`,
+  `from`…), never Cypher, and **never produces a vector**. The runner embeds the `topic`
+  itself and binds `$vec` internally, applies the relevance gate, and returns the settled two-
+  section shape. The agent does **not** call `embed_query` for a template — the whole point of
+  the template is that the vector leg is invisible.
+- **`run_cypher(cypher, params)`** — hand-written Cypher. **This is the only place the agent
+  must produce a vector itself**, and it must do so with `embed_query`. Everything below
+  applies only to this second case.
+
 The MCP and `-auto-` chat surfaces may offer `run_cypher`. A model that writes Cypher against
 this schema without the rules below invents labels and returns zeros.
 
@@ -200,24 +219,51 @@ MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vector LIMIT 50) SCORE 
 Indexes: `msg_body` (full-text) and `msg_emb` (vector) on Message; `corr_profile_emb`,
 `thread_profile_emb`, `place_profile_emb`, `org_profile_emb`, `product_profile_emb` on nodes.
 **Vector search takes a pre-embedded `$vector` parameter — there is no `embed()` in Cypher.**
+*(Hand-written `run_cypher` only; a template embeds its `topic` for you — see above.)*
+Produce it with the **`embed_query` tool** (words in, the vector out); bind the returned `vector`
+list as `$vec`. A bare list that is not a real embedding returns an empty result with **no
+error** — use `embed_query`, never hand-built numbers.
 
 **Rules that are silent when broken:**
 
 1. One `SEARCH` per `MATCH`; two searches means two `CALL () { … UNION ALL … }` branches.
-2. `LIMIT` inside `SEARCH` is the window — you still need a final `LIMIT`.
+2. `LIMIT` inside `SEARCH` is the window and is **mandatory on both kinds** — `SEARCH m IN
+   (FULLTEXT INDEX msg_body FOR 'text' LIMIT 50)`. Omit it and the statement is a parse
+   error (`expected LIMIT, got ")"`); the fulltext form is not exempt. You still need a
+   final `LIMIT` for the answer size.
 3. `SCORE AS x`, or `score` is undefined.
 4. Fuse on **rank**, never on score: `sum(1.0 / (60 + rank))`. BM25 and cosine are not
    comparable; a rank is. Summing scores returns a plausible ranking with no error.
 5. **`rank` does not exist — build it**: `WITH collect(key) AS ks UNWIND range(0, size(ks)-1)
    AS i RETURN ks[i] AS key, i+1 AS rank`.
 6. `WHERE` goes **after** `SEARCH`, never inside it; it also filters the window, so raise the
-   window when you filter.
+   window when you filter. (Verified 2026-12-07: a bare `WHERE m.body CONTAINS 'x'` after a
+   vector `SEARCH` is a plain post-filter — it returns rows, it does **not** raise.)
+   A predicate **inside** a vector `SEARCH` is narrower still: it is only legal for a property
+   the index declared in `WITH [...]`, and it must be an exact or range comparison
+   (`= 1`, `>= 1`, `> 1 AND < 100`) — **not** `CONTAINS`. Anything else raises
+   `InvalidSearchFilterPredicate` (`A vector search filter must consist of one or more
+   predicates joined by AND …`). A `WHERE` inside a *fulltext* search is not allowed at all
+   (`InvalidUseOfCommand`).
 7. Return the leg that found each row (`collect(leg)`) — the only evidence fusion did anything.
 8. No Thread→Entity edge. Go `Message-[:IN]->Thread` and `Message-[:MENTIONS]->Entity`. Reach
    people via `Thread-[:WITH]->Correspondent`.
 9. Aggregate over **one** `CALL () { A UNION ALL B }` block; a bare `count(*)` on two sibling
    blocks fails with a misleading "UNION requires same columns".
 10. `Attachment` carries `key` and `filename_scrubbed` only — search `body` for an invoice.
+11. **Fulltext has no stemming and splits on words, and terms are OR'd.** `clothing` does not
+    match `clothes` (verified: both return 0 on this store). `europe travel trip` is three
+    independent word-matches, not a phrase — so it returns a row for **any** one of them
+    (`trip` hit on 2026-12-05), not only when all three appear. A zero-row BM25 leg is normal
+    for a vocabulary the corpus does not use — that is what the vector leg is for.
+12. **A fused query hides an empty fulltext leg.** Only a fulltext `SEARCH` can return 0 rows
+    with a `note`; the vector branch always fills its `LIMIT`, so in a `UNION ALL` the empty
+    branch simply disappears and the result looks like a normal vector-only answer. Decide
+    relevance from the scores, never from `count`.
+13. **Declare the vector dimension.** `vector(emb, N, FLOAT32)` stores a *typed* vector and
+    fails the whole statement on a length mismatch, which is what you want. A plain list of
+    the wrong length stores happily and every search then skips it silently. A query vector
+    of the wrong length raises `VectorIndexDimensionalityMismatch`.
 
 **The canonical hybrid skeleton:**
 
@@ -235,3 +281,46 @@ WITH m, sum(1.0 / (60 + rank)) AS rrf, collect(leg) AS legs
 ORDER BY rrf DESC, m.key LIMIT $limit
 RETURN m.key AS key, m.body AS body, legs, rrf
 ```
+
+---
+
+## 7. Verification status — 2026-12-07
+
+Recorded from `Cypher-hybrid-bug.md`, which was written before `embed_query` existed. **All six
+claims were exercised through the MCP read set against `store/graph.rl` (1,465 messages, 985
+embedded) on 2026-12-07.** Outcomes below; the three that needed doc wording changes are fixed
+in §6.
+
+**Verified — correct as documented, no action**
+
+| # | claim | result |
+|---|---|---|
+| — | `embed_query` produces the `$v` | ✅ exists, bound on the MCP read set and in the registry |
+| 2 | a dead fulltext leg gives **no signal** | ✅ skeleton with `FOR 'xyzzybogus'` returned 5 rows, `legs: ["meaning"]`, **no** note |
+| 4 | a wrong-length vector **fails the statement** | ✅ a 3-long `$vec` raised `VectorIndexDimensionalityMismatch` (query side) |
+| 6 | vector ties resolve to the **lower element id** | ✅ tie blocks are contiguous and stable (score desc, then id asc) |
+
+**Verified — but the doc overstated or understated it (fixed in §6)**
+
+| # | claim | result |
+|---|---|---|
+| 1 | `clothing` / `europe travel trip` → 0 rows | ⚠️ **half:** `clothing` → 0, but `europe travel trip` → **1** (terms OR'd; `trip` matched). Rule 11 reworded. |
+| 3 | `VECTOR_FLOOR = 0.75` drops noise | ⚠️ **leaks:** `xyzzy` scores **0.7833**, above the floor. §4 marked provisional. Re-measure before tuning. |
+| 5 | `WrongPropertyForVectorSearchFilter` on `WHERE m.body` | ❌ **wrong error and wrong place:** a bare `WHERE m.body` *after* the search just post-filters; a predicate *inside* `SEARCH` raises **`InvalidSearchFilterPredicate`** (needs `= / >= / <=`, not `CONTAINS`). Rule 6 corrected. |
+
+A seventh, undocumented trap found the same day is now rule 2: a fulltext `SEARCH` **requires**
+`LIMIT` inside its parens; without it the statement is a parse error.
+
+**Still genuinely open — a measurement, not a bug**
+
+- The §4 floor needs re-measuring on the current store (§7 item 3). Until then treat 0.75 as
+  provisional and read scores rather than trusting the gate.
+
+**Questions the bug doc raised that are decisions, not bugs**
+
+- Should `search_hybrid(query, top_k)` exist as a single tool, instead of making every caller
+  assemble `embed_query` + a fused statement? The `hybrid_*` templates already cover the six
+  known shapes; a general tool would cover the shapes nobody has asked for yet.
+- The tool descriptions should name `embed_query` where they say a vector leg needs a
+  pre-embedded `$vector`. Done in `embed_query`'s own docstring on 2026-12-07; the fused/skeleton
+  guidance in §6 now points at the tool explicitly.
