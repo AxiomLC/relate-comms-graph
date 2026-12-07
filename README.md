@@ -155,7 +155,7 @@ keys and refuses to start without one.
 
 ## Three ways in, one tool registry
 
-Every capability is a plain function in `relate_comms/tools.py` (**23 tools**). Three surfaces
+Every capability is a plain function in `relate_comms/tools.py` (**18 tools**). Three surfaces
 bind the same functions and differ only in policy:
 
 | surface | sees | for |
@@ -212,7 +212,7 @@ standalone Neo4j connector (`relate pull` / `relate serve --bolt`).
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, one section per platform's export, the AI chat and its model, MCP keys, the weekly refresh, porting off Relate |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | the pipeline, the modules, the invariants — written for an AI |
-| [`SEARCH.md`](SEARCH.md) | the schema, the 23 tools, the seven templates, the vector gate, the raw-Cypher brief |
+| [`SEARCH.md`](SEARCH.md) | the schema, the 18 tools, the seven templates, the vector gate, the raw-Cypher brief |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 
 ## Design principles

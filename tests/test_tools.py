@@ -303,46 +303,14 @@ def test_thread_arc_unknown_key_is_a_tool_error(store):
         tools.thread_arc("telegram:does-not-exist")
 
 
-# -------------------------------------------------------------------- search
-
-def test_search_messages_finds_a_known_body(store):
-    result = tools.search_messages("alpha", limit=5)
-    assert result["mode"] == "substring"
-    assert result["count"] == 5
-    for hit in result["hits"]:
-        assert hit["thread_key"].startswith(hit["platform"] + ":")
-        assert "alpha" in hit["snippet"].lower()
-
-
-def test_search_messages_is_case_insensitive(store):
-    assert tools.search_messages("ALPHA", limit=5)["count"] == 5
-
-
-def test_search_messages_truncation_is_reported(store):
-    result = tools.search_messages("alpha", limit=1)
-    assert result["count"] == 1
-    assert result["truncated"] is True
-
-
-def test_search_messages_rejects_an_empty_query(store):
-    with pytest.raises(tools.ToolError, match="query is required"):
-        tools.search_messages("   ")
-
-
-def test_search_messages_scopes_to_a_thread(store):
-    key = "telegram:chatA"
-    result = tools.search_messages("alpha", limit=20, thread_key=key)
-    assert result["count"] == 6
-    assert {hit["thread_key"] for hit in result["hits"]} == {key}
-
-
 # ------------------------------------------------------------------- message
 
+
 def test_message_view_returns_the_body_and_its_thread(store):
-    hit = tools.search_messages("alpha", limit=1)["hits"][0]
-    message = tools.message_view(hit["key"])
-    assert message["key"] == hit["key"]
-    assert message["thread_key"] == hit["thread_key"]
+    # `search_messages` was deleted (2026-12-07); fetch a key via `search_fulltext`.
+    rows = tools.thread_arc("telegram:chatA", limit=1)["messages"]
+    message = tools.message_view(rows[0]["key"])
+    assert message["key"] == rows[0]["key"]
     assert message["body"]
     assert isinstance(message["attachments"], list)
 
@@ -350,6 +318,24 @@ def test_message_view_returns_the_body_and_its_thread(store):
 def test_message_view_unknown_key_is_a_tool_error(store):
     with pytest.raises(tools.ToolError, match="no message"):
         tools.message_view("telegram:nope:nope")
+
+
+def test_viewer_node_dispatches_thread_message_and_entity(store):
+    """One tool for any key: a Thread key returns `type: Thread` with messages; a Message key
+    returns `type: Message`; an entity key returns a node. (2026-12-07 — replaced the split
+    thread_arc/message_view on the agent surface.)"""
+    thread = tools.viewer_node("telegram:chatA")
+    assert thread["type"] == "Thread"
+    assert thread["thread"]["key"] == "telegram:chatA"
+    assert thread["messages"]
+
+    key = tools.thread_arc("telegram:chatA", limit=1)["messages"][0]["key"]
+    message = tools.viewer_node(key)
+    assert message["type"] == "Message"
+    assert message["key"] == key
+
+    with pytest.raises(tools.ToolError, match="no thread|wrong node key"):
+        tools.viewer_node("telegram:does-not-exist")
 
 
 # -------------------------------------------------------------------- cypher

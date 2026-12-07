@@ -87,7 +87,7 @@ back; importing the library must not pull in FastAPI.
 | `link.py` | **Cross-connect.** `link(conn)` — union-find fold over phone / email / name / fuzzy. Runs once at the end of `ingest()`. Owns `merged_by`. |
 | `scrub.py` | `Verdict` (keep/hide/block), `AliasMap` (memory-only), Luhn check. |
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
-| `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `search_messages` (legacy substring scan), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
+| `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `viewer_node` (open a key), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
 | `kb.py` | **The Knowledge Base.** `SECTIONS` (15 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
 | `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. **`MODELS` (L30) is the dropdown and the default; `CYPHER_MODELS` (L67) gates raw Cypher; `EMBED_MODEL` (L94) is the vector model. Host comes from `OLLAMA_HOST`, default `http://127.0.0.1:11434` (`tools.py:1668,1705`) — so a non-default Ollama works without a code edit, but a differently-tagged local model needs an edit to `MODELS`.** |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
@@ -127,7 +127,7 @@ the property rules, the locked thread-title format) and the 22-tool registry wit
 bindings.
 
 That file is the one to read before writing a query or adding a tool. This one covers the
-pipeline that fills the store. The registry is 23 tools.
+pipeline that fills the store. The registry is 18 tools.
 
 ## 4. Body-entity extraction
 
@@ -204,7 +204,7 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | One writer per `.rl` file | Concurrent writers are corruption. Hence parallel parse → serialised write. **A reader also takes a lock**, so an ingest holds the store for its whole duration and every other surface fails with `storage locked`. Hence the **job registry** (`app/jobs.py`): `POST /api/ingest` returns a job id in ms, the work runs on a thread, and callers poll `GET /api/jobs/{id}`. One job at a time; a second is refused, not queued. `tools._connect()` also retries for ~2.75 s to clear the app's own short reads. |
 | **A variant tree stages one artifact per platform** | `sample_writer/out/` holds several packagings of the same conversations; ingesting two stores every message twice. `ingest._canonical_children()` takes `email_eml`, `linkedin_zip`, `messenger_zip`, `sms_xml`, `Telegram Desktop`, `whatsapp_html` — and **not** `outlook_copy`, because a `.pst` is a copy of the committed fixture. The rule fires only when a folder holds **two or more** known artifact names, and **the spool is never narrowed**. |
 | Truncation is never silent | Any tool hitting `limit` returns `truncated: true`; `graph_slice` also returns `total`. |
-| **Canvas toggles never narrow a query; Utility does, deliberately** | Canvas hides clusters and silent threads — drawing only, reversible, still searchable. The **Utility** platform filter (a sub-modal at the bottom of Canvas, not a top-level modal) is different: it is module state in `tools.py` (`configure_platforms`), so it narrows `graph_slice`, `search_messages` and the AI chat alike. That overrides the older blanket rule on purpose; the alternative is a per-call `platforms` argument. |
+| **Canvas toggles never narrow a query; Utility does, deliberately** | Canvas hides clusters and silent threads — drawing only, reversible, still searchable. The **Utility** platform filter (a sub-modal at the bottom of Canvas, not a top-level modal) is different: it is module state in `tools.py` (`configure_platforms`), so it narrows `graph_slice`, `search_fulltext`/`search_vector` and the AI chat alike. That overrides the older blanket rule on purpose; the alternative is a per-call `platforms` argument. |
 | **Every UI invariant lives in `UIREADME.md`** | Bags are `synthetic`, membership is `:Merged` inverted, icons are an override layer, `shadow-*` does not exist, a bad style value kills the stylesheet. Do not re-derive them here. |
 | `write_enabled`, `platforms`, `extra_results` are excluded from tool schemas | They are the surface's toggles, not something a model may set. |
 | **A dropped thread leaves no orphan messages** | Any parse-time gate runs before the rows are committed and before the `Chat` is appended. |
@@ -466,7 +466,7 @@ each ask. Every path and command here is real; the § column is where the detail
 | user says | the agent should | where |
 |---|---|---|
 | *"view chat logs — what did the agent do wrong there?"* | read `store/profile/chat.activity.jsonl` or `GET /api/chat/trace`; judge `n` vs `fed_chars` vs `viewer.row`, `decision_ms` vs `answer_ms` | §8 *Reading a chat session* |
-| *"view that ingest — quality-check it"* | call `verify_ingest` (the only real check), then `evidence_counts`; 0 messages with exit 0 is a fail | §6; `relate_comms/ingest.py` |
+| *"view that ingest — quality-check it"* | call `verify_ingest` (the only real check), then `kb` (stats come from the internal `evidence_counts`); 0 messages with exit 0 is a fail | §6; `relate_comms/ingest.py` |
 | *"are embeds in the graph?"* | call `embed_status` — `missing`, `ready`, `coverage` | §2 `tools.py` |
 | *"test MCP, use ___ query"* | **spawn a sub-agent that does NOT read the repo** — it connects over MCP with the key in `store/profile/mcp.json` and reports what a real agent gets | §11; `tools/mcp_eval.py --seed 7` |
 | *"create a sample world and ingest"* | `python -m sample_writer --seed N` then `python -m relate_comms ingest --which sample`; **ask first**: wipe or delta (`append`), and which seed | §7; `sample_writer/README.md` |
@@ -657,13 +657,16 @@ current.
 |---|---|
 | [`SETUP.md`](SETUP.md) | install, per-platform export steps, chat model, MCP keys, weekly refresh, porting off Relate |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | this file — the pipeline, the modules, the invariants |
-| [`SEARCH.md`](SEARCH.md) | the store's data model, the 23-tool registry, the seven templates, the vector gate |
+| [`SEARCH.md`](SEARCH.md) | the store's data model, the 18-tool registry, the seven templates, the vector gate |
 | [`UIREADME.md`](UIREADME.md) | the UI app, and every renderer trap |
 
 **Adjacent, current:** [`sample_writer/README.md`](sample_writer/README.md) (every knob and
 the `append` cycle) · [`tests/README.md`](tests/README.md) (payloads, wiring a new format) ·
 [`more_docs/MssgDownloadInstructs.md`](more_docs/MssgDownloadInstructs.md) (how the Owner gets
-their socials) · [`more_docs/Ollama.md`](more_docs/Ollama.md) (models and settings).
+their socials) · [`more_docs/Ollama.md`](more_docs/Ollama.md) (models and settings) ·
+[`more_docs/EmbedQueryResearch.md`](more_docs/EmbedQueryResearch.md) (**current**: the retrieval
+research behind `SEARCH.md` §4 — model choice, prefixes, non-GPU settings, agent test questions,
+band measurements, and how to re-calibrate with `tools/embed_bands.py`).
 
 **Archive — history, not current.** `more_docs/` holds design records kept so old links
 resolve (e.g. `detacheable_graph.md`). **Do not treat anything there as describing the app today.**

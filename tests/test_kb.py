@@ -98,10 +98,13 @@ def test_kb_with_a_section_returns_exactly_that_one(store):
 
 
 def test_the_tool_wrapper_is_registered_and_read_only():
-    """`kb` is the tool name; `evidence_counts` stays the stats implementation."""
+    """`kb` is the tool name; `evidence_counts` stays the (internal) stats implementation —
+    a function the KB and UI call, **not** a registered tool (2026-12-07)."""
     assert "kb" in tools.REGISTRY
     assert tools.REGISTRY["kb"].access is tools.Access.READ
-    assert "evidence_counts" in tools.REGISTRY
+    # Kept as a function, deliberately off the tool surface.
+    assert hasattr(tools, "evidence_counts")
+    assert "evidence_counts" not in tools.REGISTRY
 
     result = tools.kb()
     assert result["stats"]["messages"] >= 0

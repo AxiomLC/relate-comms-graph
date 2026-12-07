@@ -303,7 +303,6 @@ def main(argv: list[str] | None = None) -> int:
             for tool, build_args in (
                 ("search_fulltext", {"query": name}),
                 ("search_vector", {"query": name}),
-                ("search_messages", {"query": name}),
             ):
                 if tool in read:
                     trials.append(_trial(tool, "read", build_args, read))
@@ -311,7 +310,6 @@ def main(argv: list[str] | None = None) -> int:
     # **The tools that are the surface's own**, not the registry's — they describe this
     # process and are the easiest to forget in a schema change.
     for tool, build_args in (
-        ("types_present", {}),
         ("embed_status", {}),
         ("kb", {}),
         ("graph_slice", {"limit": 25}),

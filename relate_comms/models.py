@@ -91,7 +91,13 @@ def cypher_capable(model: str | None) -> bool:
     """
     return model is None or model not in MODELS or model in CYPHER_MODELS
 
-EMBED_MODEL = "embeddinggemma"
+# The embedding model. **`nomic-embed-text` since 2026-12-07** — 768d, a drop-in for the
+# index dimension. Swapped from `embeddinggemma` because the latter could not separate real
+# topics from noise on this corpus (real/noise top-1 bands overlapped fully even after task
+# prefixes — `more_docs/EmbedQueryResearch.md` §0/§7, `tools/embed_bands.py`). nomic v1.5 uses its own task
+# prefixes (`search_document:` / `search_query:`), applied in `tools._doc_text`/`_query_text`.
+# The index dimensions (`tools.EMBED_DIMENSIONS`) stay 768, so switching needs only a re-embed.
+EMBED_MODEL = "nomic-embed-text"
 
 # Ask for no reasoning. Honoured by qwen3.5:4b; a NO-OP on lfm2.5:8b, which is a
 # reasoning-only model with no switch (Liquid AI: "Can switch off: No"). Kept because

@@ -1,28 +1,44 @@
-# Embed_Debug.md — why vector search misbehaves, and what to do about it
+# EmbedQueryResearch — vector retrieval on a CPU-only box: model, prefixes, settings, findings
 
-**Status:** open investigation, 2026-12-07. Written to hand off to a new thread for
-editing and testing. Every claim below is either *verified against this store* (marked
-**VERIFIED**), *quoted from a primary source* (URL given), or *inference* (marked
-**INFERRED** — measure before trusting).
+**Status:** resolved 2026-12-07. This is the *research record* behind the retrieval layer —
+how we chose the embedding model, the task prefixes and the ingest settings for a **CPU-only
+Windows box (no GPU)**, the human-authored questions we ran an MCP-only agent against, and what
+came back. **`SEARCH.md` is the front door** (schema + tools + the rules); read this when you
+need the *why*, the measurements, or to re-run the calibration.
 
-The store: `store/graph.rl`, 1,465 messages, 985 embedded, 480 skipped by the body
-screen, 39.9 MB. Embedder: `embeddinggemma` (Google EmbeddingGemma, 308M params, 768
-dims) served by local Ollama `0.40.16` on a **CPU-only** Windows box (no GPU in
-`win32_VideoController`, `api/ps` empty).
+**How to read the markers:** *verified against this store* (**VERIFIED**), *quoted from a primary
+source* (URL given), or *inference* (**INFERRED** — measure before trusting).
+
+**The store across the investigation** moved twice: first `embeddinggemma` (1,465 messages, 985
+embedded) then the current Nov-2026 world with **`nomic-embed-text`** (2,446 messages, 1,711
+embedded, 735 screened out, 62 MB). Ollama `0.40.16`, CPU-only.
 
 ---
 
-## 0. The one-paragraph summary
+## 0. Summary — the findings
 
-Our **vector relevance floor of 0.75 is wrong**, and it is made worse by **missing
-embedding prefixes**. EmbeddingGemma's cosine scores live in a compressed band: Google's
-own docs show *completely unrelated* sentences scoring **0.688** and `king` vs `car`
-scoring **0.835**. On our store a genuinely relevant message scored **0.745** (dropped by
-the floor) while noise scored **0.777** (admitted). A fixed cosine cutoff cannot separate
-these. Every authority — Google, Neo4j, OpenSearch, the RRF paper — says do **not** put a
-raw absolute floor on one leg of a rank-fusion. Separately, **neither the message
-embeddings nor the query embeddings apply EmbeddingGemma's required task prefixes**, so the
-scores we are thresholding are already miscalibrated at the source.
+**A single cosine floor is the wrong tool for this model, on this box.** Both embedders pack
+vectors into a narrow cone (anisotropy): Google's own unrelated-sentence example scores **0.688**
+and `king`/`car` **0.835**; on our store a relevant message scored **0.745** (dropped by a 0.75
+floor) while noise scored **0.777** (admitted). **Real and noise bands overlap** — no cutoff
+separates them, at any value, on either model.
+
+**Three things fixed retrieval, in this order (one at a time, measured):**
+
+1. **Task prefixes** — the model is asymmetric; documents and queries must carry *different*
+   prefixes (nomic: `search_document: ` / `search_query: `). Ollama adds neither. Applied in
+   `tools._doc_text`/`_query_text`; the store was re-embedded.
+2. **A better model for a CPU box** — `nomic-embed-text` (768d, 274 MB) replaced
+   `embeddinggemma` (768d, 622 MB). Same dimensions → drop-in re-embed, no index change. Rank-1
+   retrieval precision jumped: `cameras`→Nikon, `kitchen appliances`→KitchenAid, `my car`→Subaru.
+3. **The floor retired, replaced by corroboration** — a vector hit drives a hop only if it is the
+   vector leg's **top-1** or is also word-matched. `VECTOR_FLOOR` is now `0.0` (off).
+
+**The honest remaining limit:** a **semantic-only** topic (the words are absent from the messages)
+returns few hits and one is weak evidence, because even nomic cannot rank a real topical hit above
+same-shaped small-talk on this corpus. The tool docstring now tells the model to treat a single
+semantic hit as uncertain. The real fix is a **cross-encoder reranker** (§6 step 7), not a
+threshold. `tools/embed_bands.py` re-measures the bands; `scripts/reembed.py` re-embeds.
 
 ---
 
@@ -262,23 +278,36 @@ Sources: <https://localaimaster.com/blog/best-ollama-embedding-models>,
 <https://techsy.io/.../run-embedding-models-locally-with-ollama>,
 <https://www.promptquorum.com/prompt-bites/best-embedding-model-local-rag>
 
-**Verdict:** gemma is fine and keeps 768d, but **`nomic-embed-text` is the smarter CPU pick**
-— same 768 dims (so switching needs only a re-embed, no dimension change), ~half the size,
-well-behaved on short texts, documented local-RAG default. **The model is not the bug** —
-prefixes + threshold are. But if we re-embed anyway (we must, for prefixes), nomic is worth a
-head-to-head.
+**Verdict (settled 2026-12-07): `nomic-embed-text` is the pick for this CPU box.** Same 768
+dims as gemma (so switching needs only a re-embed, no dimension change), ~half the size,
+well-behaved on short texts, and a documented local-RAG default. It is now
+`models.EMBED_MODEL`. Retrieval precision is clearly better than gemma's (rank-1 lands on the
+right message: `cameras`→Nikon, `kitchen appliances`→KitchenAid, `my car`→Subaru,
+`databases`→MongoDB). It is **not** a fix for the score-band overlap — that is inherent and is
+why the floor is retired (§6).
 
-**Decision for the next thread:** prefix with gemma first (least churn), measure; optionally
-swap to nomic and re-measure. Do not change model *and* prefix *and* floor in one step — you
-won't know which helped.
+**Non-GPU settings that worked (this box).** These are measured, not defaults, and are what a
+re-baseline should reproduce:
+
+| setting | value | why |
+|---|---|---|
+| embed model | `nomic-embed-text` | 768d drop-in; best CPU precision/size trade |
+| dimensions | 768 (+ `search_document: ` / `search_query: ` prefixes) | matches the index; prefixes fix the cone |
+| embed batch | 128 (halving on HTTP 400) | 256 short bodies pass, long ones 400; halving is cheaper than guessing |
+| body screen | noun + verb (spaCy), fails open | greetings embed to near-identical vectors and crowd results |
+| relevance gate | **none by default** (`VECTOR_FLOOR = 0.0`) + corroboration | bands overlap; a fixed cosine cannot separate |
+| re-embed | `scripts/reembed.py` (wipe `emb`, loop `embed_messages`) | embed only touches `IS NULL`, so a doc-side change needs the wipe |
+| re-measure | `tools/embed_bands.py` | prints top-1 per labelled probe + band summary |
 
 ---
 
-## 8. Agent (MCP) test questions
+## 8. Human-typed test questions for an MCP agent
 
 Purpose: score how an innocent agent (MCP-only, no repo access) picks tools and whether the
-*retrieval* behind its answers is sound. Mix of true positives, subtle negatives, and
-structural hops. **Answers are for grading, not to be given to the agent.**
+*retrieval* behind its answers is sound. Type these as a **human** into an MCP-only agent; mix
+true positives, subtle negatives, and structural hops. **Answers are for grading, not to be
+given to the agent.** To force raw Cypher / `embed_query` / `kb` use (rather than templates), add
+the set-based and structural probes in §8.4.
 
 ### 8.1 True positives (should find real data)
 
@@ -319,24 +348,78 @@ rows on no shared topic) or dropped truth (Canon). Every agent independently dis
 vector leg. **The tool *choice* is sound; the vector *results* are not** — which is the whole
 point of §2–§6.
 
+### 8.4 Structural / set probes — force raw Cypher, embed_query and kb
+
+These deliberately have **no template**; they need a hand-written statement, often a meaning
+search, and the schema must be read with `kb` first. Run on the Nov-2026 world (MCP-only agent):
+
+| # | Question | Forces |
+|---|---|---|
+| S1 | "Who have I talked to about the GoPro Hero, and did Coca-Cola and Boeing Co also come up in the same chats?" | raw Cypher; set-based multi-hop + in-thread presence |
+| S2 | "Which people discuss the most different Places, and which places?" | raw Cypher; `count(DISTINCT)` aggregation |
+| S3 | "Find messages about high-performance running shoes without the word 'shoe'." | **embed_query** + fused SEARCH→hop; semantic-only |
+| S4 | "What is the relationship between Boeing Co and Coca-Cola in my conversations?" | raw Cypher; shared-thread count |
+| S5 | "Which threads contain an Organization AND a Place AND a Product?" | raw Cypher; `labels(e)[0]` set filter no template does |
+| S6 | "Before any of the above: what does the graph schema look like?" | **kb()** → `kb(section="graph-schema")` |
+
+**Result (2026-12-07):** the agent called `kb` first, wrote raw Cypher for all six, and used
+`embed_query` for S3 — semantic recall did find `New Balance 990` with no "shoe" in the bodies.
+Its own verdict: KB essential, raw Cypher clean, and the **flat vector scores (0.77–0.80)** were
+the one weak surface (it could not rank the right product above same-template chatter) — exactly
+the §4 finding reproduced from the agent's side.
+
 ---
 
-## 9. Open items for the next thread
+## 9. Decisions and open items
 
-- [ ] Add prefixes to `_embed_chunk` path (document vs query) — §3.2.
-- [ ] Re-embed all messages; confirm 0 `emb IS NULL` afterward.
-- [ ] Measure score bands before/after prefixes on a labelled set (the §8 questions).
-- [ ] Remove `0.75` floor from templates; widen RRF window; measure.
-- [ ] Optionally A/B `nomic-embed-text` (768) vs `embeddinggemma`.
-- [ ] Add "body node = entity, not Message" to the chat `SYSTEM_PROMPT` (§1).
-- [ ] Update `SEARCH.md` §4 / §7 with the measured numbers and the prefix rule.
-- [ ] Re-run the §8 questions through innocent MCP agents and grade.
+**Decided (do not re-litigate without a measurement):**
 
-**Do not** change model + prefixes + floor simultaneously — one at a time, measure each.
+- **Model:** `nomic-embed-text` (768d). — §7
+- **Prefixes:** document/query split, `search_document: ` / `search_query: `. — §3.2
+- **Gate:** no absolute floor (`VECTOR_FLOOR = 0.0`); corroboration on the union templates, RRF
+  on `messages_topic_h`. — §4
+- **One at a time:** never change model + prefix + floor in one step — you won't know which
+  helped.
+
+**Still open:**
+
+- [ ] Add "body node = entity, not Message" to the chat `SYSTEM_PROMPT` (§1). *Open.*
+- [ ] A **cross-encoder reranker** (§6 step 7): rescore the top ~20 fused hits, then a threshold
+  works. The only fix for semantic-only precision; a threshold is not.
+- [ ] Entity-extraction noise pollutes aggregates ("Reply WIN", "Call PHONE-1" typed as
+  Organizations; a person typed as a Place). Seen by the MCP agent — a separate extraction issue.
+- [ ] Re-run §8 + §8.4 through a fresh MCP agent after any further change, and grade.
+
+**Accepted trade-off.** No template-side gate makes a semantic-only true negative return 0
+without emptying true positives — measured: every query, real or noise, returns 1 person at
+rank 1, 3 at rank 3, 5 at rank 5 (identical shape). So a semantic topic returns few hits and one
+is weak evidence; the tool docstring tells the model to treat a single hit as uncertain.
 
 ---
 
-## 10. Changelog / what changed in this session (2026-12-07)
+## 10. Changelog (2026-12-07)
+
+**Second session (implementation): prefixes → nomic → corroboration.**
+
+- **Prefixes + nomic swap.** `models.EMBED_MODEL` → `nomic-embed-text` (768d, drop-in).
+  `tools.EMBED_DOC_PREFIX`/`EMBED_QUERY_PREFIX` + `_doc_text()`/`_query_text()`; every vector
+  writer/reader routes through them. `scripts/reembed.py` (new) nulls + re-embeds.
+  `tools/embed_bands.py` (new) measures the bands.
+- **Floor retired.** `templates.VECTOR_FLOOR` 0.75 → **0.0**. The union templates
+  (`who_topic_h`, `entity_topic_h`, `silent_people`, `bridged_threads_h`) gained a
+  **corroboration** gate; `messages_topic_h` keeps RRF. Tests: `test_every_hybrid_vector_leg_
+  is_gated` reworded, `test_union_templates_corroborate_the_vector_leg` and
+  `test_union_templates_run_against_a_vectorised_store` added (execute against a vectorised
+  fixture). `query._shape` guarded against a non-list `platforms` (int `len()` crash).
+- **Measured on the new world (Nov-2026, 1711 embedded).** Nomic REAL 0.796–0.819 vs NOISE
+  0.763–0.819 — overlapping, so no floor; rank shape identical for real and noise, so no rank
+  cutoff either. Retrieval precision is correct (cameras→Nikon, kitchen→KitchenAid,
+  car→Subaru, databases→MongoDB). **A semantic-only topic returns few hits and one is weak** —
+  the tool docstring says so; the real fix is a cross-encoder (not done).
+- **Docs.** `SEARCH.md` §4/§7 rewritten (floor retired, corroboration, nomic, bands); this §9
+  updated.
+
+**First session — the diagnosis.**
 
 Edits already applied in this working tree before this doc was written:
 

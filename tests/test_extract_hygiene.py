@@ -112,6 +112,22 @@ def test_a_scrub_alias_never_becomes_an_entity():
         assert "EMAIL" not in m.text.upper()
 
 
+def test_a_span_containing_a_scrub_alias_never_becomes_an_entity():
+    """**Measured 2026-12-07: `organization:call phone-1`.** The span was the two tokens
+    `Call PHONE-1` (voicemail boilerplate), so a `fullmatch` on `PHONE-1` missed it. Any
+    span that *contains* an alias is redacted text plus abutting words, never a real name.
+    A real name in the same line is still extracted."""
+    mentions = extract.extract([
+        ("k1", "sms", "You have 1 unread voicemail. Call PHONE-1 to listen."),
+        ("k2", "sms", "someone from Acme Corp is joining the standup."),
+    ])
+    texts = [m.text for m in mentions]
+    for text in texts:
+        assert "PHONE" not in text.upper(), text
+    # The unrelated real organization in the second message survives.
+    assert any("Acme" in t for t in texts)
+
+
 # ------------------------------------------------------------------ structure, not vocabulary
 
 def test_a_bullet_marker_is_not_part_of_the_name():

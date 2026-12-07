@@ -115,6 +115,13 @@ def run_cypher_template(
     **Choosing among the person templates.** `find_person` looks them up; `threads_with_person`
     gives their conversations; `messages_with_person` their recent messages; `person_entities`
     what they discuss; `messages_between` adds a date range.
+
+    **Read a single result from a semantic topic as uncertain.** Words and meaning are both used,
+    but a topic that has **no exact word** in the messages (e.g. "cameras" when people only say
+    "Nikon" / "Fujifilm") is matched by meaning alone, and meaning cannot fully separate a real
+    topic from unrelated small-talk. So a word-matched topic returning many people is reliable;
+    a semantic-only topic returning **one** person is weak evidence — say so, or widen the topic,
+    rather than presenting it as certain.
     """
     found = tpl.TEMPLATE_BY_ID.get(template)
     if found is None:
@@ -188,10 +195,12 @@ def run_cypher_template(
         embed_text = bound.get(text_slot, "") if text_slot else bound.get("query", "")
         bound["vec"] = _embed_query(embed_text)
 
-    # **`$floor`: the vector-relevance gate (`templates.VECTOR_FLOOR`).** A `SEARCH` returns a
-    # score with no relevance floor, so an ungated vector leg feeds the hop junk seeds. The
-    # runner binds the tuned 0.75; the template's own `WHERE s >= $floor` applies it. A caller
-    # that passed `floor` explicitly wins, so the gate is tunable per query without editing code.
+    # **`$floor`: the vector-relevance gate (`templates.VECTOR_FLOOR`, now 0.0).** A `SEARCH`
+    # returns a score with no relevance floor, so the template's `WHERE s >= $floor` is the only
+    # place a cutoff can live. The default is **0.0 — no gate** (measured 2026-12-07: the two
+    # score bands overlap, so an absolute floor drops real hits and admits noise; purity comes
+    # from the RRF/window, not a cosine cutoff — `more_docs/EmbedQueryResearch.md` §0/§4). A caller that passed
+    # `floor` explicitly wins, which is how a deliberate abstain path opts back in.
     if "$floor" in found["cypher"]:
         try:
             bound["floor"] = float(supplied.get("floor", tpl.VECTOR_FLOOR))
@@ -316,6 +325,11 @@ def _project_template_row(row: dict[str, Any]) -> dict[str, Any]:
     # first-by-date trap the `platforms` list exists to fix.
     if "platform" not in out or not out.get("platform"):
         platforms = row.get("platforms") or []
+        # **A template may select a scalar where a list is expected.** `platforms` is a list on a
+        # real Correspondent, but a shape can hand back a single string or a count; `len()` on an
+        # int is the `TypeError` this guard removes. A non-list is treated as one platform.
+        if not isinstance(platforms, (list, tuple)):
+            platforms = [platforms] if platforms else []
         out["platform"] = platforms[0] if len(platforms) == 1 else ""
         if len(platforms) > 1:
             out["platform_count"] = len(platforms)
@@ -644,7 +658,7 @@ def _embed_query(text: str) -> list[float]:
             "hybrid search needs message vectors and this store has none — run embeds in "
             "the Ingest modal, then try again. `search_body` finds exact words without them."
         )
-    return tools_module._embed([text or " "])[0]
+    return tools_module._embed([tools_module._query_text(text or " ")])[0]
 
 
 def _coerce(slot: str, kind: str, value: Any) -> Any:

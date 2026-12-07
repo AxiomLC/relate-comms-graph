@@ -36,8 +36,9 @@ _SCHEMA = (
     # measured at 63 ms for 910 messages, i.e. linear and growing with the store.
     "CREATE INDEX msg_ts IF NOT EXISTS FOR (m:Message) ON (m.ts_utc)",
     # Semantic search. VERIFIED on 1.0.1: the index stays live on later CREATE and on
-    # SET, so a re-embed needs no rebuild. 768 is `embeddinggemma`'s dimension — read
-    # from the model, not guessed. A node with no `emb` is simply absent from results.
+    # SET, so a re-embed needs no rebuild. 768 is nomic-embed-text's dimension (it was also
+    # embeddinggemma's, so the model swap needed no dimension change) — read from the model,
+    # not guessed. A node with no `emb` is simply absent from results.
     "CREATE VECTOR INDEX msg_emb IF NOT EXISTS FOR (m:Message) ON m.emb "
     "OPTIONS {indexConfig: {`vector.dimensions`: 768, "
     "`vector.similarity_function`: 'cosine'}}",
@@ -948,6 +949,21 @@ def _write_one_kind(
 
     label = _ENTITY_WRITE_KINDS[kind]
 
+    # **A person's name is not a place.** Measured 2026-12-07: `I'll look at Jackie Jones
+    # tonight.` — spaCy reads "at <Name>" as a `FAC` (facility), so a person who is a
+    # `Correspondent` was also minted as `place:jackie jones`. The tell is corpus-independent:
+    # if the entity's canonical name is already the name of the other party in a conversation,
+    # it is a person, not a place. Correspondents are written before entities (`ingest.py`),
+    # so the set is available here. Scoped to `place` — an organisation or product sharing a
+    # name with a person is a different decision and is left alone.
+    person_names: set[str] = set()
+    if kind == "place":
+        for row in conn.cursor().execute(
+            "MATCH (c:Correspondent) RETURN c.display_name AS name").fetchall():
+            record = canonical(row["name"] or "", kind="person")
+            if record.key:
+                person_names.add(record.key)
+
     # task (key, platform) -> the facts a single `MERGE` row needs.
     facts: dict[tuple[str, str], dict[str, Any]] = {}
     mention_rows: list[dict[str, Any]] = []
@@ -961,6 +977,10 @@ def _write_one_kind(
         platform = mention.platform or ""
         record = canonical(mention.text, kind=kind)
         if not record.key:
+            continue
+        # A place whose name is a known Correspondent is a person misread as a place
+        # (see the `person_names` note above). Drop it rather than mint a duplicate node.
+        if kind == "place" and record.key in person_names:
             continue
         key = f"{kind}:{record.key}"
         seen_messages[key].add(mention.message_key)

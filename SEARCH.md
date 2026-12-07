@@ -57,17 +57,22 @@ guessed key returns 0 rows and raises nothing — indistinguishable from missing
 
 ## 2. The tool registry — one surface, three ways in
 
-**23 tools**, defined once in `relate_comms/tools.py` and reached from the UI, the chat, and
+**18 tools**, defined once in `relate_comms/tools.py` and reached from the UI, the chat, and
 MCP. Each carries an access level, and the surface enforces it.
 
 | access | tools |
 |---|---|
-| read | `search_fulltext`, `search_vector`, `search_messages`, `run_cypher`, `run_cypher_template`, `thread_arc`, `message_view`, `graph_slice`, `types_present`, `evidence_counts`, `kb`, `embed_status`, `embed_query`, `screen_body`, `job_list`, `job_status` |
+| read | `search_fulltext`, `search_vector`, `viewer_node`, `run_cypher`, `run_cypher_template`, `graph_slice`, `kb`, `embed_status`, `embed_query`, `job_list`, `job_status` |
 | write | the above + `ingest`, `preview_ingest`, `verify_ingest`, `embed_messages`, `embed_profiles` |
 | destructive | the above + `truncate_store`, `prune_spool`, `delete_spool`, `flush_embeddings` |
 
 The chat exposes four of them: `kb`, `search_vector`, `search_fulltext`, `run_cypher_template`.
 MCP exposes the read set under a **read key** and everything under a **write key**.
+
+**Internal functions, not tools** (2026-12-07): `thread_arc`, `message_view` (the UI routes
+call these; agents use `viewer_node`), `screen_body` (the embed gate), `types_present`,
+`evidence_counts` (UI panels + the KB). `search_messages` (the legacy substring scan) was
+deleted — `search_fulltext` ranks and finds nodes, it does not.
 
 ### The four searches, one result shape
 
@@ -88,8 +93,11 @@ Every producer returns the **same two-section shape** — this is settled and lo
 |---|---|
 | `search_fulltext` | an exact word or phrase known to be in a body — BM25 |
 | `search_vector` | meaning, when the words are unknown — nearest messages |
-| `search_messages` | a raw substring scan (agent/MCP helper, newest first) |
 | `run_cypher_template` | a structural question — the model picks a **template**, never writes Cypher |
+| `viewer_node` | open one `key` in the Viewer — a Thread (its messages), a Message (full body), or an entity. The one "show me that" tool; replaces `thread_arc`/`message_view` on the agent surface. |
+
+`search_messages` (a substring scan) was **deleted 2026-12-07** — `search_fulltext` ranks and
+finds nodes, it never did.
 
 ### Node-name precision
 
@@ -144,33 +152,33 @@ Returns message rows, each carrying its `thread_key` (the Viewer opens the chat 
 
 ## 4. The vector relevance gate — why hybrid search is trustworthy
 
-**A vector `SEARCH` always fills its `LIMIT` and returns a score with no relevance floor.**
-Without a gate, a nonsense topic still yields ten "nearest" messages and every hybrid expands
-junk seeds. Neo4j's own hybrid guidance is the same shape: *gated vector seeds → Cypher
-traversal* — `queryNodes` without `WHERE score >= floor` "expand[s] subgraphs from irrelevant
-seed nodes."
+**The rule: no absolute score floor. A vector hit drives a hop only if it is the vector leg's
+top-1 or is also word-matched (corroboration).**
 
-**`VECTOR_FLOOR = 0.75`**, tuned on this store. Top-1 score per topic, measured 2026-12-03:
+A vector `SEARCH` always fills its `LIMIT` and returns a score with no relevance floor. The
+obvious gate — `WHERE score >= 0.75` — **does not work**: both embedders pack scores into a
+narrow band, so real and noise overlap and no cutoff separates them (measured; a noise topic
+outscored a real one). Retired `VECTOR_FLOOR` to `0.0`; the union templates
+(`who_topic_h`, `entity_topic_h`, `silent_people`, `bridged_threads_h`) keep a message only if:
 
-| set | range |
-|---|---|
-| real topics | 0.7487 – 0.9097 (`invoice payment` 0.835, `baseball` 0.910) |
-| noise topics | 0.6980 – 0.7545 (`medieval castles` 0.698, `xyzzy` 0.755) |
+```
+WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1)
+```
 
-0.75 keeps 10/10 real and drops 8/10 noise. The gate applies to the **vector** branch only — a
-BM25 score is not comparable to a cosine. **Corpus-tuned, not universal**: a different embedder
-needs its own measurement.
+`messages_topic_h` keeps true RRF (`sum(1.0/(60+rank))`), which already down-weights a weak
+vector-only row. `floor` remains an **explicit abstain hook** (default `0.0` = off).
 
-**STALE AS OF 2026-12-07 — the floor now leaks.** Re-measured on the current store: `medieval
-castles` still sits at 0.698 (dropped), but `xyzzy` scores **0.7833**, *above* the 0.75 floor, so
-it is no longer gated. The store was re-ingested since the table above, and the noise band has
-moved up to overlap the real band. **Treat 0.75 as provisional:** re-measure the noise set before
-trusting the gate, and prefer deciding by score in `run_cypher` results rather than assuming a
-sub-0.75-only answer. Do not raise the floor blindly — the real band's low end is ~0.749, so a
-higher cutoff starts dropping real topics too.
+**Consequence:** a word-matched topic is reliable; a semantic-only topic (the words are absent
+from the messages) returns few hits and one is weak evidence — the tool tells the model so.
 
-Verified: `who_topic_h("sourdough baking")` returned 10 junk rows before the gate and **0**
-after; `bridged_threads_h(Detroit, "contract review")` bridges two real threads.
+**Model + prefixes:** `nomic-embed-text` (768d), with the model's own task prefixes
+(`search_document: ` / `search_query: `) applied in `tools._doc_text`/`_query_text`.
+
+> **Why, and the measurements:** the full investigation — model choice, prefixes, non-GPU
+> settings, the agent test questions and the band numbers — lives in
+> [`more_docs/EmbedQueryResearch.md`](more_docs/EmbedQueryResearch.md). Re-measure with
+> `tools/embed_bands.py`; re-embed with `scripts/reembed.py`. This section is the *rule*; that
+> file is the *evidence*.
 
 ---
 
@@ -284,43 +292,17 @@ RETURN m.key AS key, m.body AS body, legs, rrf
 
 ---
 
-## 7. Verification status — 2026-12-07
+## 7. Verification status
 
-Recorded from `Cypher-hybrid-bug.md`, which was written before `embed_query` existed. **All six
-claims were exercised through the MCP read set against `store/graph.rl` (1,465 messages, 985
-embedded) on 2026-12-07.** Outcomes below; the three that needed doc wording changes are fixed
-in §6.
+**All claims in §6 were exercised through the MCP read set against `store/graph.rl`.** The
+outcomes — what held, what was overstated, and the `VECTOR_FLOOR` retirement — are recorded with
+the measurements in [`more_docs/EmbedQueryResearch.md`](more_docs/EmbedQueryResearch.md) §8/§9.
+The two rules worth remembering here because they bite silently:
 
-**Verified — correct as documented, no action**
+- A fulltext `SEARCH` **requires** `LIMIT` inside its parens; without it the statement is a parse
+  error (rule 2).
+- A bare `WHERE m.body CONTAINS 'x'` **after** a vector `SEARCH` is a plain post-filter (returns
+  rows); a predicate **inside** `SEARCH` is narrower and must be a range/equality (rule 6).
 
-| # | claim | result |
-|---|---|---|
-| — | `embed_query` produces the `$v` | ✅ exists, bound on the MCP read set and in the registry |
-| 2 | a dead fulltext leg gives **no signal** | ✅ skeleton with `FOR 'xyzzybogus'` returned 5 rows, `legs: ["meaning"]`, **no** note |
-| 4 | a wrong-length vector **fails the statement** | ✅ a 3-long `$vec` raised `VectorIndexDimensionalityMismatch` (query side) |
-| 6 | vector ties resolve to the **lower element id** | ✅ tie blocks are contiguous and stable (score desc, then id asc) |
-
-**Verified — but the doc overstated or understated it (fixed in §6)**
-
-| # | claim | result |
-|---|---|---|
-| 1 | `clothing` / `europe travel trip` → 0 rows | ⚠️ **half:** `clothing` → 0, but `europe travel trip` → **1** (terms OR'd; `trip` matched). Rule 11 reworded. |
-| 3 | `VECTOR_FLOOR = 0.75` drops noise | ⚠️ **leaks:** `xyzzy` scores **0.7833**, above the floor. §4 marked provisional. Re-measure before tuning. |
-| 5 | `WrongPropertyForVectorSearchFilter` on `WHERE m.body` | ❌ **wrong error and wrong place:** a bare `WHERE m.body` *after* the search just post-filters; a predicate *inside* `SEARCH` raises **`InvalidSearchFilterPredicate`** (needs `= / >= / <=`, not `CONTAINS`). Rule 6 corrected. |
-
-A seventh, undocumented trap found the same day is now rule 2: a fulltext `SEARCH` **requires**
-`LIMIT` inside its parens; without it the statement is a parse error.
-
-**Still genuinely open — a measurement, not a bug**
-
-- The §4 floor needs re-measuring on the current store (§7 item 3). Until then treat 0.75 as
-  provisional and read scores rather than trusting the gate.
-
-**Questions the bug doc raised that are decisions, not bugs**
-
-- Should `search_hybrid(query, top_k)` exist as a single tool, instead of making every caller
-  assemble `embed_query` + a fused statement? The `hybrid_*` templates already cover the six
-  known shapes; a general tool would cover the shapes nobody has asked for yet.
-- The tool descriptions should name `embed_query` where they say a vector leg needs a
-  pre-embedded `$vector`. Done in `embed_query`'s own docstring on 2026-12-07; the fused/skeleton
-  guidance in §6 now points at the tool explicitly.
+**Open, tracked in the research doc:** a semantic-only topic returns weak evidence — the real
+fix is a cross-encoder reranker, not a threshold.

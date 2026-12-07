@@ -39,26 +39,31 @@ TOP_N = 10
 # The platforms a `platforms` list can contain. Lower-case, as the store writes them.
 PLATFORMS = ("email", "linkedin", "messenger", "sms", "telegram", "whatsapp")
 
-# **The vector-relevance gate — 0.75, tuned on THIS store 2026-12-03.**
+# **The vector-relevance gate — off by default. The 0.75 value (2026-12-03) is RETIRED (2026-12-07).**
 #
-# A vector `SEARCH` always fills its `LIMIT` and returns a score with no relevance floor, so
-# without a gate a nonsense topic still yields ten "nearest" messages and every hybrid template
-# expands a subgraph from junk seeds (the failure the Neo4j docs warn about: `WHERE score > floor`
-# is what stops `queryNodes` returning top-k regardless of quality).
+# A vector `SEARCH` always fills its `LIMIT` with a score and no relevance floor. The
+# 2026-12-03 fix put a `WHERE s >= 0.75` on every vector leg to stop junk seeds reaching the
+# hop. **Measured 2026-12-07 (`more_docs/EmbedQueryResearch.md` §0, `tools/embed_bands.py`), the gate fails:**
 #
-# Measured on the live store, top-1 score per topic:
-#   real topics  0.7487 – 0.9097  (api key 0.749, database company 0.751, baseball 0.910)
-#   noise topics 0.6980 – 0.7545  (medieval castles 0.698, origami 0.712, xyzzy 0.755)
+#   after task prefixes:  real topics top-1 0.658 – 0.736
+#                         noise topics top-1 0.593 – 0.711
 #
-# The two bands overlap only at the very edge, so **0.75 keeps 10/10 real and drops 8/10
-# noise**. A higher cut (0.755) would drop the two noise stragglers but also real topics
-# (`database company` 0.751, `api key` 0.749), which is the worse trade — losing a real answer
-# looks like missing data, while one surviving noise row is visible.
+# The two bands OVERLAP. A single real hit (`databases and companies` 0.658) sits below two
+# noise probes (`shipping delays` 0.711, `coffee` 0.684), and the `cameras` CANON answer
+# (the §8 A7 regression case) scores 0.693 — below 0.75, so the old floor dropped the very
+# thing it was meant to keep. **No single cosine cutoff separates EmbeddingGemma's
+# anisotropic output**; Google's own unrelated-sentence example scores 0.688, and
+# `king`/`car` 0.835.
 #
-# **Corpus-tuned, not universal.** This floor is valid for `embeddinggemma` on this graph; a
-# different embedder or store needs its own measurement. Both loops bind `$floor`, so a caller
-# can still override it per query.
-VECTOR_FLOOR = 0.75
+# So the floor is **0.0 by default** — the vector leg is ungated, and relevance comes from
+# fusion/rank, not an absolute score. This is Neo4j's and OpenSearch's explicit guidance
+# (`more_docs/EmbedQueryResearch.md` §5): never put a `min_score` on a leg feeding a rank fusion; the candidate
+# window (`$window` = 10 x limit) is the gate, ranked by RRF. A caller may still pass `floor`
+# explicitly for a deliberate abstain path — that value, not a guess, is the only cutoff used.
+#
+# **Corpus-tuned, not universal.** A different embedder or store needs its own measurement;
+# both loops bind `$floor`, so a caller can still override it per query.
+VECTOR_FLOOR = 0.0
 
 # `platforms` (a list) vs `platform` (one string, first by date). Verified on the live store:
 # filtering Products by the *string* found 18, by the *list* found 21. Three entities are
@@ -133,16 +138,26 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
         #
         # `$window` is wider than `$limit`: the question is about people, and the top ten
         # near-matches are usually one conversation.
+        #
+        # **The vector leg is corroborated, not floor-gated (`more_docs/EmbedQueryResearch.md` §0/§4).** Measured
+        # 2026-12-07 on nomic: vector ranks 2..N are noise even when rank-1 is right, and no
+        # absolute cosine separates real from noise (bands overlap). So a vector hit drives the
+        # hop only if it is the vector leg's **top-1**, OR it also appears in the fulltext leg
+        # (corroboration). Each branch tags its `leg` and its `rank`; the outer `WHERE` keeps
+        # `words` always, and `meaning` only at rank 1. A word-covered message survives through
+        # the words branch regardless of its vector rank — that is the corroboration.
         "cypher": (
             "CALL () { "
             "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
             "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 1 AS hit "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'words' AS leg, i + 1 AS rank "
             "  UNION ALL "
             "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
-            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 1 AS hit "
+            "  SCORE AS s WHERE s >= $floor WITH m, s ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'meaning' AS leg, i + 1 AS rank "
             "} "
+            "WITH m, collect(leg) AS legs, min(rank) AS best_rank "
+            "WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1) "
             "WITH DISTINCT m "
             "WHERE ($from = '' OR m.ts_utc >= $from) "
             "  AND ($to = '' OR m.ts_utc < $to) "
@@ -164,16 +179,20 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
         # one correspondent and the dates narrow the window, but both are optional — a bare
         # `topic` answers "what do I talk about most". `person` is a *filter*, not an identity,
         # so an empty value means "anyone" rather than a refusal.
+        # **Corroborated vector leg, as in `who_topic_h`** (`more_docs/EmbedQueryResearch.md` §0/§4): a vector hit
+        # drives the entity hop only if it is the vector leg's top-1 or is also word-matched.
         "cypher": (
             "CALL () { "
             "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
             "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'words' AS leg, i + 1 AS rank "
             "  UNION ALL "
             "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
-            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  SCORE AS s WHERE s >= $floor WITH m, s ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'meaning' AS leg, i + 1 AS rank "
             "} "
+            "WITH m, collect(leg) AS legs, min(rank) AS best_rank "
+            "WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1) "
             "WITH DISTINCT m "
             "WHERE ($from = '' OR m.ts_utc >= $from) "
             "  AND ($to = '' OR m.ts_utc < $to) "
@@ -262,16 +281,23 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
         # **Covers 4c, and the combo-6 demo.** Kept whole from `drifted_contacts`: two time
         # windows compared over one fused message set. `since` is required here because the
         # question *is* the boundary — a drift answer with no boundary has no meaning.
+        #
+        # **Corroborated vector leg, as in `who_topic_h`.** This template is the A7 regression
+        # case ("not talked to about cameras in 3 months" -> Charlotte Shields): it must keep
+        # the semantic Canon hit (vector top-1) while dropping the noise the 200-deep window used
+        # to carry in. Same rule: words always, meaning only at rank 1.
         "cypher": (
             "CALL () { "
             "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
             "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'words' AS leg, i + 1 AS rank "
             "  UNION ALL "
             "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
-            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  SCORE AS s WHERE s >= $floor WITH m, s ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'meaning' AS leg, i + 1 AS rank "
             "} "
+            "WITH m, collect(leg) AS legs, min(rank) AS best_rank "
+            "WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1) "
             "WITH DISTINCT m "
             "MATCH (m)-[:IN]->(:Thread)-[:WITH]->(c:Correspondent) "
             "WITH c, "
@@ -350,12 +376,14 @@ TEMPLATES: tuple[dict[str, Any], ...] = (
             "CALL () { "
             "  MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX msg_body FOR $topic LIMIT $window) "
             "  SCORE AS s WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'words' AS leg, i + 1 AS rank "
             "  UNION ALL "
             "  MATCH (m:Message) SEARCH m IN (VECTOR INDEX msg_emb FOR $vec LIMIT $window) "
-            "  SCORE AS s WHERE s >= $floor WITH m ORDER BY s DESC WITH collect(m) AS ms "
-            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m "
+            "  SCORE AS s WHERE s >= $floor WITH m, s ORDER BY s DESC WITH collect(m) AS ms "
+            "  UNWIND range(0, size(ms)-1) AS i RETURN ms[i] AS m, 'meaning' AS leg, i + 1 AS rank "
             "} "
+            "WITH m, collect(leg) AS legs, min(rank) AS best_rank "
+            "WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1) "
             "WITH DISTINCT m "
             "MATCH (m)-[:IN]->(t:Thread) "
             # 2. The named-thing leg — a literal name, no vector. Keep only messages whose

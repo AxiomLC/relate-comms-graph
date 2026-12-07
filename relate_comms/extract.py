@@ -1291,7 +1291,13 @@ def _mentions_from_doc(doc, key: str, platform: str, body: str, *,
         # the alias. Measured: `EMAIL-1`, `EMAIL-9` and `Marko Srsan <EMAIL-9>` all
         # became Organizations, and `EMAIL-1` became a Place. The alias is the redaction,
         # so there is nothing behind it to classify.
-        if _SCRUB_ALIAS.fullmatch(ent.text.strip()):
+        #
+        # **`search`, not `fullmatch`: the alias can be *contained*.** Measured 2026-12-07:
+        # `You have 1 unread voicemail. Call PHONE-1 to listen.` minted
+        # `organization:call phone-1` — the span is the two tokens `Call PHONE-1`, so a
+        # `fullmatch` on `PHONE-1` missed it. Any span that *contains* an alias is a fragment
+        # of redacted text plus whatever words abutted it, never a real name.
+        if _SCRUB_ALIAS.search(ent.text):
             continue
         # **A span the grammar rules out is not a name**, whatever label the model gave it.
         # See `_is_not_a_name` — this is the corpus-independent half of the junk filter, so

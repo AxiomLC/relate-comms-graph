@@ -650,3 +650,21 @@ def test_the_flag_on_path_writes_a_product_node(store):
     edges = tools.run_cypher(
         "MATCH (m:Message)-[:MENTIONS]->(p:Product) RETURN m.key AS m")["rows"]
     assert len(edges) == 1, "the edge hangs off the message, not the thread"
+
+
+def test_a_persons_name_is_not_minted_as_a_place(store):
+    """**Measured 2026-12-07: `place:jackie jones`.** spaCy reads `I'll look at Jackie Jones
+    tonight.` as `<Name> FAC` — "at <Name>" is a facility frame — so a person who is a
+    Correspondent was also written as a Place. The guard in `_write_one_kind`: a place whose
+    canonical name is an existing Correspondent's name is a person, dropped. The Correspondent
+    must survive; only the duplicate Place goes."""
+    chat = _chat("sms", "s1", ("Timothy Finley", "Jackie Jones"))
+    message = _message(chat, 1, "Timothy Finley", "I'll look at Jackie Jones tonight.")
+    _write(store, [chat], [message])
+
+    places = tools.run_cypher(
+        "MATCH (p:Place) WHERE toLower(p.display_name) CONTAINS 'jackie' RETURN p.key AS k")["rows"]
+    assert places == [], f"a person's name was written as a Place: {places}"
+    people = tools.run_cypher(
+        "MATCH (c:Correspondent) WHERE toLower(c.display_name) CONTAINS 'jackie' RETURN c.key AS k")["rows"]
+    assert people, "the Correspondent must survive — only the duplicate Place is dropped"

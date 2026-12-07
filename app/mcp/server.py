@@ -50,8 +50,7 @@ from . import config
 # does not. `ingest` is here but shimmed (see `_ingest`); `email` is refused.
 _READ_TOOLS = (
     "graph_slice",
-    "thread_arc",
-    "search_messages",
+    "viewer_node",
     "search_fulltext",
     "search_vector",
     # **The `$v` factory** — words in, the query vector out, so an agent can bind `$v`
@@ -59,10 +58,6 @@ _READ_TOOLS = (
     # the local embed model and returns numbers, touching no store state.
     "embed_query",
     "embed_status",
-    "screen_body",
-    "message_view",
-    "types_present",
-    "evidence_counts",
     "kb",
     "preview_ingest",
     "verify_ingest",

@@ -73,9 +73,9 @@ def test_confirm_stays_visible(profile):
 
 def test_a_read_tool_keeps_its_own_arguments(profile):
     built = server.build("read")
-    schema = _tools(built)["thread_arc"].parameters
-    assert "thread_key" in schema["properties"]
-    assert schema["required"] == ["thread_key"]
+    schema = _tools(built)["viewer_node"].parameters
+    assert "key" in schema["properties"]
+    assert schema["required"] == ["key"]
 
 
 # ------------------------------------------------------------------ ingest guard
@@ -144,7 +144,7 @@ def test_a_read_level_binding_never_grants_write(profile, fake_write_tool):
 
 def test_a_tool_without_write_enabled_is_not_passed_one(profile):
     """A READ tool has no such parameter; passing one is a TypeError."""
-    bound = server._bind("evidence_counts", "write")
+    bound = server._bind("embed_status", "write")
     assert "write_enabled" not in inspect.signature(bound).parameters
 
 
@@ -190,11 +190,13 @@ def test_the_documented_tool_counts_match_the_registry():
     read = len(mcp_server._READ_TOOLS)
     write = len(mcp_server._WRITE_TOOLS)
 
-    # 2026-12-04: +1 read for `embed_query` — the `$v` factory for hand-written hybrid
-    # Cypher (`Cypher-hybrid-bug.md`), registered and allowlisted the same day.
-    assert read == 19, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
+    # 2026-12-07: the tool surface was pruned — `search_messages` deleted; `thread_arc`,
+    # `message_view`, `screen_body`, `types_present`, `evidence_counts` unregistered (kept as
+    # internal functions); `viewer_node` added as the one agent "open a node" tool. Registry
+    # is 18 (23 - 6 removed + 1 viewer_node).
+    assert read == 14, f"read_key grants {read}; update README.md, SCHEMA.md, TECHREADME.md"
     assert write == 7, f"write tools = {write}"
-    assert read + write == 26, "write_key grant; update the three docs"
-    assert len(tools.REGISTRY) == 23, (
-        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 23"
+    assert read + write == 21, "write_key grant; update the three docs"
+    assert len(tools.REGISTRY) == 18, (
+        f"registry holds {len(tools.REGISTRY)} tools; README/SCHEMA/TECHREADME say 18"
     )

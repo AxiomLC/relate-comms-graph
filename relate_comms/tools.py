@@ -29,12 +29,16 @@ other than ToolError, so a model gets a readable failure instead of a traceback.
 a model may set for itself. `confirm` is *not* excluded: a model is expected to
 pass it deliberately for `prune_spool`, and the docstring says so.
 
-WHAT IS IMPLEMENTED (2026-11-15)
+WHAT IS IMPLEMENTED (2026-12-07)
 --------------------------------
-READ   graph_slice, thread_arc, search_messages, message_view,
-       types_present, evidence_counts, kb, run_cypher
-WRITE  ingest, verify_ingest
-DESTR. prune_spool
+READ   graph_slice, viewer_node, search_fulltext, search_vector,
+       embed_query, embed_status, kb, run_cypher, run_cypher_template
+WRITE  ingest, verify_ingest, embed_messages, embed_profiles
+DESTR. prune_spool, delete_spool, truncate_store, flush_embeddings
+
+INTERNAL (functions, NOT tools): thread_arc, message_view (the UI routes call these;
+agents use viewer_node), screen_body (the embed gate), types_present, evidence_counts
+(UI panels + the KB).
 
 NOT IMPLEMENTED, AND DELIBERATELY NOT REGISTERED
 ------------------------------------------------
@@ -1007,85 +1011,6 @@ def _attachments_for(
     return grouped
 
 
-def search_messages(
-    query: str,
-    *,
-    limit: int = 20,
-    platform: str | None = None,
-    thread_key: str | None = None,
-) -> dict[str, Any]:
-    """Case-insensitive substring search over message bodies, newest first.
-
-    This is a substring scan, not a relevance ranking — `mode` says so. Results
-    are ordered by `ts_utc DESC`, so a common word returns the most recent hits
-    rather than the best ones.
-
-    `platform` and `thread_key` narrow the search; both are explicit arguments.
-    The active **source filter** also applies, so a search can only return what the
-    canvas is drawing — that is the point of the Utilities sub-modal (Canvas → Utility).
-    """
-    if not query or not str(query).strip():
-        raise ToolError("query is required")
-    needle = str(query).strip()
-    limit = _clamp(limit, 1, 200)
-
-    clauses = ["toLower(m.body) CONTAINS toLower($q)"]
-    params: dict[str, Any] = {"q": needle, "n": limit + 1}
-    if platform and str(platform).strip():
-        clauses.append("m.platform = $platform")
-        params["platform"] = str(platform).strip()
-    if thread_key and str(thread_key).strip():
-        clauses.append("m.chat_id = $chat_id")
-        params["chat_id"] = _chat_id_from_thread_key(str(thread_key).strip())
-    platform_clause = _platform_clause("m", params)
-    if platform_clause:
-        clauses.append(platform_clause)
-
-    with _session() as conn:
-        rows = _fetch(
-            conn,
-            "MATCH (m:Message) "
-            f"WHERE {' AND '.join(clauses)} "
-            "RETURN m.key AS key, m.ts_utc AS ts_utc, m.platform AS platform, "
-            "       m.chat_id AS chat_id, m.sender_name AS sender_name, "
-            "       m.is_self AS is_self, m.body AS body "
-            "ORDER BY m.ts_utc DESC "
-            "LIMIT $n",
-            params,
-        )
-
-    truncated = len(rows) > limit
-    rows = rows[:limit]
-    hits = [
-        {
-            "key": row["key"],
-            "ts_utc": row["ts_utc"],
-            "platform": row["platform"],
-            "thread_key": f"{row['platform']}:{row['chat_id']}",
-            "sender_name": row["sender_name"],
-            "is_self": row["is_self"],
-            "snippet": _snippet(row["body"] or "", needle),
-        }
-        for row in rows
-    ]
-    return {
-        "query": needle,
-        "mode": "substring",
-        "hits": hits,
-        "count": len(hits),
-        "limit": limit,
-        "truncated": truncated,
-    }
-
-
-def _chat_id_from_thread_key(thread_key: str) -> str:
-    """`platform:chat_id` -> `chat_id`. Chat ids may themselves contain `:`."""
-    _, _, chat_id = thread_key.partition(":")
-    if not chat_id:
-        raise ToolError(f"not a thread key: {thread_key!r}")
-    return chat_id
-
-
 # --------------------------------------------------------------- fulltext (BM25)
 
 # The index name is a constant, not a parameter: `SEARCH` takes an index *name*, and
@@ -1560,6 +1485,39 @@ EMBED_DIMENSIONS = 768
 # than two 256s. Long bodies fail below that, so `_embed_chunk` halves on a 400.
 EMBED_BATCH = 128
 
+# **Task prefixes are MODEL-SPECIFIC, so they live beside the model, not as bare literals.**
+# The store and the query must be embedded with the prefixes the *current* `EMBED_MODEL`
+# expects — mixing models' prefix schemes puts two distributions in one index.
+#
+#   nomic-embed-text (v1/v1.5):  document `search_document: `   query `search_query: `
+#   embeddinggemma (retired):    document `title: none | text: `  query `task: search result | query: `
+#
+# Applied in ONE place each — `_doc_text` and `_query_text` — so every writer and reader of
+# the `emb`/`emb_profile` indexes agrees. A second literal prefix elsewhere would silently
+# drift from these. Sources: nomic-embed model card; EmbeddingGemma model card.
+EMBED_DOC_PREFIX = "search_document: "
+EMBED_QUERY_PREFIX = "search_query: "
+
+
+def _doc_text(content: str) -> str:
+    """A document's string for embedding — the document task prefix, then the content.
+
+    Used by `embed_messages` (bodies) and `embed_profiles` (composed profiles). The profile
+    compose string is not a message body, but it is still *a document* to be retrieved, so it
+    takes the same prefix; mixing prefixed and unprefixed documents would put two distributions
+    in one `emb`/`emb_profile` index and make every score incomparable.
+    """
+    return EMBED_DOC_PREFIX + (content or "")
+
+
+def _query_text(needle: str) -> str:
+    """A query's string for embedding — the query task prefix, then the words.
+
+    The counterpart of `_doc_text`. A query embedded with the *document* prefix (or none)
+    searches in the wrong cone; the split is the whole point of the asymmetry.
+    """
+    return EMBED_QUERY_PREFIX + (needle or "")
+
 
 # --------------------------------------------------------------- embed screening
 
@@ -1717,7 +1675,9 @@ def embed_query(text: str) -> dict[str, Any]:
         raise ToolError("text is required")
     host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
     started = time.perf_counter()
-    vector = _embed([needle])[0]
+    # The query is embedded with the query task prefix, matching the document prefix in
+    # `embed_messages`. Unprefixed, a query lands in the wrong cone (`more_docs/EmbedQueryResearch.md` §3).
+    vector = _embed([_query_text(needle)])[0]
     return {
         "text": needle,
         "model": models.EMBED_MODEL,
@@ -1933,7 +1893,8 @@ def embed_messages(
 
         payload: list[dict[str, Any]] = []
         if keep:
-            texts = [(row["body"] or "")[:4000] for row in keep]
+            # The document task prefix, per `_doc_text` — a query-side reader uses `_query_text`.
+            texts = [_doc_text((row["body"] or "")[:4000]) for row in keep]
             vectors = _embed(texts)
             payload = [
                 {"key": row["key"], "emb": vector}
@@ -2115,7 +2076,7 @@ def embed_profiles(
         for label, rows, compose in bundles:
             if not rows:
                 continue
-            texts = [compose(row)[:2000] for row in rows]
+            texts = [_doc_text(compose(row)[:2000]) for row in rows]
             vectors = _embed(texts)
             payload = [
                 {"key": row["key"], "emb": vector}
@@ -2459,7 +2420,7 @@ def search_vector(
             "vector store empty — run embeds in the Ingest modal, then try again"
         )
 
-    vector = _embed([needle])[0]
+    vector = _embed([_query_text(needle)])[0]
 
     # `q` is for `_name_matches`, which shares the params dict.
     params: dict[str, Any] = {"q": needle, "vec": vector, "n": limit}
@@ -2615,6 +2576,70 @@ def message_view(message_key: str) -> dict[str, Any]:
     message["attachments"] = attachments.get(key, [])
     message["reply_to"] = reply[0] if reply else None
     return message
+
+
+def viewer_node(key: str, *, skip: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Open ONE node in the Viewer, whatever kind it is — the unified `key` -> pane tool.
+
+    The agent gets a single key (from a search row, a template row, or the user) and asks
+    "show me that". This dispatches on what the key *is* and returns the shape the Viewer
+    renders for it, tagged with `type` so a caller knows which pane opened:
+
+      - `Message`  (`platform:chat_id:message_id`, two colons) -> the full message, its thread,
+        attachments and `reply_to` (this is `message_view`).
+      - `Thread`   (`platform:chat_id`, one colon)             -> the thread's messages, paged,
+        with its correspondents and span (this is `thread_arc`). `skip`/`limit` apply.
+      - an entity / attachment (`person:`/`place:`/`organization:`/`product:`/`attachment:`)
+        -> the node itself with its mention/thread context.
+
+    **Why one tool.** `thread_arc` and `message_view` both answer "open this key"; splitting
+    them made the agent guess which to call from the key's shape. One entry point removes the
+    guess. The two remain as internal functions because the UI routes (`/api/thread`,
+    `/api/message`) return their exact shapes and the Viewer is built against them.
+    """
+    if not key or not str(key).strip():
+        raise ToolError("key is required")
+    raw = str(key).strip()
+    head = raw.split(":", 1)[0].lower()
+
+    # An entity/attachment key has a known prefix; dispatch those first so a `person:` key is
+    # never mistaken for a thread (`person:` splits to a 1-colon string too).
+    if head in {"person", "place", "organization", "org", "product", "attachment"}:
+        result = _viewer_entity(raw)
+        result["type"] = result.get("type") or "Node"
+        return result
+
+    # A Message key is `platform:chat_id:message_id` — at least two colons.
+    if raw.count(":") >= 2:
+        message = message_view(raw)
+        return {"type": "Message", "message": message, **message}
+
+    # Anything else with a platform prefix is a Thread (`platform:chat_id`).
+    thread = thread_arc(raw, skip=skip, limit=limit)
+    return {"type": "Thread", **thread}
+
+
+def _viewer_entity(key: str) -> dict[str, Any]:
+    """An entity/attachment node with the context the Viewer shows beside it."""
+    with _session() as conn:
+        rows = _fetch(
+            conn,
+            "MATCH (n {key: $k}) "
+            "RETURN n.key AS key, labels(n) AS labels, n.display_name AS display_name, "
+            "       n.platforms AS platforms, n.platform AS platform "
+            "LIMIT 1",
+            {"k": key},
+        )
+        if not rows:
+            raise ToolError(f"wrong node key: no node {key!r}")
+        node = rows[0]
+        mentions = _scalar(
+            conn,
+            "MATCH (m:Message)-[:MENTIONS]->(n {key: $k}) RETURN count(m) AS n",
+            {"k": key},
+        ) or 0
+    node["mention_count"] = mentions
+    return node
 
 
 # Labels that mark a node rather than describe its kind. `Merged` is additive — a
@@ -3348,8 +3373,6 @@ def prune_spool(
 def _register_all() -> None:
     for fn, access in (
         (graph_slice, Access.READ),
-        (thread_arc, Access.READ),
-        (search_messages, Access.READ),
         (search_fulltext, Access.READ),
         (search_vector, Access.READ),
         # **The `$v` factory for hand-written hybrid Cypher.** Read-only: it calls the
@@ -3367,10 +3390,14 @@ def _register_all() -> None:
         # same. Without it, "embed everything" was true only if you had run a script by hand.
         (embed_profiles, Access.WRITE),
         (flush_embeddings, Access.DESTRUCTIVE),
-        (screen_body, Access.READ),
-        (message_view, Access.READ),
-        (types_present, Access.READ),
-        (evidence_counts, Access.READ),
+        # **`viewer_node` is the one agent-facing "open a node" tool** — replaces the separate
+        # `thread_arc` / `message_view` on the MCP + chat surface (both stay as internal
+        # functions the UI routes call). One key in, the Viewer's shape out, dispatched by
+        # whether the key is a Thread, a Message or an entity.
+        (viewer_node, Access.READ),
+        # **Not registered (internal-only).** `screen_body` is the embed gate; `types_present`
+        # and `evidence_counts` feed UI panels and the KB. None answer a question an agent asks,
+        # so they are functions, not tools. `thread_arc`/`message_view` likewise stay internal.
         (_kb_with_schema, Access.READ),
         # READ, but it takes `write_enabled` so a write statement can be gated by the
         # surface rather than by the regex alone. The guard is a speed bump; the

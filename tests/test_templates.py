@@ -351,9 +351,17 @@ def test_every_label_leads_with_the_description():
 
 
 def test_every_hybrid_vector_leg_is_gated():
-    """**The relevance gate (2026-12-03).** A vector `SEARCH` returns a score with no floor, so
-    an ungated leg feeds junk seeds into the hop. Every template with a `VECTOR INDEX` leg must
-    carry `WHERE ... >= $floor`, or it is the bug that made "sourdough baking" return ten rows.
+    """**The relevance hook — the floor AND corroboration (2026-12-07).** A vector `SEARCH`
+    returns a score with no relevance floor. Two gates now exist, and every `VECTOR INDEX`
+    leg must carry both:
+
+    1. `WHERE ... >= $floor` — the *explicit* abstain hook. `$floor` is 0.0 by default (off),
+       but keeping the clause is how a caller opts into a real cutoff; dropping it would
+       silently ignore a `floor` a caller passed.
+    2. The **corroboration** `WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1)` —
+       the real default gate. Measured 2026-12-07 on nomic: vector ranks 2..N are noise and no
+       absolute cosine separates real from noise, so a vector hit drives the hop only if it is
+       the leg's top-1 or is also word-matched (`Embed_Debug.md` §6.4).
     """
     gated = 0
     for entry in tpl.TEMPLATES:
@@ -367,13 +375,60 @@ def test_every_hybrid_vector_leg_is_gated():
     assert gated >= 4, "the hybrid templates should exercise this"
 
 
+def test_union_templates_corroborate_the_vector_leg():
+    """**The corroboration gate on the set-union templates (2026-12-07).** `who_topic_h`,
+    `entity_topic_h`, `silent_people` and `bridged_threads_h` union the legs and then
+    `DISTINCT m`, so — unlike the RRF template — an ungated 200-deep vector window would dump
+    its whole noise cloud into the hop (measured: a nonsense topic returned ten people). Each
+    must keep a message only if it is word-matched OR is the vector leg's top-1.
+    """
+    for tid in ("who_topic_h", "entity_topic_h", "silent_people", "bridged_threads_h"):
+        cypher = tpl.TEMPLATE_BY_ID[tid]["cypher"]
+        assert cypher.count("'words' AS leg") == 1, f"{tid}: words leg must be tagged"
+        assert cypher.count("'meaning' AS leg") == 1, f"{tid}: vector leg must be tagged"
+        assert (
+            "WHERE 'words' IN legs OR ('meaning' IN legs AND best_rank = 1)" in cypher
+        ), f"{tid}: missing the corroboration gate"
+
+
+def test_union_templates_run_against_a_vectorised_store(store):
+    """The corroboration Cypher must actually execute, not just read correctly.
+
+    Seeds a vector on every message (so the vector leg is live) and runs the four templates.
+    The assertion is execution, not result content: the gate filters *which* rows survive, and a
+    parse/sema error here would make every hybrid query fail in production while the static test
+    above stayed green.
+    """
+    vec = [0.01] * 768
+    with tools._session(read_only=False) as conn:
+        conn.cursor().execute(
+            "MATCH (m:Message) SET m.emb = $v", {"v": vec}
+        )
+        conn.commit()
+
+    for tid, slots in (
+        ("who_topic_h", {"topic": "kensington"}),
+        ("entity_topic_h", {"topic": "kensington"}),
+        ("silent_people", {"topic": "kensington", "since": "2000-01-01"}),
+        ("bridged_threads_h", {"entity": "Kensington", "topic": "invoice"}),
+    ):
+        result = query.run_cypher_template(tid, slots)
+        assert isinstance(result["rows"], list), f"{tid} did not return rows"
+
+
 def test_the_floor_is_bound_and_not_echoed(store):
     """The runner binds `$floor` (it is a runner slot, never a model argument) and it must not
-    appear in the slots echoed back — it is not something the model passed."""
+    appear in the slots echoed back — it is not something the model passed.
+
+    **0.0 by default since 2026-12-07.** The 0.75 cut was measured to fail: after task prefixes
+    the real and noise bands overlap (real 0.658–0.736, noise 0.593–0.711), so no single cosine
+    separates them (`Embed_Debug.md` §2). The gate is off; relevance comes from the fusion rank.
+    A caller may still pass `floor` explicitly for an abstain path.
+    """
     assert "floor" in query._RUNNER_BOUND
     from relate_comms import templates as t
 
-    assert t.VECTOR_FLOOR == 0.75  # measured 2026-12-03; changing it is a decision, not a tweak
+    assert t.VECTOR_FLOOR == 0.0  # off by default — bands overlap, 0.75 retired 2026-12-07
     assert "floor" not in t.TEMPLATE_BY_ID["messages_topic_h"]["slots"]
 
 

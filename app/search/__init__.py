@@ -13,7 +13,7 @@ So semantic search is NATIVE — no sidecar index. There is no inline
 `cosine_similarity()` scalar function; distance is only available through the
 index, which is why hybrid search is written as "vector query, then traverse".
 
-Query-time embedding uses `relate_comms.models.EMBED_MODEL` ("embeddinggemma")
+Query-time embedding uses `relate_comms.models.EMBED_MODEL` ("nomic-embed-text")
 via local Ollama. Dimension must match the index; read it from the model, do not
 hardcode 384.
 
