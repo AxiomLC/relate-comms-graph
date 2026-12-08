@@ -44,7 +44,7 @@ import time
 from typing import Any
 
 from app.mcp import server as mcp_server
-from relate_comms import paths, tools
+from relate_comms import bench_log, paths, tools
 
 # The four node kinds whose names a user would type, and the property holding each name.
 KINDS: dict[str, str] = {
@@ -372,13 +372,9 @@ def main(argv: list[str] | None = None) -> int:
             "detail": probe.get("error") or f"{probe['rows']} rows",
         })
 
-    out = paths.profile_dir() / "mcp_eval.jsonl"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("a", encoding="utf-8") as handle:
-        for row in trials:
-            handle.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-        for row in checks:
-            handle.write(json.dumps({**row, "kind": "check"}, ensure_ascii=False) + "\n")
+    rows = list(trials) + [{**row, "kind": "check"} for row in checks]
+    bench_log.append("mcp_eval", rows, keep=max(bench_log.MAX_LINES, len(rows)))
+    out = bench_log.bench_path("mcp_eval")
 
     _print_summary(trials, checks, seed)
     print(f"\nfull results: {out}")

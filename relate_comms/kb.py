@@ -21,6 +21,7 @@ model can use to reach the store. The chat invariant holds.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Any
 
 from . import tools
@@ -43,26 +44,57 @@ DOC_BUDGET = 1100
 
 SECTIONS: tuple[dict[str, str], ...] = (
     {
+        "id": "overview",
+        "title": "What is this app?",
+        "gist": "A local graph of all your messages, from seven platforms, searchable by word or meaning, with a chat agent and an MCP surface for your IDE.",
+        "doc": (
+            "This app turns your own message history into one local graph and lets you "
+            "query it.\n\n"
+            "IT PULLS IN\n"
+            "Telegram, WhatsApp, Facebook Messenger, LinkedIn, email over IMAP, Outlook "
+            ".pst, and Android SMS — all folded into one structure.\n\n"
+            "IT BUILDS A GRAPH\n"
+            "Threads, the people in them (Correspondents), and the Place, Organization and "
+            "Product names mentioned in message bodies. Edges come from the export "
+            "(sender, recipient, reply, thread), so the structure is given, not guessed.\n\n"
+            "YOU CAN ASK IT\n"
+            "- By exact words — full-text search over message bodies.\n"
+            "- By meaning — vector search, once embeddings are built.\n"
+            "- By structure — the seven pre-written Cypher templates (who talks about a "
+            "topic, what brands come up, who went quiet).\n"
+            "- In plain English — the chat agent fills those templates for you.\n\n"
+            "IT IS LOCAL\n"
+            "One file on your disk. No cloud, no account, no telemetry. Phone numbers, "
+            "addresses and card numbers are aliased before they are written.\n\n"
+            "OTHER AGENTS CAN READ IT\n"
+            "An MCP server exposes the graph to your IDE, behind a read key or a write key."
+        ),
+    },
+    {
         "id": "graph-schema",
         "title": "How to query this graph",
-        "gist": "Node labels, edge names, the :Merged marker, and the property-name trap.",
+        "gist": "Cypher and graph schema: node labels, edge names, the :Merged marker, property names, and the traps that return zero rows.",
         "doc": (
             "Read this before writing Cypher. Names are literal.\n\n"
-            "NODES: Thread, Correspondent, Message, Attachment, Place, Organization, "
-            "Product. No `Person`, no `Node` — the other party is a `:Correspondent` "
-            "keyed `person:<name>`.\n\n"
-            "EDGES: (Message)-[:IN]->(Thread); (Thread)-[:WITH]->(Correspondent); "
-            "(Message)-[:REPLY_TO]->(Message); (Message)-[:HAS_ATTACHMENT]->(Attachment); "
-            "(Message)-[:MENTIONS]->(Place|Organization|Product).\n\n"
-            ":Merged marks a node folded across platforms. Query `MATCH (n:Merged)`, "
-            "not a `merged_by` property. Filter on `platforms` (a list), never `platform` "
-            "— one string, and it hides a merged node.\n\n"
-            "PROPERTIES ARE NOT UNIFORM. Entities use `display_name`; Thread `title`; "
-            "Message `body`. Nothing has `name` — `{name: 'Zoom'}` returns zero rows "
-            "and no error.\n\n"
-            "TRAP: no Thread-to-entity edge — go through the Message. A person's name has "
-            "no MENTIONS edge either; go `:WITH` -> Thread -> Message.\n\n"
-            "EXAMPLE:\n"
+            "NODES\n"
+            "- Thread, Correspondent, Message, Attachment, Place, Organization, Product.\n"
+            "- No `Person`, no `Node` — the other party is a `:Correspondent` keyed "
+            "`person:<name>`.\n\n"
+            "EDGES\n"
+            "- (Message)-[:IN]->(Thread)\n"
+            "- (Thread)-[:WITH]->(Correspondent)\n"
+            "- (Message)-[:REPLY_TO]->(Message)\n"
+            "- (Message)-[:HAS_ATTACHMENT]->(Attachment)\n"
+            "- (Message)-[:MENTIONS]->(Place|Organization|Product)\n\n"
+            "THREE RULES THAT BITE SILENTLY\n"
+            "1. **Properties are not uniform.** Entities use `display_name`; Thread "
+            "`title`; Message `body`. Nothing has `name` — `{name: 'Zoom'}` returns zero "
+            "rows and no error.\n"
+            "2. **`:Merged` is a label, not a property.** `MATCH (n:Merged)`. Filter on "
+            "`platforms` (a list), never `platform` — one string, and it hides a merged node.\n"
+            "3. **No Thread-to-entity edge.** Go through the Message. A person has no "
+            "MENTIONS edge either — go `:WITH` -> Thread -> Message.\n\n"
+            "EXAMPLE\n"
             "MATCH (t:Thread {key:$k})<-[:IN]-(m:Message)-[:MENTIONS]->(e:Merged) "
             "RETURN labels(e)[0], e.display_name, count(m) ORDER BY count(m) DESC"
         ),
@@ -70,26 +102,27 @@ SECTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "platforms",
         "title": "What can I import?",
-        "gist": "Seven platforms: Telegram, WhatsApp, Messenger, LinkedIn, Email, Outlook, SMS.",
+        "gist": "Which platforms can be imported: Telegram, WhatsApp, Facebook Messenger, LinkedIn, email IMAP, Outlook, and Android SMS.",
         "doc": (
             "Seven platforms, one graph. Ingest any subset, in any order, any number of "
             "times — every write is a MERGE on a stable key, so a re-ingest updates rather "
             "than duplicates.\n\n"
-            "Telegram — Desktop export (result.json). Grade A, documented schema.\n"
-            "WhatsApp — per-chat .txt or .zip, and the extension's HTML. No official bulk "
-            "export; use a recommended third-party exporter.\n"
-            "Facebook Messenger — Download your information, HTML archive. Slow, no API.\n"
-            "LinkedIn — Basic archive, messages.csv. Grade A data.\n"
-            "Email — live IMAP, read-only: Gmail, Hostinger, cPanel, Yahoo, iCloud, Zoho.\n"
-            "Outlook — .pst export. Its own platform, not a variant of Email.\n"
-            "SMS (Android) — SMS Backup & Restore XML or .xml.zip. No bulk export.\n\n"
+            "- **Telegram** — Desktop export (`result.json`). Grade A, documented schema.\n"
+            "- **WhatsApp** — per-chat `.txt`/`.zip`, or the extension's HTML. No official "
+            "bulk export.\n"
+            "- **Messenger** — Download your information, HTML archive. Slow, no API.\n"
+            "- **LinkedIn** — Basic archive (`messages.csv`). The file is named "
+            "`..._<date>.zip.zip` — a double `.zip`; that is LinkedIn's naming, not a fault.\n"
+            "- **Email** — live IMAP, read-only: Gmail, Hostinger, cPanel, Yahoo, iCloud, Zoho.\n"
+            "- **Outlook** — `.pst` export. Its own platform, not a variant of Email.\n"
+            "- **SMS (Android)** — SMS Backup & Restore XML or `.xml.zip`. No bulk export.\n\n"
             "Full detail: README.md, 'What it handles'."
         ),
     },
     {
         "id": "socials-export",
         "title": "Export your socials",
-        "gist": "Telegram, WhatsApp, Messenger, LinkedIn, Outlook, SMS — how to download each.",
+        "gist": "How to download your history from each social network and messaging app, ready to drop into the Ingest modal.",
         "doc": (
             "Text only — media and attachments are never ingested into the graph, only "
             "referenced by name. For a sample world to play with, use "
@@ -104,7 +137,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "telegram-export",
         "title": "Telegram",
         "parent": "socials-export",
-        "gist": "Telegram Desktop → Export data → JSON, media off, all chats.",
+        "gist": "Export Telegram desktop: Settings, Advanced, Export data, JSON format, all chats, media off.",
         "doc": (
             "Telegram Desktop → Settings → Advanced → Export Telegram data.\n\n"
             "Pick JSON, turn media off, and choose all chats — you do not "
@@ -119,7 +152,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "linkedin-export",
         "title": "LinkedIn",
         "parent": "socials-export",
-        "gist": "Settings → Data privacy → Get a copy of your data → Basic archive.",
+        "gist": "Export LinkedIn: Settings and Privacy, Data privacy, Get a copy of your data, Basic archive with messages.csv.",
         "doc": (
             "LinkedIn → Settings & Privacy → Data privacy → Get a copy of your data.\n\n"
             "Choose the Basic archive. It is enough: it contains messages.csv and "
@@ -127,7 +160,11 @@ SECTIONS: tuple[dict[str, str], ...] = (
             "takes far longer to arrive for no benefit here.\n\n"
             "LinkedIn emails you a download link. It expires, so download it when it "
             "arrives rather than leaving it.\n\n"
-            "Drop the .zip into the Ingest modal. The app reads messages.csv and "
+            "You get `Basic_LinkedInDataExport_<date>.zip.zip` — a DOUBLE `.zip`. That is "
+            "LinkedIn's own naming, not a download fault: the archive name already ends in "
+            "`.zip` and the server adds a `.zip` extension on top. It is the correct file; "
+            "do not strip the second `.zip` or re-zip it before ingesting.\n\n"
+            "Drop it into the Ingest modal. The app reads messages.csv and "
             "Connections.csv and ignores everything else in the archive."
         ),
     },
@@ -135,7 +172,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "whatsapp-export",
         "title": "WhatsApp",
         "parent": "socials-export",
-        "gist": "No official bulk export — use a third-party exporter, per chat or bulk.",
+        "gist": "Export WhatsApp chats: no official bulk export, so use a third-party exporter per chat or in bulk.",
         "doc": (
             "WhatsApp has no official bulk export. Two routes work:\n\n"
             "1. Bulk (the right one): the free Contactdock Chrome extension on "
@@ -156,7 +193,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "messenger-export",
         "title": "Facebook Messenger",
         "parent": "socials-export",
-        "gist": "Facebook → Download your information → Messages → HTML archive.",
+        "gist": "Export Facebook Messenger: Download your information, Messages only, HTML format.",
         "doc": (
             "Facebook → Settings → Your Facebook information → Download your information.\n\n"
             "Deselect everything except Messages, and choose HTML format (not "
@@ -173,7 +210,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "sms-export",
         "title": "Android SMS",
         "parent": "socials-export",
-        "gist": "No bulk export — use SMS Backup & Restore, which writes the XML this reads.",
+        "gist": "Export Android text messages: SMS Backup & Restore writes the XML file this app reads. No bulk export.",
         "doc": (
             "Android has no official bulk SMS export. Use the app SMS Backup & "
             "Restore (SyncTech).\n\n"
@@ -191,7 +228,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "email-imap",
         "title": "IMAP email export/import",
-        "gist": "Live IMAP, read-only. Address, password, host, port. Gmail needs an App Password.",
+        "gist": "Connect a live email mailbox over IMAP, read-only: address, password, host, port. Gmail needs an App Password.",
         "doc": (
             "There is no export to download: email is the one live source. In the Ingest "
             "modal enter the address, password, host and port and it reads the mailbox "
@@ -216,7 +253,7 @@ SECTIONS: tuple[dict[str, str], ...] = (
         "id": "outlook-pst",
         "title": "Outlook",
         "parent": "socials-export",
-        "gist": "Export a .pst from Outlook desktop, or a date range for O365.",
+        "gist": "Export Outlook to a .pst file from desktop Outlook, or download a date range for Office 365.",
         "doc": (
             "Outlook desktop only: File → Open & Export → Import/Export → Export to a "
             "file → Outlook Data File (.pst). The web version has no .pst export.\n\n"
@@ -240,40 +277,44 @@ SECTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "ingest",
         "title": "How ingesting works",
-        "gist": "Drop files, press Ingest. Embeds are a separate step and purge separately.",
+        "gist": "Ingesting files, and turning on embeddings so semantic or meaning search works. Embed Ingest and Delete Embeds are buttons in the Ingest modal.",
         "doc": (
-            "Drop your file or folder, review the ready list, press Ingest. The preview "
-            "shows size and whether a file is already ingested; it does not count "
-            "messages, because that needs the full parse it exists to avoid.\n\n"
-            "Embeds are SEPARATE. Use Embed Ingest at the top of the modal; it runs at "
-            "its own pace and Delete Embeds purges vectors alone. Nothing is lost by "
-            "embedding late.\n\n"
-            "Delta append is automatic: re-ingest the same account and only new rows "
-            "are added. The one error is dropping the exact same payload twice — it is "
-            "recognised and refused, not double-written.\n\n"
-            "Gates (all optional, each on by default): exclude silent groups (Telegram/"
-            "WhatsApp/Messenger), spam groups, email/Outlook threads with more than 10 "
-            "messages and no reply, and sponsored LinkedIn threads (InMail or a "
-            "LinkedIn Member / Talent Solutions sender the owner never replied to).\n\n"
-            "Truncate Graph DB empties the graph, index and embeds; Delete Spool empties "
-            "the spool. Both live in the Ingest modal and are different buttons."
+            "1. Drop a file or folder and review the ready list.\n"
+            "2. Press **Ingest**.\n\n"
+            "The preview shows size and whether a file was already ingested. It does not "
+            "count messages — that needs the full parse.\n\n"
+            "EMBEDS ARE SEPARATE\n"
+            "Meaning search needs embeddings, and an ingest does NOT create them. Open the "
+            "**Ingest modal**; **Embed Ingest** is the button at the top. **Delete Embeds** "
+            "purges the vectors alone. Nothing is lost by embedding late.\n\n"
+            "DELTA IS AUTOMATIC\n"
+            "Re-ingest the same account and only new rows are added. Dropping the exact "
+            "same payload twice is recognised and refused, not double-written.\n\n"
+            "GATES (optional, each on by default)\n"
+            "- Exclude silent groups — Telegram, WhatsApp, Messenger.\n"
+            "- Exclude spam groups.\n"
+            "- Exclude email/Outlook threads over 10 messages with no reply.\n"
+            "- Exclude sponsored LinkedIn threads (InMail, Talent Solutions, never replied to).\n\n"
+            "TWO DESTRUCTIVE BUTTONS, DIFFERENT THINGS\n"
+            "- **Truncate Graph DB** — empties the graph, index and embeds.\n"
+            "- **Delete Spool** — empties the spool, keeps the graph."
         ),
     },
     {
         "id": "privacy",
         "title": "What is scrubbed, and when",
-        "gist": "Phone numbers, addresses and card numbers are aliased BEFORE the write.",
+        "gist": "What is scrubbed before writing to the graph: phone numbers, postal addresses and card numbers become aliases.",
         "doc": (
-            "These are the most sensitive files a person owns. Three things follow:\n\n"
-            "Everything is local. No cloud, no telemetry, no outbound call except a "
-            "loopback Ollama on 127.0.0.1:11434. The store is one file on your disk.\n\n"
-            "The scrub gate runs before the write, not after. Phone numbers, "
-            "addresses and card numbers are replaced with stable aliases (PHONE-1) "
-            "before a row reaches the graph. The alias → real mapping is memory-only by "
-            "default: it is a re-identification key, so it is not persisted.\n\n"
-            "Refusals are visible. Nothing is silently dropped. Unknown message types "
-            "are counted, unrecognised files are reported and kept, and every ingest ends "
-            "with a verdict per file.\n\n"
+            "These are the most sensitive files a person owns. Three consequences:\n\n"
+            "1. **Everything is local.** No cloud, no telemetry, no outbound call except a "
+            "loopback Ollama. The store is one file on your disk.\n"
+            "2. **The scrub gate runs before the write, not after.** Phone numbers, "
+            "addresses and card numbers become stable aliases (`PHONE-1`) before a row "
+            "reaches the graph. The alias -> real mapping is memory-only by default: it is "
+            "a re-identification key, so it is not persisted.\n"
+            "3. **Refusals are visible.** Nothing is silently dropped. Unknown message "
+            "types are counted, unrecognised files are reported and kept, and every ingest "
+            "ends with a verdict per file.\n\n"
             "Card numbers are checked with Luhn before being treated as a card, so a "
             "random 16-digit number is not aliased as one."
         ),
@@ -281,100 +322,127 @@ SECTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "security-risk",
         "title": "Is my message history at risk?",
-        "gist": "Local-only by default. The one risk is the MCP write key, which is god mode.",
+        "gist": "Is my data safe? Local-only by default. The one risk is the MCP write key, which can delete the whole graph.",
         "doc": (
-            "By default, no. The app makes no outbound call except to a local Ollama "
-            "on 127.0.0.1. There is no account, no sync, no telemetry. The store is one "
-            "file on your disk, protected by your own filesystem permissions.\n\n"
-            "The one thing that changes this is the MCP surface — it lets another "
-            "agent read the store. It is gated by two keys in store/profile/mcp.json:\n\n"
-            "`read_key` — full read, zero write. It can read every message, sender and "
-            "entity, and run read-only Cypher. It cannot modify or delete.\n\n"
-            "`write_key` — god mode. It stands the read-only guard aside, so Cypher "
+            "**By default, no.** No account, no sync, no telemetry, and no outbound call "
+            "except to a local Ollama. The store is one file on your disk, protected by "
+            "your own filesystem permissions.\n\n"
+            "The one thing that changes this is MCP, which lets another agent read the "
+            "store. It is gated by two keys in `store/profile/mcp.json`:\n\n"
+            "- **`read_key`** — full read, zero write. Every message, sender and entity, "
+            "plus read-only Cypher. It cannot modify or delete.\n"
+            "- **`write_key`** — god mode. It stands the read-only guard aside, so Cypher "
             "can DETACH DELETE the whole graph. `confirm` does not protect against that.\n\n"
-            "So: use the read key unless an agent genuinely must ingest. The write key is "
-            "a separate secret handed over deliberately, not a toggle.\n\n"
-            "This is a handshake, not a wall. Anyone who can launch a process as you "
-            "can read mcp.json. It stops a different agent quietly connecting; it does "
+            "So: use the read key unless an agent genuinely must ingest. The write key is a "
+            "separate secret handed over deliberately, not a toggle.\n\n"
+            "**This is a handshake, not a wall.** Anyone who can launch a process as you "
+            "can read `mcp.json`. It stops a different agent quietly connecting; it does "
             "not stop malware running as you."
         ),
     },
     {
         "id": "mcp-keys",
-        "title": "Let my IDE's agent read this",
-        "gist": "relate-comms-mcp over stdio. Two keys in store/profile/mcp.json.",
+        "title": "MCP",
+        "gist": "Connect an IDE or agent over MCP: relate-comms-mcp over stdio, with a read key or a write key in store/profile/mcp.json.",
         "doc": (
-            "The MCP server speaks MCP over stdio: your IDE launches it, it lives as "
-            "long as the session, and it dies with it. No port, no service, nothing to "
-            "keep running. It is not part of start.bat.\n\n"
-            "Install once so the command exists anywhere:\n"
-            "  pip install -e \".[app]\"\n\n"
-            "Then add the client config. Zed: settings.json → context_servers.\n"
-            "Claude Desktop: claude_desktop_config.json → mcpServers.\n"
-            "Claude Code: claude mcp add relate-comms relate-comms-mcp -e "
-            "RELATE_MCP_KEY=r_...\n\n"
-            "  { \"command\": \"relate-comms-mcp\", \"env\": { \"RELATE_MCP_KEY\": \"r_...\" } }\n\n"
-            "Keys are generated on the first connection, not at install — nothing "
-            "prompts you. So: add the config, start the client once, then paste a key "
-            "from the mcp.json it wrote. To rotate, delete that file.\n\n"
-            "Restart the client fully after a config edit — a window reload does not "
-            "re-spawn child processes."
+            "The MCP server speaks MCP over stdio: your IDE launches it, it lives as long "
+            "as the session, and dies with it. No port, no service, nothing to keep "
+            "running. It is not part of `start.bat`.\n\n"
+            "1. Install once so the command exists anywhere:\n"
+            "     pip install -e \".[app]\"\n"
+            "2. Add the client config — Zed: `settings.json` -> `context_servers`; "
+            "Claude Desktop: `claude_desktop_config.json` -> `mcpServers`; "
+            "Claude Code: `claude mcp add relate-comms relate-comms-mcp -e RELATE_MCP_KEY=r_...`\n\n"
+            "     { \"command\": \"relate-comms-mcp\", \"env\": { \"RELATE_MCP_KEY\": \"r_...\" } }\n\n"
+            "3. Start the client once. Keys are generated on the first connection, not at "
+            "install — nothing prompts you. Paste a key from the `mcp.json` it wrote.\n\n"
+            "To rotate keys, delete that file. Restart the client fully after a config "
+            "edit — a window reload does not re-spawn child processes."
+        ),
+    },
+    {
+        "id": "ollama-models",
+        "title": "Your Ollama models",
+        "gist": "Add or change your local Ollama language models: the MODELS tuple puts a model in the chat dropdown, RAW_CYPHER_MODELS lets it write Cypher.",
+        "doc": (
+            "The chat runs a local model through Ollama (127.0.0.1:11434). Two tuples in "
+            "`relate_comms/models.py` configure it, and nothing else needs editing:\n\n"
+            "MODELS = (\"their-model:latest\",)\n"
+            "RAW_CYPHER_MODELS = (\"their-model:latest\",)\n\n"
+            "**Slot 1 — `MODELS`** puts the model in the chat dropdown and makes it a "
+            "default candidate. Do this first. It gets the four safe tools.\n\n"
+            "**Slot 2 — `RAW_CYPHER_MODELS`** additionally offers `run_cypher` under "
+            "'-auto-'. Add the model here only if it is strong and reliably writes Cypher "
+            "against this schema. The failure is silent: a wrong property returns zero "
+            "rows, so it reports 'nothing found' over data that exists. The seven "
+            "templates exist so this is never needed.\n\n"
+            "Both lists are empty of your models by default — the three shipped in MODELS "
+            "are just what one machine had. Replace them.\n\n"
+            "Check a model before trusting it:\n"
+            "  python -m tools.probe_chat --model your-model:latest\n"
+            "It checks the two things that matter — does it call tools at all, and does "
+            "it finish before its token budget runs out."
         ),
     },
     {
         "id": "chat",
-        "title": "What the AI chat can and cannot do",
-        "gist": "Local model, read-only, four tools. Every answer comes from a tool call.",
+        "title": "UI agent chatbox",
+        "gist": "The UI agent chatbox: read-only, four tools, one tool round per turn. Pin a tool for weak models, use -auto- for strong ones.",
         "doc": (
-            "The chat runs a model on your own machine (Ollama, 127.0.0.1:11434 — set "
-            "OLLAMA_HOST for a different one) and "
-            "answers by calling the toolset. A stronger model, on a GPU, is recommended. "
-            "Every answer comes from a tool call, and the "
+            "A chat over your own graph. Every answer comes from a tool call, and the "
             "trace of what it asked is shown beside the reply.\n\n"
-            "It can: count what is stored, search by meaning or by exact words, run "
-            "the seven pre-written Cypher templates (it does not write raw Cypher), and "
-            "answer questions about this app (that is this KB).\n\n"
-            "It cannot write. There is no write toggle and no ingest tool in the chat, "
-            "permanently. Writing from a conversational box is the one place a misread "
-            "model turn costs data. Use the Ingest modal or the MCP write key.\n\n"
-            "It cannot open a thread for you. Search results land in the Viewer; "
-            "click one to open it. That is deterministic and needs no model.\n\n"
-            "The dropdown pins a tool: the model still writes the arguments, it just does "
-            "not spend time choosing. With a weak model, pin the tool you want from the "
-            "dropdown; with a strong model, leave it on '-auto-' and let it route."
+            "Counts, names and dates are read from the store, never guessed. A `truncated` "
+            "result means the answer is partial, and the reply says so.\n\n"
+            "IT CAN\n"
+            "- Count what is stored; search by meaning or by exact words.\n"
+            "- Run the seven pre-written Cypher templates (never raw Cypher).\n"
+            "- Open a thread, person or entity in the Viewer when you ask.\n"
+            "- Answer questions about this app (this KB).\n\n"
+            "IT CANNOT: write anything. No write toggle, no ingest, permanently.\n\n"
+            "PIN OR -auto-\n"
+            "A pin narrows the model to one tool: it still writes the arguments, it just "
+            "does not choose. **Weak models work better pinned** — choosing is the slow, "
+            "error-prone part on a CPU-only box. Strong models belong on '-auto-'.\n\n"
+            "SHOWING A NODE\n"
+            "Say 'show', 'display', 'open' or 'view' and the model ends its reply with "
+            "`SHOW:<key>`; the Viewer opens it. Threads are the default. **This may take a "
+            "second turn** — one finds the rows, the next opens one.\n\n"
+            "WHICH MODELS: yours — see 'Your Ollama models'. Nothing is greyed."
         ),
     },
     {
         "id": "graph-model",
         "title": "What the nodes and edges mean",
-        "gist": "Thread, Correspondent, Message, Attachment, plus Place, Organization, Product.",
+        "gist": "What the graph nodes and edges mean: Thread, Correspondent, Message, Attachment, Place, Organization, Product.",
         "doc": (
-            "Your comms become graph nodes, seven platforms folded into one structure:\n\n"
-            "Thread — one conversation.\n"
-            "Correspondent — the other party, folded across platforms by name, phone "
+            "Your comms become graph nodes — seven platforms folded into one structure.\n\n"
+            "NODES\n"
+            "- **Thread** — one conversation.\n"
+            "- **Correspondent** — the other party, folded across platforms by name, phone "
             "and email.\n"
-            "Message — one message.\n"
-            "Attachment — a file a message mentions. Metadata only; bytes are never "
-            "read.\n"
-            "Place / Organization / Product — named in a message body, extracted by "
+            "- **Message** — one message.\n"
+            "- **Attachment** — metadata only; bytes are never read.\n"
+            "- **Place / Organization / Product** — named in a message body, extracted by "
             "dictionary and rules, never by an LLM.\n\n"
-            "Your own companies, brands and places appear only if they are in the "
-            "dictionaries — org_dictionary and place_dictionary in "
-            "relate_comms/extract.py. A real install is expected to add them there; the "
+            "EDGES ARE DATA, NOT GUESSES\n"
+            "`from`, `to`, `reply_to` and `thread` come from the export itself. That is why "
+            "this is a graph rather than a pile of documents — the structure is given, not "
+            "inferred.\n\n"
+            "YOUR OWN NAMES\n"
+            "Your companies, brands and places appear only if they are in the "
+            "dictionaries — `org_dictionary` and `place_dictionary` in "
+            "`relate_comms/extract.py`. A real install is expected to add them there; the "
             "generic model alone will miss names it has never seen.\n\n"
-            "Edges are data fields, not guesses: from, to, reply_to, thread. That is why "
-            "this is a graph rather than a pile of documents — the structure is given, "
-            "not inferred.\n\n"
-            "A merged node draws a grey glyph and an orange halo: the visual claim that "
-            "two spellings are one person. A merged node is filtered on `platforms`, "
-            "never `platform` — `platform` is one string, the first by date.\n\n"
+            "MERGED NODES\n"
+            "A merged node draws a grey glyph and an orange halo — the visual claim that "
+            "two spellings are one person. Filter on `platforms`, never `platform`.\n\n"
             "The owner is never a Correspondent."
         ),
     },
     {
         "id": "running",
         "title": "How to start it",
-        "gist": "pip install -e \".[app]\", then python -m app on port 8100.",
+        "gist": "Start the app: pip install, then python -m app on port 8100. Also start.bat on Windows.",
         "doc": (
             "Requires Python 3.11+. Node 22+ only if you change the UI — dist/app.js is "
             "committed, so a clone runs without npm.\n\n"
@@ -393,10 +461,114 @@ SECTIONS: tuple[dict[str, str], ...] = (
 def index() -> list[dict[str, str]]:
     """The section list, without the documents.
 
-    A stats question must not pay for 14 documents, so this is what `kb()` returns by
+    A stats question must not pay for 18 documents, so this is what `kb()` returns by
     default. `id` and `title` are enough for a model to decide whether it needs one.
     """
     return [{"id": s["id"], "title": s["title"], "gist": s["gist"]} for s in SECTIONS]
+
+
+# **BM25 over the 18 sections, so the model does not have to guess an id.**
+#
+# Measured 2026-12-08: a 4B given the index still called `kb(section="ollama-models")` for
+# "how do I turn on embeddings" — the right answer is in the `ingest` section, and it picked
+# a section whose doc merely contains the word "search". Asking a 4B to route over 18 ids is
+# the same mistake as asking it to write Cypher: it fails *plausibly*. So the choice moves
+# here, deterministically, exactly as the seven templates did for Cypher.
+#
+# **Why BM25 and not the vector index.** Eighteen short app docs against a typed question is
+# a lexical problem — "embeddings", "MCP", "Outlook" are words a user types and the corpus
+# contains. No embeddings to build, no store round-trip, deterministic and instant.
+#
+# **Field weighting is the whole trick.** A word in the title says what the section IS; the
+# same word in the doc may be incidental ("search" appears in `chat`, `ingest` and
+# `platforms`). Title is weighted ×3 and gist ×2 so `ollama-models` cannot win a question
+# about embeddings just because it mentions search.
+_STOP = frozenset("""a an and are as at be by can do does for from has have how i if in into is
+ it its me my of on or our so that the their them then there these this to up was we were what
+ when where which who why will with you your about see show tell need want use there here just
+ also get got make made some any all like look looks way thing kind sort""".split())
+
+# **Words that appear everywhere and so identify nothing.** "app" is in nearly every gist;
+# left in, "what is this app?" ranks `running` top purely on term count. A term this common
+# is dropped *only when it is the sole surviving term* — see `search()`.
+_GENERIC = frozenset({"app", "message", "chat", "data", "file", "thing"})
+
+
+def _tokens(text: str) -> list[str]:
+    """Lowercased word tokens, stopwords dropped, a trailing `s` folded off.
+
+    The fold is crude and deliberate: "embeddings" must match "embedding", and "models"
+    must match "model". One suffix, no stemming library, no dependency.
+    """
+    out: list[str] = []
+    for raw in str(text or "").lower().replace("_", " ").split():
+        word = "".join(ch for ch in raw if ch.isalnum())
+        if len(word) < 2 or word in _STOP:
+            continue
+        out.append(word[:-1] if len(word) > 4 and word.endswith("s") else word)
+    return out
+
+
+def _field_text(entry: dict[str, str]) -> str:
+    """Title three times, gist twice, doc once — repetition is the field weight."""
+    return " ".join(
+        [entry["title"]] * 3 + [entry["gist"]] * 2 + [entry.get("doc", "")]
+    )
+
+
+def search(query: str, limit: int = 3) -> list[dict[str, str]]:
+    """The sections whose text best matches `query`, best first. Empty on no match.
+
+    Returns **up to `limit`** sections, each with its full `doc`, so a model that is unsure
+    can answer from all of them rather than picking one. A score of 0 means a word the user
+    typed appears nowhere in the KB — an honest "nothing matched" beats a nearest guess,
+    because the wrong section is what produced the invented "Settings > Enable Embeddings"
+    answer in the first place.
+    """
+    terms = _tokens(query)
+    if not terms:
+        return []
+    # **A question made only of generic words is asking what the app IS.** "what is this app"
+    # reduces to `['app']`, which every section mentions; ranking on it is noise. Once
+    # `overview` exists it is the honest answer, and an empty query still returns it.
+    if all(term in _GENERIC for term in terms):
+        return [dict(s, score=0.0) for s in SECTIONS if s["id"] == "overview"][:1]
+
+    docs = {s["id"]: _tokens(_field_text(s)) for s in SECTIONS}
+    n = len(docs)
+    avg = sum(len(d) for d in docs.values()) / max(n, 1) or 1.0
+
+    # Document frequency per term, for the IDF half of BM25.
+    df: dict[str, int] = {}
+    for toks in docs.values():
+        for term in set(toks):
+            df[term] = df.get(term, 0) + 1
+
+    k1, b = 1.5, 0.75
+    scored: list[tuple[float, dict[str, str]]] = []
+    for entry in SECTIONS:
+        toks = docs[entry["id"]]
+        length = len(toks) or 1
+        score = 0.0
+        for term in terms:
+            tf = toks.count(term)
+            if not tf:
+                continue
+            idf = math.log(1 + (n - df.get(term, 0) + 0.5) / (df.get(term, 0) + 0.5))
+            score += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * length / avg))
+        if score > 0:
+            scored.append((score, entry))
+
+    if not scored:
+        return []
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    # **Everything within 60% of the best is "similar enough".** A hard top-3 would pad a
+    # confident single hit with two irrelevant sections; a hard top-1 would hide the second
+    # section when the question genuinely spans two (export + ingest).
+    best = scored[0][0]
+    out = [dict(entry, score=round(score, 2)) for score, entry in scored[:limit]
+           if score >= best * 0.6]
+    return out
 
 
 def section(section_id: str) -> dict[str, str]:
@@ -413,15 +585,45 @@ def section(section_id: str) -> dict[str, str]:
     raise tools.ToolError(f"no KB section {section_id!r}; known sections are: {known}")
 
 
-def kb(section_id: str | None = None) -> dict[str, Any]:
+def kb(section_id: str | None = None, query: str | None = None) -> dict[str, Any]:
     """Store stats and app documentation, in one call.
 
-    `stats` is read from the store on every call, so it is never stale; `as_of` records
-    when. `app_sections` is the index by default — pass `section` to get one document in
-    full. The model reads whichever half the question needs and ignores the other.
+    **Three modes, chosen by what the caller passes:**
+
+    - `query="embeddings"` — **the one a model should use.** BM25 over every section, "
+            "returning **up to three** sections with their full docs. This exists because a
+        4B cannot route over 18 ids: asked about embeddings it picked a section whose doc
+        merely mentions "search", then invented a settings toggle. The choice is now a
+        scorer, not a guess.
+    - `section_id="ingest"` — one exact section, for a caller that already knows the id.
+    - neither — the index, for a caller that wants to see what exists.
+
+    `stats` is returned in the index mode only: a how-to question is about the app, not the
+    store, and the counts cost ~600 chars of budget the doc needs.
     """
     stats = tools.evidence_counts()
     stats["as_of"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if query and query.strip():
+        matches = search(query)
+        if matches:
+            return {
+                "query": query,
+                "app_sections": matches,
+                "match_count": len(matches),
+                "app_version": APP_VERSION,
+                "app_spec_date": APP_SPEC_DATE,
+            }
+        # **No match is reported, not papered over.** Sending an arbitrary "nearest"
+        # section is what produced a confident wrong answer in the first place.
+        return {
+            "query": query,
+            "app_sections": index(),
+            "match_count": 0,
+            "note": "no section matched; the index is below — pass one id as `section`",
+            "app_version": APP_VERSION,
+            "app_spec_date": APP_SPEC_DATE,
+        }
 
     payload: dict[str, Any] = {
         "stats": stats,

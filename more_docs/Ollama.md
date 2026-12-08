@@ -49,22 +49,27 @@ switch thinking off; there is no `enable_thinking` in its chat template. What ac
 matters there is `num_predict` (unset lets reasoning eat the budget and return an empty
 answer) and `keep_alive: -1`.
 
-### 1c. Model choice — measured, not guessed
+### 1c. Model choice — measure your own
 
-Head-to-head on 8 sample messages, same schema, CPU only:
+**Model choice is the least portable decision in this project, and the least worth copying.**
+On a CPU, decode speed is bandwidth-bound: a **Mixture-of-Experts** model (many parameters,
+few active per token) is several times faster than a dense model of the same size, because it
+reads a fraction of the weights per token. That is the one principle worth knowing — then
+measure, because it depends on your hardware.
 
-| Model | JSON valid | Median wall clock | Decode |
-|---|---|---|---|
-| `qwen3.5:4b` | 8/8 | 4.12 s | 8.5 tok/s |
-| **`lfm2.5:8b`** | 8/8 | **1.99 s** | **21.3 tok/s** |
+**Two things to check on any model before trusting it with this app:**
 
-`lfm2.5:8b` is an 8B model with **~1B active parameters** per token (MoE). On a CPU that is
-decisive: decode is bandwidth-bound, so reading one eighth of the weights per token is a
-2.5× win.
+1. **Does it call tools at all?** A model that answers in prose when a tool is offered cannot
+drive the chat, however well it talks.
+2. **Does it finish, or think forever?** With `num_predict` unset a reasoning model spends the
+   budget thinking and returns an empty answer (see §1b).
 
-**Honest caveat:** 8 easy messages is not a benchmark. Both scored perfectly because the
-samples were unambiguous. Re-run `tools/compare_models.py` on ~50 real redacted messages
-before trusting either on messy input.
+[`tools/probe_chat.py`](tools/probe_chat.py) runs both checks plus the four pinned tools against
+a live app in a few minutes:
+
+```bash
+python -m tools.probe_chat --model your-model:latest
+```
 
 ---
 
@@ -185,19 +190,38 @@ ollama serve                 # run the server manually
 
 ---
 
-## 7. What we chose on this machine, and why
+## 7. Models — swap them for your own
 
-**This is one machine's measurement, not a recommendation.** Model choice is the least
-portable decision in the project — someone cloning this likely has better hardware and
-better models than a CPU-only laptop, and should use them. See `relate_comms/models.py` for
-the current list and the capability tuples beside it.
+**The three models in `relate_comms/models.py::MODELS` are whatever one CPU-only machine had
+installed. They are not a recommendation and the app is not tuned to them.** Replace the tuple
+with your own and you are done — it drives the chat dropdown, the default, and the health
+response. Nothing else changes and no UI control is greyed out.
 
-| | |
-|---|---|
-| **Runtime** | Ollama — single installer, no Python deps, and **grammar-constrained JSON** |
-| **Chat model** | An MoE 8B (~1B active) for speed on CPU, and an 8B dense for tool reliability. Measured here; **4B-class models failed at tool use outright**. |
-| **Embeddings** | `embeddinggemma` — 768-dim, 621 MB. **Needs task prefixes** or retrieval quality silently drops |
-| **Rejected** | The iGPU (shared bus, no gain). IPEX-LLM/BigDL (Intel archived it). |
+```python
+# relate_comms/models.py
+MODELS = ("your-model:latest", "another:7b")
+```
 
-Despite the name, **nothing here talks to a cloud.** `OLLAMA_NO_CLOUD=1` is set, and the
-whole point of this project is that the data stays on the disk.
+**Raw Cypher is separate, and a fork should enable it.** `RAW_CYPHER_MODELS` is the list offered
+`run_cypher` under `-auto-`. It is empty here because a small model writing Cypher fails
+*silently* — a wrong property returns zero rows and raises nothing, so the model reports
+"nothing found" over data that exists. A model that has proved it writes this schema goes in:
+
+```python
+RAW_CYPHER_MODELS = ("your-model:latest",)
+```
+
+That is the whole opt-in. There is no other edit and no setting to find. It grants `-auto-`
+the raw-Cypher tool *in addition to* the seven templates — it is not MCP, which is a separate,
+wider surface.
+
+Measure before enabling: a model that cannot write Cypher will not fail loudly. See
+`tools/probe_chat.py` for a fast live check of whichever model you pick.
+
+### What the chat needs from a model, in one line
+
+Native tool calling, and a **budget you set**: `num_predict` must be set or a reasoning model
+spends the whole budget thinking and returns nothing (§1a/1b). Beyond that, a stronger model is
+strictly better here.
+
+---

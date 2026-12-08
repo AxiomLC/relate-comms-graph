@@ -34,7 +34,7 @@ import sys
 import time
 from typing import Any
 
-from relate_comms import models, paths, tools
+from relate_comms import bench_log, models, paths, tools
 from relate_comms.tools import _FLAT_TO_SLOT, _SLOT_NAMES
 
 OLLAMA = "http://127.0.0.1:11434"
@@ -665,11 +665,9 @@ def main(argv: list[str] | None = None) -> int:
             mark = "ok " if (trial["chose_right_tool"] and trial["chose_right_template"]) else "!! "
             got = trial["got_template"] or trial["got_tool"] or "(no call)"
             print(f"  {mark}{trial['ms']:>7.0f} ms  got {got}", flush=True)
-        out = paths.profile_dir() / "llm_choice_bench.jsonl"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with out.open("a", encoding="utf-8") as handle:
-            for trial in trials:
-                handle.write(json.dumps(trial, ensure_ascii=False, default=str) + "\n")
+        bench_log.append("llm_choice_bench", trials,
+                         keep=max(bench_log.MAX_LINES, len(trials)))
+        out = bench_log.bench_path("llm_choice_bench")
         _print_choice_summary(trials, args.model)
         print(f"\nfull results: {out}")
         return 0
@@ -682,11 +680,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{mark}{trial['template']:26} {trial['prompt'][:44]!r} -> "
               f"{trial['rows']} rows, ${trial['slot']}={trial['slot_value']!r}")
 
-    out = paths.profile_dir() / "llm_template_bench.jsonl"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("a", encoding="utf-8") as handle:
-        for trial in trials:
-            handle.write(json.dumps(trial, ensure_ascii=False, default=str) + "\n")
+    bench_log.append("llm_template_bench", trials,
+                     keep=max(bench_log.MAX_LINES, len(trials)))
+    out = bench_log.bench_path("llm_template_bench")
 
     _print_summary(trials, args.model)
     print(f"\nseed {seed} · full results: {out}")

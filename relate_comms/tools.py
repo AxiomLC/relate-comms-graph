@@ -1490,11 +1490,11 @@ EMBED_BATCH = 128
 # expects — mixing models' prefix schemes puts two distributions in one index.
 #
 #   nomic-embed-text (v1/v1.5):  document `search_document: `   query `search_query: `
-#   embeddinggemma (retired):    document `title: none | text: `  query `task: search result | query: `
+#   (the retired embedder used different strings; it is not supported and needs no row here)
 #
 # Applied in ONE place each — `_doc_text` and `_query_text` — so every writer and reader of
 # the `emb`/`emb_profile` indexes agrees. A second literal prefix elsewhere would silently
-# drift from these. Sources: nomic-embed model card; EmbeddingGemma model card.
+# drift from these. Source: nomic-embed model card.
 EMBED_DOC_PREFIX = "search_document: "
 EMBED_QUERY_PREFIX = "search_query: "
 
@@ -2818,77 +2818,52 @@ def evidence_counts() -> dict[str, Any]:
     }
 
 
-def kb(section: str | None = None) -> dict[str, Any]:
+def kb(section: str | None = None, query: str | None = None) -> dict[str, Any]:
     """The app itself, and store counts: usage docs, exporting, privacy, how much is stored.
 
-    Call with NO `section` first: that returns the topic index. Then call again with one
-    id from it. Never invent an id — the ids are opaque slugs, not words from the question.
+    **Pass `query` with the user's own words** ("how do I turn on embeddings"). It returns
+    up to three matching sections in full. Leave it empty only to list the topics.
 
-    Pass `section=<id>` to read one topic; no section returns the topic index plus stats.
+    `section=<id>` still reads one exact topic. Ids are opaque slugs — prefer `query`.
     """
     # Imported here, not at module level: `kb.py` imports `tools` for `evidence_counts`
     # and `ToolError`, so a top-level import in both directions would be circular.
     from . import kb as kb_module
 
-    return kb_module.kb(section)
+    return kb_module.kb(section, query)
 
 
-# **The section ids are an enum, so a model cannot invent one.** Measured 2026-12-06 with
-# `tools/kb_bench.py`: offered a free-string `section`, all three local models answered the
-# "call bare first" instruction by guessing a plausible id (`export`, `exporting`) and then
-# never used the index at all — 0/2 correct sections on two plain questions. The ids are
-# opaque slugs, so a guess is never right and the round trip is wasted. The enum is ~150
-# chars and is paid only when `kb` is offered, not per turn.
-#
-# A wrapper rather than a `Literal` in the signature: `kb.py` imports `tools`, so naming the
-# ids at module level would be circular. `kb.py` itself imports only `tools`, not `kb()`, so
-# reading `SECTIONS` inside the wrapper is safe — the same trick `run_cypher_template` uses.
-def _kb_with_schema(section: str | None = None) -> dict[str, Any]:
+# **`query` is a free string now, and the section enum is gone.** Measured 2026-12-08: even
+# with the ids enumerated in the schema, a 4B asked "how do I turn on embeddings" picked a
+# section that merely contains the word "search" and invented a settings toggle. Listing 19
+# ids was the wrong lever — it gives the model MORE to guess between. BM25 over the docs does
+# the routing with no guessing at all, so the schema asks for the question instead of an id.
+def _kb_with_schema(section: str | None = None, query: str | None = None) -> dict[str, Any]:
     """The app itself, and store counts: usage docs, exporting, privacy, how much is stored.
 
-    Call with NO `section` first: that returns the topic index. Then call again with one
-    id from it — the ids are enumerated in the schema, so never pass a word from the
-    question in their place.
-
-    Pass `section=<id>` to read one topic; no section returns the topic index plus stats.
+    Pass `query` with the user's words — the best-matching sections come back in full.
     """
-    return kb(section)
+    return kb(section, query)
 
 
-def _kb_section_ids() -> list[str]:
-    from . import kb as kb_module
-
-    return [entry["id"] for entry in kb_module.SECTIONS]
-
-
-# **The enum is filled in lazily, on the first schema read.** Measured 2026-12-06: resolving
-# it at import time dies with `partially initialized module 'relate_comms.kb'` — `kb.py`
-# imports `tools` at module level, so `SECTIONS` does not exist yet when this file is first
-# executed. `schema` is only read when a tool is described (the chat prompt, MCP listing),
-# which is always after every module has finished importing, so this is a safe place to
-# resolve it and it keeps one source of truth.
 _KB_SCHEMA_OVERRIDE: dict[str, Any] = {
+    "query": {
+        "type": "string",
+        "description": (
+            "The user's question in their own words, e.g. 'how do I turn on embeddings'. "
+            "Returns the best-matching sections in full."
+        ),
+    },
     "section": {
         "type": "string",
         "description": (
-            "Leave empty on the first call to list the topics, then pass one of these ids."
+            "Optional exact topic id, only if you already know it. Prefer `query`."
         ),
-    }
+    },
 }
 
 
-def _kb_enum() -> dict[str, Any]:
-    """The override with the real ids filled in. Called by `Tool.schema`."""
-    return {
-        "section": {
-            **_KB_SCHEMA_OVERRIDE["section"],
-            "enum": _kb_section_ids(),
-        }
-    }
-
-
 _kb_with_schema.__schema_override__ = _KB_SCHEMA_OVERRIDE  # type: ignore[attr-defined]
-_kb_with_schema.__schema_enum__ = _kb_enum  # type: ignore[attr-defined]
 _kb_with_schema.__name__ = "kb"
 _kb_with_schema.__qualname__ = "kb"
 

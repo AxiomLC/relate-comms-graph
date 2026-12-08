@@ -189,9 +189,10 @@ Full config for each client, and the key-generation order, is in [`SETUP.md` §4
 | **Indexes in one file** | words and meaning in the same embedded store, fused by rank in one statement. |
 
 **Honest limitations.** A working prototype, not a product. The graph lives in RAM (Relate's
-documented limit). The AI chat is the least proven part — it works on `qwen3.5:4b` but not on
-arbitrary small models; **a larger model does better, and that is the intended deployment.** The
-seven-template set is scaffolding for weak local models, not the ceiling.
+documented limit). The AI chat needs a model that calls tools; the app does not ship one, and
+**a larger model does better — that is the intended deployment.** The seven-template set is
+scaffolding for weak local models, not the ceiling. See
+[`SETUP.md` §3](SETUP.md) to point it at your own model.
 
 ---
 

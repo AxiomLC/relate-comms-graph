@@ -85,6 +85,19 @@ def profile_dir() -> Path:
     return store_dir() / "profile"
 
 
+def bench_dir() -> Path:
+    """Where `tools/*_bench.py` and `tools/mcp_eval.py` append their JSONL.
+
+    **Not `profile/`.** That folder's contract is runtime state the app reads at rest —
+    `identity.json`, `ingested.json`, `mcp.json`, the heartbeat, the activity traces.
+    Bench output is evidence from a developer action: nothing in the app ever reads a
+    `*_bench.jsonl`, and one of them grew to 1.1 MB inside a folder that also holds the
+    owner's identity and the MCP keys. Same trust level (gitignored, never committed),
+    different lifecycle.
+    """
+    return store_dir() / "bench"
+
+
 def fixtures_root() -> Path:
     return ROOT / "tests" / "fixtures"
 

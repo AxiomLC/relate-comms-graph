@@ -391,7 +391,14 @@ textarea::placeholder {
 .kb-section summary {
   cursor: pointer;
   font-size: 12.5px;
+  /* A TOP-LEVEL topic heading — "How to query this graph" — is a waypoint in a long
+     list, so it reads stark white against the blue body text beneath it. The child
+     guides below take their own colour; see `.kb-child summary`. */
   color: var(--text);
+}
+
+.kb-section > summary {
+  color: #ffffff;
 }
 
 .kb-section summary:hover {
@@ -435,8 +442,21 @@ textarea::placeholder {
   white-space: pre-wrap;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--kb-doc-text, #eef2f7);
+  /* A bright white-blue — near-white with a cold cast, NOT the accent `--blue-glow`
+     (which reads blue-first and is shared with buttons and active states). This is a
+     separate rank of text: dark panel, white heading above, this below. */
+  color: #e6f0ff;
   padding: 6px 0 2px 12px;
+}
+
+/* A sub-section's own prose — the export guides' paragraphs — loudest of the three:
+   white heading, bright blue body, and here the body on a faint blue wash so a nested
+   guide stays legible when several are opened at once. */
+.kb-section.kb-child .kb-doc {
+  color: #e6f0ff;
+  background: rgb(200 225 255 / 0.05);
+  border-radius: 4px;
+  padding: 6px 8px 4px 10px;
 }
 
 /* ------------------------------------------------------------------ boot log */

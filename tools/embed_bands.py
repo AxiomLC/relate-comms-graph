@@ -3,8 +3,8 @@
 `Embed_Debug.md` §6 step 2: sample N queries, record the top-1 score per query for a
 labelled real/noise set, and derive any floor from that measurement rather than guessing.
 
-This calls `tools.search_vector` (the raw vector leg, which now embeds the query with the
-EmbeddingGemma *query* prefix) and prints, per probe, the top-3 message scores and a
+This calls `tools.search_vector` (the raw vector leg, which embeds the query with the
+nomic `search_query: ` prefix) and prints, per probe, the top-3 message scores and a
 snippet. Group the output by REAL / NOISE to see whether the two distributions separated.
 
 Usage:

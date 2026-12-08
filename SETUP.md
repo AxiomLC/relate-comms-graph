@@ -235,35 +235,50 @@ replace. Other platforms are untouched.
 
 ## 3. The AI chat
 
-Install [Ollama](https://ollama.com) and pull a model that supports tool calling:
+Install [Ollama](https://ollama.com) and pull a model with native tool calling, then put its
+tag in the app:
 
-```bash
-ollama pull qwen3.5:4b
+```python
+# relate_comms/models.py
+MODELS = ("your-model:latest",)
 ```
 
-**Read this before choosing a model.** The models in `MODELS` are the ones this box happened
-to have, not a recommendation. Measured here:
+That tuple is the whole configuration — it drives the chat dropdown, the default model, and the
+`/api/health` response. **The three entries shipped in it are just what one CPU-only machine had
+installed.** Replace them; nothing in the app is tuned to them, and no UI control is greyed out
+by model choice.
 
-| model | result on this machine |
-|---|---|
-| `qwen3.5:4b` | **the only one that completed a turn reasonably** — picks a template, fills its slots, answers |
-| `lfm2.5:8b` | reasons for ~60 s, calls the tool correctly, then is cut off mid-thought and returns an empty reply |
-| `qwen3:8b` | stalls on tool selection — a template pin produced 21 tokens and no call |
+**Check your model before trusting it.** `tools/probe_chat.py` runs a live app through five
+probes (load time, prompt comprehension, and each pinned tool) in a few minutes:
 
-**A strong model will do better, and you should use one if you can.** This is a desktop app on
-a CPU-only machine; that constraint is mine, not the app's. Tool calling and constrained
-selection are exactly what larger dense models are good at.
+```bash
+python -m tools.probe_chat --model your-model:latest
+```
 
-**To change the model**, edit `MODELS` in [`relate_comms/models.py`](relate_comms/models.py).
-The list also drives the chat dropdown. Two capability tuples sit beside it:
+A model that cannot call tools, or that thinks until its budget runs out, will show up there
+immediately.
 
-- `CYPHER_MODELS` — which models are offered the raw-Cypher tool under `-auto-`. **A caution
-  calibrated on one machine, not a design rule.** Re-measure on your hardware and edit it.
-- A model **not** in `MODELS` is trusted, so your own pull is never blocked.
+### Raw Cypher is a separate opt-in — forks should consider it
 
-**The chat is the least proven part of this app.** It works, but not on arbitrary models.
-Expect to adjust the prompt in `app/routers/chat.py` for how yours behaves — the vocabulary
-section is where a different model will need its own phrasing.
+`RAW_CYPHER_MODELS` decides which models are offered `run_cypher` under `-auto-`. **It is empty by
+default**, because a small model writing Cypher fails *silently*: a wrong property returns zero
+rows and raises nothing, so it reports "nothing found" over data that exists. The seven
+templates exist so this is never necessary.
+
+If your model can write this schema, add it — this is the entire change:
+
+```python
+RAW_CYPHER_MODELS = ("your-model:latest",)
+```
+
+It adds raw Cypher to `-auto-` alongside the templates. It is not MCP, which is a separate and
+wider surface. Measure first: the failure mode looks like an empty store, not an error.
+
+> A model **not** in `MODELS` is trusted, so an unknown model is never blocked from `run_cypher`
+> either — it is assumed a deliberate pull.
+
+**Expect to tune the prompt** in `app/routers/chat.py` for how your model behaves. The
+vocabulary section is where a different model usually needs its own phrasing.
 
 ### Using a hosted model instead of Ollama
 

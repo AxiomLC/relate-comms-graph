@@ -1,38 +1,39 @@
-# EmbedQueryResearch — vector retrieval on a CPU-only box: model, prefixes, settings, findings
+# EmbedQueryResearch — vector retrieval on a CPU-only box: what was decided, and why
 
-**Status:** resolved 2026-12-07. This is the *research record* behind the retrieval layer —
-how we chose the embedding model, the task prefixes and the ingest settings for a **CPU-only
-Windows box (no GPU)**, the human-authored questions we ran an MCP-only agent against, and what
-came back. **`SEARCH.md` is the front door** (schema + tools + the rules); read this when you
-need the *why*, the measurements, or to re-run the calibration.
+**Status:** resolved 2026-12-07. This is the *research record* behind the retrieval layer.
+All three fixes below are **implemented in the code**; nothing in §1–§3 is a pending task.
+**`SEARCH.md` is the front door** (schema + tools + the rules); read this when you need the
+*why*, the measurements, or to re-run the calibration.
 
-**How to read the markers:** *verified against this store* (**VERIFIED**), *quoted from a primary
-source* (URL given), or *inference* (**INFERRED** — measure before trusting).
+**How to read the markers:** *verified against this store* (**VERIFIED**), *quoted from a
+primary source* (URL given), or *inference* (**INFERRED** — measure before trusting).
 
-**The store across the investigation** moved twice: first `embeddinggemma` (1,465 messages, 985
-embedded) then the current Nov-2026 world with **`nomic-embed-text`** (2,446 messages, 1,711
-embedded, 735 screened out, 62 MB). Ollama `0.40.16`, CPU-only.
+**The store across the investigation** moved twice: first under the previous embedder, then
+the current Nov-2026 world with **`nomic-embed-text`** (2,446 messages, 1,711 embedded, 735
+screened out, 62 MB). Ollama `0.40.16`, CPU-only.
 
 ---
 
 ## 0. Summary — the findings
 
-**A single cosine floor is the wrong tool for this model, on this box.** Both embedders pack
+**A single cosine floor is the wrong tool for this model, on this box.** The embedder packs
 vectors into a narrow cone (anisotropy): Google's own unrelated-sentence example scores **0.688**
 and `king`/`car` **0.835**; on our store a relevant message scored **0.745** (dropped by a 0.75
 floor) while noise scored **0.777** (admitted). **Real and noise bands overlap** — no cutoff
-separates them, at any value, on either model.
+separates them, at any value, on either model tried.
 
-**Three things fixed retrieval, in this order (one at a time, measured):**
+**Three things fixed retrieval, in this order (one at a time, measured). All three are done:**
 
 1. **Task prefixes** — the model is asymmetric; documents and queries must carry *different*
    prefixes (nomic: `search_document: ` / `search_query: `). Ollama adds neither. Applied in
-   `tools._doc_text`/`_query_text`; the store was re-embedded.
-2. **A better model for a CPU box** — `nomic-embed-text` (768d, 274 MB) replaced
-   `embeddinggemma` (768d, 622 MB). Same dimensions → drop-in re-embed, no index change. Rank-1
-   retrieval precision jumped: `cameras`→Nikon, `kitchen appliances`→KitchenAid, `my car`→Subaru.
+   `tools.EMBED_DOC_PREFIX` / `EMBED_QUERY_PREFIX` via `tools._doc_text`/`_query_text`; the
+   store was re-embedded. **Implemented.**
+2. **A better model for a CPU box** — `nomic-embed-text` (768d, 274 MB) replaced the previous
+   embedder. Same dimensions → drop-in re-embed, no index change. Rank-1 retrieval precision
+   jumped: `cameras`→Nikon, `kitchen appliances`→KitchenAid, `my car`→Subaru. **Implemented.**
 3. **The floor retired, replaced by corroboration** — a vector hit drives a hop only if it is the
    vector leg's **top-1** or is also word-matched. `VECTOR_FLOOR` is now `0.0` (off).
+   **Implemented.**
 
 **The honest remaining limit:** a **semantic-only** topic (the words are absent from the messages)
 returns few hits and one is weak evidence, because even nomic cannot rank a real topical hit above
@@ -127,42 +128,29 @@ still scores high. See §5.
 
 ---
 
-## 3. The second defect: **missing task prefixes** (VERIFIED)
+## 3. The second defect: missing task prefixes (VERIFIED, FIXED)
 
-`embeddinggemma` is **asymmetric**: queries and documents must be embedded with **different
-prefixes**. Ollama's `/api/embed` adds **neither** — it embeds whatever string you pass.
+The embedder is **asymmetric**: queries and documents must be embedded with **different**
+prefixes. Ollama's `/api/embed` adds **neither** — it embeds whatever string you pass.
 
-Google's documented prefixes (model card):
+At the time of the investigation the code sent raw bodies and raw queries, unprefixed — the
+primary source says that costs 5–10 retrieval points and shifts the similarity distribution,
+compounding §2.
 
-| Use | Prefix |
+### 3.1 The fix, as implemented
+
+| Where | Prefix |
 |---|---|
-| Query (retrieval) | `task: search result \| query: {content}` |
-| Document | `title: {title \| "none"} \| text: {content}` |
+| `tools.EMBED_DOC_PREFIX`, applied by `_doc_text` (bodies and composed profiles) | `search_document: ` |
+| `tools.EMBED_QUERY_PREFIX`, applied by `_query_text` | `search_query: ` |
 
-Source: <https://gemma.ai/models/embeddinggemma/model-card-v1>
+Both live in **one literal each**, in `relate_comms/tools.py`, so every writer and reader of
+the `emb`/`emb_profile` indexes agrees — a second copy elsewhere would silently drift.
 
-### 3.1 What our code actually sends
-
-**`relate_comms/tools.py`:**
-
-- `_embed_chunk()` posts `{"model", "input": chunk}` to `/api/embed` — **no prefix.**
-- `embed_messages()` builds `texts = [(row["body"] or "")[:4000] for row in keep]` and calls
-  `_embed(texts)` — **raw body, no document prefix.**
-- `embed_query()` calls `_embed([needle])` — **raw query, no query prefix.**
-- `models.py`: `EMBED_MODEL = "embeddinggemma"`; `EMBED_DIMENSIONS = 768`.
-
-**Result:** documents and queries are both embedded unprefixed. Google says missing prefixes
-costs 5–10 retrieval points and shifts the similarity distribution — compounding §2.
-
-### 3.2 The fix (to implement, then re-embed)
-
-1. In `embed_messages`: prefix each body with **`"text: " + body`** (messages have no
-   meaningful title; `"title: none | text: …"` is also valid — test both).
-2. In `embed_query`: prefix the query with **`"task: search result | query: " + q`**.
-3. **Re-embed every message** (old vectors become incomparable once the document side
-   changes). `embed_messages` only touches `m.emb IS NULL`, so a re-embed pass needs a
-   wipe of `emb` first (or a new property).
-4. **Re-measure the floor** (§6) on the re-embedded store.
+**The re-embed is a separate step, and it is load-bearing.** `embed_messages` only touches
+`m.emb IS NULL`, so changing the document side leaves old vectors incomparable. Wipe `emb`
+(`flush_embeddings`, which strips `emb`, `emb_profile` and `emb_skipped`) then re-run the
+embed pass, or use `scripts/reembed.py`.
 
 ⚠️ Do **not** apply the query prefix to stored documents or vice-versa — they are different
 task strings on purpose.
@@ -259,32 +247,14 @@ step 2 shows a clean gap, making steps 3–4 trivial.
 
 ---
 
-## 7. Embedding model: is gemma the only option on this box?
+## 7. The embedding model, and the settings that followed from it
 
-**Installed (VERIFIED via `ollama list`):** only `embeddinggemma:latest` (622 MB, gemma3,
-768d). The rest are chat models (qwen3:8b, qwen3:1.7b, lfm2.5:8b, qwen3.5:4b). **CPU-only.**
-
-**Available to pull, sized for a CPU box:**
-
-| Model (Ollama tag) | Download | Dims | Context | Notes |
-|---|---|---|---|---|
-| **nomic-embed-text** | 274 MB | **768** | 8K native | **Best CPU default**; beats ada-002; **drop-in 768 — no index-dimension change**; Matryoshka (can shrink) |
-| all-minilm | 46 MB | 384 | 512 | tiny, weakest — prototypes only |
-| mxbai-embed-large | 670 MB | 1024 | 512 | strong short-text; **needs re-index at 1024** |
-| bge-m3 | 1.2 GB | 1024 | 8192 | multilingual; heavier than needed |
-| qwen3-embedding:0.6b | 639 MB | 32–1024 | 32K | long context, capable |
-
-Sources: <https://localaimaster.com/blog/best-ollama-embedding-models>,
-<https://techsy.io/.../run-embedding-models-locally-with-ollama>,
-<https://www.promptquorum.com/prompt-bites/best-embedding-model-local-rag>
-
-**Verdict (settled 2026-12-07): `nomic-embed-text` is the pick for this CPU box.** Same 768
-dims as gemma (so switching needs only a re-embed, no dimension change), ~half the size,
-well-behaved on short texts, and a documented local-RAG default. It is now
-`models.EMBED_MODEL`. Retrieval precision is clearly better than gemma's (rank-1 lands on the
-right message: `cameras`→Nikon, `kitchen appliances`→KitchenAid, `my car`→Subaru,
-`databases`→MongoDB). It is **not** a fix for the score-band overlap — that is inherent and is
-why the floor is retired (§6).
+**Decided 2026-12-07: `nomic-embed-text` (768d, 274 MB), and it is in `models.EMBED_MODEL`.**
+Same 768 dims as what it replaced, so switching needed only a re-embed and no index change.
+Rank-1 lands on the right message: `cameras`→Nikon, `kitchen appliances`→KitchenAid,
+`my car`→Subaru, `databases`→MongoDB. It is **not** a fix for the score-band overlap — that is
+inherent to the corpus and is why the floor is retired (§6). The only real fix left is a
+reranker.
 
 **Non-GPU settings that worked (this box).** These are measured, not defaults, and are what a
 re-baseline should reproduce:

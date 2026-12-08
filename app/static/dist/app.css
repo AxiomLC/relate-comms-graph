@@ -317,6 +317,9 @@ textarea::placeholder {
   font-size: 12.5px;
   color: var(--text);
 }
+.kb-section > summary {
+  color: #ffffff;
+}
 .kb-section summary:hover {
   color: var(--orange-text, #d97a2b);
 }
@@ -350,8 +353,14 @@ textarea::placeholder {
   white-space: pre-wrap;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--kb-doc-text, #eef2f7);
+  color: #e6f0ff;
   padding: 6px 0 2px 12px;
+}
+.kb-section.kb-child .kb-doc {
+  color: #e6f0ff;
+  background: rgb(200 225 255 / 0.05);
+  border-radius: 4px;
+  padding: 6px 8px 4px 10px;
 }
 .bootlog {
   position: fixed;

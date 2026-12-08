@@ -37,7 +37,7 @@ import sys
 import time
 from typing import Any
 
-from relate_comms import kb as kb_module
+from relate_comms import bench_log, kb as kb_module
 from relate_comms import models, paths, tools
 
 OLLAMA = "http://127.0.0.1:11434"
@@ -402,14 +402,7 @@ def _run(model: str, cases: tuple[dict[str, Any], ...], level: int) -> list[dict
 
 
 def _append_jsonl(trials: list[dict[str, Any]]) -> None:
-    try:
-        path = paths.profile_dir() / "kb_bench.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            for trial in trials:
-                handle.write(json.dumps(trial) + "\n")
-    except OSError:
-        pass  # a bench that cannot log still reports to the terminal
+    bench_log.append("kb_bench", trials, keep=max(bench_log.MAX_LINES, len(trials)))
 
 
 def _summary(trials: list[dict[str, Any]], model: str, level: int) -> dict[str, Any]:

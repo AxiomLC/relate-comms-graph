@@ -111,11 +111,37 @@ def test_the_tool_wrapper_is_registered_and_read_only():
     assert result["app_sections"]
 
 
-def test_the_tool_schema_exposes_only_section():
-    """`section` is the one argument; nothing else may be settable by a model."""
+def test_the_tool_schema_takes_a_query_not_an_id_enum():
+    """**`query` is the argument now; `section` is the fallback.**
+
+    Measured 2026-12-08: even with all 19 ids enumerated, a 4B asked "how do I turn on
+    embeddings" picked a section whose doc merely contains "search" and invented a settings
+    toggle. Enumerating ids gave it more to guess between. BM25 over the docs routes without
+    the model choosing, so the schema asks for the question.
+    """
     schema = tools.REGISTRY["kb"].schema
-    assert list(schema["parameters"]["properties"]) == ["section"]
+    props = schema["parameters"]["properties"]
+    assert set(props) == {"query", "section"}
     assert schema["parameters"]["required"] == []
+    assert "own words" in props["query"]["description"]
+
+
+def test_a_query_returns_the_matching_sections_with_their_docs():
+    """The behaviour the schema exists for: ask in words, get the right docs whole."""
+    result = tools.kb(query="how do I turn on embeddings so search by meaning works?")
+
+    assert result["match_count"] >= 1
+    ids = [s["id"] for s in result["app_sections"]]
+    assert ids[0] == "ingest", ids
+    assert all(s.get("doc") for s in result["app_sections"])
+
+
+def test_a_query_that_matches_nothing_says_so():
+    """No nearest-guess. A wrong section is what produced the invented answer."""
+    result = tools.kb(query="zzzz qqqq wwww")
+    assert result["match_count"] == 0
+    assert result.get("note")
+    assert result["app_sections"], "the index is still offered"
 
 
 def test_the_description_tells_a_model_when_to_call_it():

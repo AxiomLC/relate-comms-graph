@@ -43,7 +43,7 @@ import time
 from typing import Any
 
 from app.routers.chat_viewer import viewer_rows
-from relate_comms import paths, tools
+from relate_comms import bench_log, paths, tools
 from sample_writer import fuzz
 
 
@@ -216,11 +216,8 @@ def main(argv: list[str] | None = None) -> int:
             continue
         trials.append(_trial(kind, "exact", names[0], "find_entity"))
 
-    out = paths.profile_dir() / "search_bench.jsonl"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("a", encoding="utf-8") as handle:
-        for trial in trials:
-            handle.write(json.dumps(trial, ensure_ascii=False, default=str) + "\n")
+    bench_log.append("search_bench", trials, keep=max(bench_log.MAX_LINES, len(trials)))
+    out = bench_log.bench_path("search_bench")
 
     _print_summary(trials, seed)
     print(f"\nfull results: {out}")

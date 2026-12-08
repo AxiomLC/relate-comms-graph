@@ -303,15 +303,19 @@ def test_the_prompt_explains_the_two_pass_round_trip():
     one round it has. The code enforces one round; only the prompt can explain it.
     """
     prompt = chat_module.SYSTEM_PROMPT
-    assert "HOW A TURN WORKS" in prompt
-    assert "One tool round" in prompt
-    assert "No repeat" in prompt
+    assert "TURNS:" in prompt
+    assert "ONE tool call" in prompt
+    # **A chat turn is not a tool round.** The old wording said both, two lines apart, and a
+    # model reading it either skipped the tool on turn 2 or expected a second tool call the
+    # server refuses. What matters now: a later user message MAY call a tool again.
+    assert "may call a tool" in prompt
+    assert "Do not re-run the same call" in prompt
 
 
 def test_the_prompt_says_the_pane_shows_the_rows():
     """Measured: the model re-listed every hit in prose, duplicating what the Viewer
     already showed and spending tokens on the answer pass."""
-    assert "do not repeat them in prose" in chat_module.SYSTEM_PROMPT.lower()
+    assert "do not repeat them" in chat_module.SYSTEM_PROMPT.lower()
 
 
 def test_the_prompt_says_to_ask_when_the_subject_is_unclear():
@@ -331,13 +335,14 @@ def test_the_prompt_no_longer_teaches_cypher():
     prompt = chat_module.SYSTEM_PROMPT
     # `run_cypher` as a *tool*, not as the prefix of `run_cypher_template`, which is the
     # template tool's name since 2026-12-02.
-    assert "run_cypher " not in prompt
-    assert "run_cypher," not in prompt
-    assert "run_cypher`" not in prompt
+    # The base prompt no longer teaches the schema...
     assert "MATCH (" not in prompt
-    # What replaced it: the template contract.
-    assert "RUN_CYPHER_TEMPLATE" in prompt
-    assert "no Cypher" in prompt
+    # ...and run_cypher is scoped, not taught: a capable model may reach for it, everyone
+    # else never sees the tool and the line is inert.
+    assert "if `run_cypher` is among your tools" in prompt
+    # What replaced the schema: the template contract.
+    assert "run_cypher_template" in prompt
+    assert "No Cypher here" in prompt
     # ...and the conditional block is not leaked into the base prompt.
     assert "Thread, Correspondent, Message, Place" not in prompt
 
@@ -383,8 +388,11 @@ def test_the_prompt_says_names_are_resolved_not_fuzzy():
     is refused by `query._require_name`, and a display name is not a substring of its own key, so
     a pasted key was a guaranteed 0 rows read as missing data.
     """
-    prompt = chat_module.SYSTEM_PROMPT.lower()
+    prompt = " ".join(chat_module.SYSTEM_PROMPT.lower().split())
+    # **The rule is name-vs-key, however it is phrased.** A slot takes what the Viewer
+    # shows; a pasted key is refused by `query._require_name` and reads as missing data.
     assert "never a key" in prompt
+    assert "near miss is resolved" in prompt
     # **The old line "a misspelling is 0 rows" is gone, and must not come back.** It is no longer
     # true — `_nearest_name` resolves a near miss — and a prompt that states a false contract is
     # worse than one that says nothing, because the model then reports 0 rows as missing data.
@@ -401,17 +409,21 @@ def test_the_prompt_prefers_fulltext_for_an_exact_word():
 
 
 def test_run_cypher_is_offered_under_auto_only_to_a_capable_model(monkeypatch):
-    """**The escape hatch, without the trap.** Under `-auto-` a capable model gets
-    `run_cypher` alongside the templates; a 4B does not, because a wrong query returns
-    zero rows and raises nothing, so it would answer confidently from no data.
+    """**The escape hatch, without the trap.** Under `-auto-` a model in `RAW_CYPHER_MODELS` gets
+    `run_cypher` alongside the templates; a model not in it does not, because a wrong query
+    returns zero rows and raises nothing, so it would answer confidently from no data.
 
-    The list is a **local caution, not a design limit** — an unknown model is trusted, so
-    a dev's stronger model gets the tool without an edit.
+    **`RAW_CYPHER_MODELS` is empty on this machine on purpose** — every model installed here is
+    small, and each one mangles raw Cypher. A fork adds its own capable model to that tuple
+    and this test covers both directions from whatever the tuple holds.
     """
     from relate_comms import models as models_module
 
-    for model, expected in (("qwen3:8b", True), ("qwen3.5:4b", False),
-                            ("some/dev-model", True)):
+    capable = models_module.RAW_CYPHER_MODELS[0] if models_module.RAW_CYPHER_MODELS else None
+    cases = [("some/dev-model", True), ("qwen3.5:4b", False)]
+    if capable:
+        cases.append((capable, True))
+    for model, expected in cases:
         seen = _capture_allowed(monkeypatch, model=model)
         chat_module.chat(_request())
         assert ("run_cypher" in seen["allowed"]) is expected, model
@@ -448,19 +460,26 @@ def test_a_sub_8b_model_is_marked_cypher_incapable():
     `run_cypher` out of a 4B's `-auto-` tool list.
 
     ⚠️ The list is a caution calibrated on this box, not a rule about model size: a dev
-    re-measures and edits `CYPHER_MODELS`. Nothing else in the server depends on it.
+    re-measures and edits `RAW_CYPHER_MODELS`. Nothing else in the server depends on it.
     """
     from relate_comms import models as models_module
 
-    assert "qwen3.5:4b" not in models_module.CYPHER_MODELS
+    assert "qwen3.5:4b" not in models_module.RAW_CYPHER_MODELS
     assert models_module.cypher_capable("qwen3.5:4b") is False
 
 
-def test_the_8b_models_are_cypher_capable():
+def test_the_installed_models_are_not_cypher_capable():
+    """Every model shipped in `MODELS` is a small local one, and every one of them mangles
+    raw Cypher — so none is offered it under `-auto-`. `RAW_CYPHER_MODELS` is empty here.
+
+    **A fork replaces both tuples.** Add a proven model to `RAW_CYPHER_MODELS` and it gets the
+    tool; nothing else changes and no UI pin is greyed.
+    """
     from relate_comms import models as models_module
 
-    assert models_module.cypher_capable("lfm2.5:8b") is True
-    assert models_module.cypher_capable("qwen3:8b") is True
+    for model in models_module.MODELS:
+        assert models_module.cypher_capable(model) is False, model
+    assert models_module.RAW_CYPHER_MODELS == ()
 
 
 def test_an_unknown_model_is_trusted_not_refused():
@@ -485,7 +504,7 @@ def test_health_sends_the_cypher_model_list_to_the_ui(monkeypatch):
 
     monkeypatch.setattr(chat_module.httpx, "get", lambda *a, **kw: _Resp())
 
-    assert chat_module.health()["cypher_models"] == list(models_module.CYPHER_MODELS)
+    assert chat_module.health()["cypher_models"] == list(models_module.RAW_CYPHER_MODELS)
 
 
 def test_health_reports_the_new_default_set(monkeypatch):
@@ -742,6 +761,108 @@ def test_every_model_is_told_about_the_marker(monkeypatch):
         assert any(
             "SHOW:<key>" in m.get("content", "") for m in seen["messages"]
         ), model
+
+
+def test_a_kb_answer_is_cited_with_the_section_title():
+    """**Which section answered is a server fact, not something to ask the model.**
+
+    `kb.search` already ranked the sections, so the head of the list is the one worth naming.
+    Reading it from the tool result means the citation cannot disagree with the docs the
+    model was actually given — the failure a model-written "according to the ingest section"
+    would have.
+    """
+    from relate_comms import kb as kb_module
+
+    result = kb_module.kb(query="how do I turn on embeddings")
+    assert chat_module._kb_citation([{"name": "kb", "result": result}]) == "How ingesting works"
+
+
+def test_there_is_no_citation_to_make_when_nothing_matched():
+    """A no-match `kb` returns the index; an index entry has no `doc`, so nothing is cited.
+
+    Giving the model's honest "I could not find this" a section heading would invent the
+    provenance the answer does not have.
+    """
+    from relate_comms import kb as kb_module
+
+    result = kb_module.kb(query="zzzz qqqq wwww")
+    assert chat_module._kb_citation([{"name": "kb", "result": result}]) is None
+    # And a search turn never cites a section.
+    assert chat_module._kb_citation([{"name": "search_vector", "result": {"rows": []}}]) is None
+
+
+def test_a_kb_query_answer_reaches_the_model_whole(monkeypatch):
+    """**A `kb` answer is prose the user asked for; it must arrive intact.**
+
+    Measured 2026-12-08 from the live log: `kb` returned `{stats, app_sections}`, which
+    matched neither `_for_model` branch, so the model received a 154-char "ask a narrower
+    question" note instead of the doc — and invented "look in the settings for an Ollama
+    option" to fill the gap. The user's own UI test caught what the bench did not.
+
+    Now the routing is done by `kb.search()`, so what comes back is one to three sections
+    with their docs. Those must survive `_for_model` verbatim.
+    """
+    from relate_comms import kb as kb_module
+
+    result = kb_module.kb(query="how do I turn on embeddings")
+    fed = chat_module._for_model("kb", result)
+
+    assert "truncated_for_model" not in fed
+    doc = result["app_sections"][0]["doc"]
+    # The instruction the user needs, in the words the KB actually uses.
+    assert "Embed Ingest" in fed
+    assert "Ingest modal" in fed or "Ingest modal" in doc
+
+
+def test_the_kb_index_still_reaches_the_model_as_a_list():
+    """With no query and no section the caller gets the index — as readable lines.
+
+    Still needed: it is what a no-match query falls back to, and what a model asks for
+    when it does not know the vocabulary.
+    """
+    from relate_comms import kb as kb_module
+
+    fed = chat_module._for_model("kb", kb_module.kb())
+
+    assert "truncated_for_model" not in fed
+    for section in kb_module.index():
+        assert section["id"] in fed, section["id"]
+
+
+def test_a_kb_document_reaches_the_model_whole(monkeypatch):
+    """**A KB section is prose, not rows — it must not be summarised away.**
+
+    Measured 2026-12-08 from the live log: pinning `kb` on the `ollama-models` section sent
+    the model **154 chars** (`{"tool":"kb","truncated_for_model":true,...}`) instead of the
+    1,027-char doc, and it answered "look in the settings for an Ollama option" — bland
+    advice invented to fill the gap. The user's own test caught what the bench did not.
+
+    A how-to answer is only correct if the model can see the steps, the exact tuple names and
+    the file it names. Assert the *content* survives, not just the length.
+    """
+    from relate_comms import kb as kb_module
+
+    doc = kb_module.section("ollama-models")["doc"]
+    fed = chat_module._for_model("kb", {
+        "stats": {"messages": 1},
+        "app_sections": [{"id": "ollama-models", "title": "Your Ollama models", "doc": doc,
+                          "gist": "g"}],
+        "app_version": "2.1",
+        "app_spec_date": "2026-12-06",
+    })
+
+    assert "truncated_for_model" not in fed
+    for needle in ("RAW_CYPHER_MODELS", "relate_comms/models.py", "probe_chat"):
+        assert needle in fed, needle
+
+
+def test_the_prompt_tells_the_model_to_quote_the_kb(monkeypatch):
+    """The instruction that makes a pinned kb turn reproduce the doc rather than paraphrase."""
+    seen = _capture_allowed(monkeypatch, model="qwen3.5:4b")
+    chat_module.chat(chat_module.ChatRequest(message="hello", tool="kb"))
+    joined = " ".join(m.get("content", "") for m in seen["messages"])
+    assert "ARE the answer" in joined
+    assert "do not invent" in joined.lower()
 
 
 def test_the_three_outcomes_are_distinguishable_in_the_trace(monkeypatch, tmp_path):

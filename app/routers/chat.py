@@ -53,7 +53,7 @@ TIMEOUT = httpx.Timeout(connect=3.0, read=180.0, write=10.0, pool=3.0)
 # **`run_cypher` is deliberately absent from the chat** and stays in the registry and on
 # MCP. It is the right tool for a dev with a 14B+ or fine-tuned model, and it is the escape
 # hatch when a template is missing — but a 4B user offered it gets a confident falsehood.
-# The UI still warns on the pin (`models.CYPHER_MODELS`).
+# The UI still warns on the pin (`models.RAW_CYPHER_MODELS`).
 #
 # **`thread_arc` and `message_view` are deliberately absent.** Both need a key from a
 # previous call, which the chat's single tool round cannot supply. Opening a thread is the
@@ -148,35 +148,38 @@ _KB_TOPICS = ", ".join(entry["id"] for entry in kb_module.index())
 
 PROMPT_BUDGET = 1900
 
-SYSTEM_PROMPT = """The user's own messages across platforms, as one graph.
-THE GRAPH: a search row is one Message (`node`,`msg`,`thread`)—cite the message, not the thread.
-It may mention an entity or carry an Attachment.
-`:Merged` marks a Correspondent or entity (Place/Organization/Product) seen on >1 platform
-(`platforms`); a Thread never is. `is_self` = owner.
-USER VOCABULARY — KEYS for run_cypher_template slots:
-"sender"/"who"/"contact"/"correspondent" -> the `person` slot. Chat/conversation -> Thread.
-"company"/"brand"/"place"/"group"/"thing"/"tool"/"possession" -> the `entity` slot.
-"msg"/"text"/"reply"/"email"/"what was said" -> Message, by a `topic` slot.
-photo/file = Attachment. app/channel = a platform.
-WHICH TOOL:
-- app ("how to ___?", settings) = kb. Call it no-section first, then once more with an
-  id from the list. Never invent one.
-- who talks about a subject = who_topic_h (`topic`).
-- what brands/places come up about a subject = entity_topic_h (`topic`,`person`).
-- messages about a subject = messages_topic_h (`topic`).
-- people on several platforms = merged_people (`min_platforms`).
-- an entity two people both mention = entity_alongside (`person_a`, `person_b`).
-- what connects to a company/place = entity_neighbours (`entity`).
-- who stopped discussing = silent_people (`topic`, `since`).
-- a word you know is IN a message = search_fulltext. Meaning = search_vector.
-- nothing above fits = say so; do not approximate.
-HOW A TURN WORKS: One tool round, then answer with no tools. No repeat. Rows land in the
-Viewer; do not repeat them in prose.
-RUN_CYPHER_TEMPLATE: no Cypher; pick one `name(slot)` id, pass each slot as its own argument, do
-not approximate. A slot takes the NAME, never a key. A near miss is resolved; a refusal means
-nothing matches. None fits = say so.
-RULES: never guess counts, names or dates. `truncated` = say it is partial. Unclear =
-one question."""
+SYSTEM_PROMPT = """YOU: assistant in this Comms Graph App; the user's own messages across platforms, as one graph.
+THE GRAPH: a search row is one Message (`node`,`msg`,`thread`) — cite the message, not the thread.
+`:Merged` = seen on >1 platform (`platforms`); a Thread never is. `is_self` = owner.
+USER WORDS: "who"/"sender" = a person. "company"/"brand"/"place" = an entity. App/settings = kb.
+TOOLS (pick by the question):
+- app: what it is, or how to do ___ = kb with `query` = the user's words. Its sections'
+  steps and exact names ARE the answer — paste them; never invent a control.
+- a structural question = run_cypher_template, ONE bare id + its slots (a slot takes the
+  NAME the Viewer shows, never a key; a near miss is resolved): who_topic_h `topic` ·
+  entity_topic_h · messages_topic_h · merged_people `min_platforms` · entity_alongside
+  `person_a,person_b` · entity_neighbours `entity` · silent_people `topic,since`.
+  No Cypher here. None fits = say so.
+- a word you know is in a message = search_fulltext. Meaning = search_vector.
+- nothing fits = say so; do not approximate.
+TURNS: each chat turn = ONE tool call, then your answer. A later user message may call a tool
+again. Do not re-run the same call with the same arguments.
+RESULTS: rows are already in the Viewer; do not repeat them. `search_*` returns message
+rows: `thread_key` = the Thread (`platform:threadid`), `msg` = the Message
+(`platform:threadid:msgid`). A `person:`/`place:`/`organization:`/`product:` key opens
+the node instead.
+SHOW: "show/display/open/view" = end the reply with `SHOW:<key>`, normally the row's
+`thread_key`. A node key only if they asked for that person or entity.
+RAW CYPHER: if `run_cypher` is among your tools and no template fits, write the query.
+RULES: never guess counts, names or dates. `truncated` = say it is partial. Unclear = ask one question."""
+
+
+# **The tools in `_CHAT_TOOLS` are bare names.** `who_topic_h` is a *template id* passed inside
+# `run_cypher_template`, not a tool — but a weak model shown both lists merges them, so the
+# prompt names the templates only under the tool that takes them. Measured 2026-12-08: the 4B
+# sent `template: "who_topic_h(topic)"` (id plus its slot list) until the pin line said
+# "a bare id".
+_TEMPLATE_IDS = "who_topic_h, entity_topic_h, messages_topic_h, merged_people, entity_alongside, silent_people, bridged_threads_h"
 
 
 def pin_line(pinned: str) -> str:
@@ -189,8 +192,24 @@ def pin_line(pinned: str) -> str:
     """
     if pinned == "run_cypher_template":
         return (
-            "One tool is offered: run_cypher_template. Call it now with the best template id and its "
-            "slots, then answer from the rows."
+            "One tool is offered: run_cypher_template. `template` is ONE bare id from: "
+            f"{_TEMPLATE_IDS}. No parentheses, no slots written into it — pass each slot as "
+            "its own argument, using a NAME not a key. Then answer from the rows."
+        )
+    if pinned == "kb":
+        return (
+            "One tool is offered: kb. You MUST call it — never answer an app question from "
+            "memory. Pass `query` as the user's own words (not an id). **The returned docs "
+            "ARE the answer: reproduce their steps and exact names** (buttons, menus, flags, "
+            "file names, tuples) as written. If several come back, use all of them. Do not "
+            "summarise into advice, and do not invent anything they do not say."
+        )
+    if pinned == "search_vector":
+        return (
+            "One tool is offered: search_vector. Call it once with a short `query` of the "
+            "user's topic — their words, not a SQL-like phrase. Then answer from the rows: if "
+            "they ask to see/show/open one, end the reply with `SHOW:<that row's thread_key>` "
+            "(a Thread). Use a `person:` key only if they asked for the person."
         )
     return (
         f"One tool is offered: {pinned}. Call it now, with arguments written from the user's "
@@ -251,8 +270,8 @@ def health() -> dict:
         "available_models": [m for m in models.MODELS if m in names],
         # **What the Cypher pin needs.** The UI greys the pin and shows its tooltip when
         # the selected model is not in this list. Sent as data rather than duplicated in
-        # JSX so the rule lives in `models.CYPHER_MODELS` with its measurement.
-        "cypher_models": list(models.CYPHER_MODELS),
+        # JSX so the rule lives in `models.RAW_CYPHER_MODELS` with its measurement.
+        "cypher_models": list(models.RAW_CYPHER_MODELS),
         # **Every model may ask the Viewer to open one node** — the per-model gate is gone
         # (2026-11-30), so this is reported only so a stale UI can be told apart from a
         # server that ignored the marker. The key is still verified against the results.
@@ -288,7 +307,7 @@ def chat(request: ChatRequest) -> dict:
     # model picks from the whole toolset, and a wrong query returns zero rows and raises
     # nothing — so a model that cannot write Cypher reports missing data over facts that
     # exist. `models.cypher_capable` is a **local caution, not a design limit**: see the
-    # note on `models.CYPHER_MODELS` and re-measure before adding a model there.
+    # note on `models.RAW_CYPHER_MODELS` and re-measure before adding a model there.
     #
     # An unknown model is trusted, so a dev running something stronger than anything in
     # `MODELS` gets `run_cypher` without editing a list. `run_cypher_template` is always present, so
@@ -352,6 +371,20 @@ def chat(request: ChatRequest) -> dict:
         # arguments" is wrong for `run_cypher_template`, which *must* write a template id and slots
         # inside the call. `pin_line` says the right thing for each.
         messages.append({"role": "system", "content": pin_line(pinned)})
+        # **A pinned `kb` turn is given the index before it chooses.** The model has ONE
+        # tool round, and a 4B spends it on a guessed section id: asked about embeddings it
+        # called `kb(section="ollama-models")` (measured 2026-12-08, `history_turns: 0` — no
+        # prior turn, no list ever seen) and then invented a Cypher story. It cannot pick a
+        # section from a list it was never shown, and it will not spend its single round
+        # fetching an index first. So the index is supplied here, as context, and the one
+        # round goes on the section that matters.
+        if pinned == "kb":
+            try:
+                index_text = _for_model("kb", tools.kb())
+            except Exception:  # noqa: BLE001 - an index failure must not kill the turn
+                index_text = ""
+            if index_text:
+                messages.append({"role": "system", "content": index_text})
 
     trace: list[dict[str, Any]] = []
     timings: dict[str, float] = {}
@@ -480,13 +513,27 @@ def chat(request: ChatRequest) -> dict:
                 reply=reply, answer_chars=prompt_chars)
         raise tools.ToolError(
             "The model wrote a query instead of running it. Try again, or switch to "
-            "a model that calls tools (lfm2.5:8b)."
+            "a model that calls tools."
         )
 
     # **The node the model named, if it named one.** Parsed from the tail of the reply and
     # verified against what the tools actually returned, so a hallucinated key can never
     # reach the Viewer. `None` is the normal case and means "list the rows".
     shown = _shown_node(reply, trace, True)
+
+    # **Which KB section answered, stated from the server.** The scorer already knows the
+    # winning id, so making the user (or a later agent) infer it from prose is wasteful — and
+    # a model paraphrasing a doc leaves no trace of which doc it read. One line, above the
+    # answer, in the same shape as a tool row.
+    #
+    # **Only when a `kb` call actually returned a section**, never on a search turn, and only
+    # the first (the scorer already ranked them). A no-match query has no section to name, so
+    # the model's honest "I could not find this" stays uncited instead of being given a
+    # heading it did not earn.
+    if reply.strip():
+        cite = _kb_citation(trace)
+        if cite:
+            reply = f"**KB-Sect: {cite}**\n\n" + reply
 
     _record(
         reply_chars=len(reply),
@@ -760,6 +807,35 @@ _ENTITY_NODE_TYPES = frozenset(
 )
 
 
+def _kb_citation(trace: list[dict[str, Any]]) -> str | None:
+    """The title of the KB section that answered this turn, or `None`.
+
+    **Read from the tool result, not from the model.** The model may name the section in
+    prose (and get it wrong), or not mention it at all while answering from it. The scoring
+    already happened in `kb.search`, so the section the docs came from is a fact the server
+    holds — this reads it rather than asking.
+
+    First `kb` call only: a turn has one tool round, and `kb.search` already ranked the
+    sections, so the head of the list is the one worth naming. A `kb` call with no section
+    (the index, or a no-match fallback) yields `None` — there is no citation to give.
+    """
+    for call in trace:
+        if call.get("name") != "kb":
+            continue
+        result = call.get("result") or {}
+        sections = result.get("app_sections")
+        if not isinstance(sections, list) or not sections:
+            continue
+        first = sections[0]
+        if not isinstance(first, dict):
+            continue
+        # A bare index entry has a `gist` and no `doc`; a no-match fallback is exactly that.
+        if not first.get("doc"):
+            return None
+        return first.get("title") or first.get("id")
+    return None
+
+
 def _strip_show(reply: str) -> str:
     """The reply without its `SHOW:` line — the marker is for the pane, not the reader.
 
@@ -916,6 +992,67 @@ def _for_model(name: str, result: Any) -> str:
     # tool was called with — ~12,000 chars of numbers that cost the budget and say nothing.
     # Measured: without this the projection was still 1,669 against a 1,200 budget.
     if isinstance(result, dict):
+        # **The index is titles and gists — the model's map of what it can ask for.** It was
+        # summarised to a 154-char note like everything else, so a model asked "how do I turn on
+        # embeddings" received `{"tool":"kb","truncated_for_model":true}` with NO titles in it
+        # and guessed a section. It cannot pick from a list it was never shown.
+        #
+        # The index is ~2.9k chars, so it is rendered compactly: `id — title: gist`, one per
+        # line. That is what a model needs to choose; the `stats` half goes, because a how-to
+        # question does not want store counts.
+        if isinstance(result.get("app_sections"), list):
+            index = result["app_sections"]
+            if index and all("doc" not in s for s in index if isinstance(s, dict)):
+                lines = [
+                    f"{s.get('id')} — {s.get('title')}: {s.get('gist', '')}"
+                    for s in index if isinstance(s, dict)
+                ]
+                # **Every id must survive.** 18 sections at full gist ran past
+                # `MAX_TOOL_CHARS` and lost the tail — `mcp-keys`, `ollama-models`, `chat`,
+                # `graph-model`, `running` — which is exactly where an app question lands.
+                # The gist is trimmed, never the id: a model needs the name to call it, and
+                # the title to recognise it; the gist is a hint it can afford to lose.
+                text = "KB SECTIONS (call kb again with one of these ids):\n" + "\n".join(lines)
+                # **Every id must survive.** With gists this now runs past `MAX_TOOL_CHARS`
+                # and dropped the tail — which is where an app question lands. Shorten the
+                # gist until all of them fit; the id and title are what a model needs.
+                for gist_len in (44, 30, 20, 0):
+                    if len(text) <= MAX_TOOL_CHARS:
+                        break
+                    lines = [
+                        f"{s.get('id')} — {s.get('title')}"
+                        + (f": {(s.get('gist') or '')[:gist_len]}" if gist_len else "")
+                        for s in index if isinstance(s, dict)
+                    ]
+                    text = ("KB SECTIONS (call kb again with one of these ids):\n"
+                            + "\n".join(lines))
+                return text
+        # **A KB section is prose the user asked for, so it is passed through WHOLE.** It has no
+        # rows to project, so before this it fell through to the summary at the bottom: the
+        # model got `{"tool":"kb","truncated_for_model":true}` and ~150 chars of note, and
+        # answered "look in the settings for an Ollama option" — bland advice invented to fill
+        # the gap. Measured 2026-12-08 on the `ollama-models` section (1,027 chars of exact
+        # instructions, 154 chars delivered).
+        #
+        # `stats` is dropped when a section is requested: it is store counts, irrelevant to
+        # "how do I ___" and 600 chars of the budget. The `doc` alone fits easily.
+        sections = result.get("app_sections")
+        if isinstance(sections, list) and sections:
+            docs = [s for s in sections if isinstance(s, dict) and s.get("doc")]
+            if docs:
+                # **Trim the LIST, never the docs.** Three matching sections run ~4k chars
+                # against a 1.4k budget, and the old code then fell through to the summary
+                # note — sending the model 194 chars instead of the answer. Sending one whole
+                # doc beats sending three truncated ones, and beats a note by any measure.
+                meta = {k: result.get(k) for k in ("app_version", "app_spec_date", "match_count")
+                        if result.get(k) is not None}
+                for count in range(len(docs), 0, -1):
+                    candidate = {"app_sections": docs[:count], **meta}
+                    candidate_text = json.dumps(candidate, ensure_ascii=False, default=str)
+                    if len(candidate_text) <= MAX_TOOL_CHARS:
+                        return candidate_text
+                # Even one doc is too big: the doc is still the answer, so send it alone.
+                return json.dumps({"app_sections": docs[:1]}, ensure_ascii=False, default=str)
         slick = {k: v for k, v in result.items() if k != "params"}
         # **Project from the sections, never from a pre-split flat list.** The model is handed
         # `nodes` and `messages` as separate lists so it sees what the Viewer shows
@@ -1016,8 +1153,14 @@ def _project_row(row: Any) -> Any:
         out = {
             "node": "Message",
             "thread": row.get("in_thread") or row.get("thread_title"),
-            # The Viewer opens `thread_key`; a model quoting a message needs the message key,
-            # which is the only way a later `message_view` call can name it.
+            # **`thread_key` is the openable id, and it was missing.** `_shown_node` verifies a
+            # SHOW against the keys the tools returned; a message row offered only `msg`, so a
+            # model asked for "the thread that mentions X" held a message key and either SHOWed
+            # nothing or opened a single message. Measured 2026-12-08: `search_vector` returned
+            # 8 message rows and the 4B never SHOWed once, on either turn.
+            "thread_key": row.get("thread_key"),
+            # A model quoting a message needs the message key, which is how a later
+            # `message_view` call names it.
             "msg": row.get("key"),
             # **`with` is who the conversation is with.** The owner's own messages carry a
             # placeholder `sender_name` (an account name, a bare phone number) and read

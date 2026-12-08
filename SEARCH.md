@@ -156,9 +156,9 @@ Returns message rows, each carrying its `thread_key` (the Viewer opens the chat 
 top-1 or is also word-matched (corroboration).**
 
 A vector `SEARCH` always fills its `LIMIT` and returns a score with no relevance floor. The
-obvious gate — `WHERE score >= 0.75` — **does not work**: both embedders pack scores into a
-narrow band, so real and noise overlap and no cutoff separates them (measured; a noise topic
-outscored a real one). Retired `VECTOR_FLOOR` to `0.0`; the union templates
+The obvious gate — `WHERE score >= 0.75` — **does not work**: the embedder packs scores
+into a narrow band, so real and noise overlap and no cutoff separates them (measured; a noise
+topic outscored a real one). Retired `VECTOR_FLOOR` to `0.0`; the union templates
 (`who_topic_h`, `entity_topic_h`, `silent_people`, `bridged_threads_h`) keep a message only if:
 
 ```
@@ -172,10 +172,12 @@ vector-only row. `floor` remains an **explicit abstain hook** (default `0.0` = o
 from the messages) returns few hits and one is weak evidence — the tool tells the model so.
 
 **Model + prefixes:** `nomic-embed-text` (768d), with the model's own task prefixes
-(`search_document: ` / `search_query: `) applied in `tools._doc_text`/`_query_text`.
+(`search_document: ` / `search_query: `) applied in `tools._doc_text`/`_query_text` — one
+literal each (`tools.EMBED_DOC_PREFIX` / `EMBED_QUERY_PREFIX`), so a writer and a reader cannot
+drift. Changing a prefix means a re-embed: old vectors become incomparable.
 
-> **Why, and the measurements:** the full investigation — model choice, prefixes, non-GPU
-> settings, the agent test questions and the band numbers — lives in
+> **Why, and the measurements:** the full investigation — the model decision, the task
+> prefixes, the non-GPU settings, the agent test questions and the band numbers — lives in
 > [`more_docs/EmbedQueryResearch.md`](more_docs/EmbedQueryResearch.md). Re-measure with
 > `tools/embed_bands.py`; re-embed with `scripts/reembed.py`. This section is the *rule*; that
 > file is the *evidence*.

@@ -89,7 +89,7 @@ back; importing the library must not pull in FastAPI.
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
 | `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `viewer_node` (open a key), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
 | `kb.py` | **The Knowledge Base.** `SECTIONS` (15 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
-| `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. **`MODELS` (L30) is the dropdown and the default; `CYPHER_MODELS` (L67) gates raw Cypher; `EMBED_MODEL` (L94) is the vector model. Host comes from `OLLAMA_HOST`, default `http://127.0.0.1:11434` (`tools.py:1668,1705`) — so a non-default Ollama works without a code edit, but a differently-tagged local model needs an edit to `MODELS`.** |
+| `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. **`MODELS` is the dropdown and the default; `RAW_CYPHER_MODELS` decides who is offered raw Cypher under `-auto-` (empty here — add your own); `EMBED_MODEL` is the vector model. Host comes from `OLLAMA_HOST`, default `http://127.0.0.1:11434` — so a non-default Ollama works without a code edit, but a differently-tagged local model needs an edit to `MODELS`.** |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
 
 ### App — `app/`
@@ -239,7 +239,7 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | **`detect_platform()` answers for a directory too** | `discover()` needs to know whether to emit a folder or walk into it. Only the adapters that can read a folder are consulted (messenger, linkedin, whatsapp_html, `_detect_whatsapp`). |
 | **Chat is read-only, permanently** | No write toggle, no `ingest`, no write tool. `_CHAT_TOOLS` in `app/routers/chat.py` is the whole chat surface; MCP's write key is the write surface. Writing from a conversational box is the one place a misread model turn costs data. |
 | **`num_predict: 2048`, `num_thread: 4`, `keep_alive: 5m`** | `num_predict` **must** be set: the default `-1` lets reasoning tokens eat the answer, which is the empty-reply bug. Lowering it cuts the chain mid-thought and *causes* the same bug. `num_thread 4` because the CPU is 4 P-cores + 8 E-cores. |
-| **`think: false` is a 28× speedup where honoured** | `qwen3.5:4b` honours it; `lfm2.5:8b` has no switch. Load-bearing on the models that support it, harmless where it is not. See `tools/set_ollama_env.ps1`. |
+| **`think: false` is a 28× speedup where honoured** | Load-bearing on models that support it, harmless where they do not. See `tools/set_ollama_env.ps1`. |
 | **`OLLAMA_CONTEXT_LENGTH` must equal `num_ctx`** | The env var and the per-request option disagreeing means Ollama truncates at whichever is smaller — from the **front**, which is the system prompt. Re-run the script after changing either. |
 | **Only `Message` carries an embedding** | Thread, Correspondent and every entity kind have zero vectors, so they can never be ranked by similarity. `search_*` find them by **name** (`_node_matches`), which is why the two modes agree on node rows and why a phrasing-only query finds no node. |
 | **Vector search returns one message per thread** | A long conversation otherwise supplies every row: measured, a 440-message thread is 21.6% of the store and appeared in every result list. `MSG_CAP` bounds it to one row, best score winning. |
@@ -418,16 +418,15 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | A route 404s after a rename | The Python server is stale — it loads routes once at startup. Restart it. |
 | Blank page, no console clue | A `const` inside a `useMemo` referenced in its dependency array throws `ReferenceError` every render. |
 | Chat answers a different question | Tool result exceeded `MAX_TOOL_CHARS` (4,000). Summarised, not silently cut. |
-| **Chat prints a Cypher query instead of running it** | The model answered as prose with no tool call — measured on `qwen3:1.7b` (removed 2026-11-30) under `think:false`. `chat()` raises rather than showing a blank run; use `lfm2.5:8b` or `qwen3:8b`. |
-| **Cypher pin shows an orange warning** | The selected model is not in `models.CYPHER_MODELS`. The pin still works; expected is a wrong answer that looks like an empty store. Switch to `qwen3:8b` or leave `-auto-`. |
-| **Chat invents node or edge names** | The schema block is in `SYSTEM_PROMPT`; a hallucinated `Person`/`CONNECTED_TO` means the server is running an older build. Restart it. |
+| **Chat prints a Cypher query instead of running it** | The model answered as prose with no tool call — measured on `qwen3:1.7b` (removed 2026-11-30) under `think:false`. `chat()` raises rather than showing a blank run. |
+| **The model used raw Cypher when a template would do** | `models.RAW_CYPHER_MODELS` decides who is offered `run_cypher` under `-auto-`; it is **empty here** because every installed model is small and mangles Cypher. Add a model you have proved writes this schema — that is the whole opt-in, and it greys nothing in the UI. Unknown models are trusted, so a dev's own pull already gets the tool. |
 | **Chat is slow — which part?** | `GET /api/chat/trace` splits `decision_ms` from `answer_ms`. 70–80 s of `decision_ms` is the 8B model thinking, not the tool. |
 | **Chat says it found nothing, but the search bar does** | Read `calls[].n` and `calls[].top_score` in the trace. `n > 0` means the tool found rows and the model ignored them (`viewer.row: true` says they did reach the pane). `n: 0` means the tool genuinely returned nothing — go and look at `top_score`. |
 | **The Viewer opened the wrong node, or listed rows instead of opening one** | `shown` / `shown_by` in the trace. `shown_by: model` means the model emitted a verified `SHOW:<key>`; absent means it listed the rows. Every model is now told about the marker (the per-model gate was removed 2026-11-30), so a listed turn means the model chose not to use it — not that it was never asked. |
 | **A hit was returned but never appeared in the Viewer** | `viewer.row: false` with `calls[].n > 0`. `chat_viewer.viewer_rows` mirrors `collectHits`; if they disagree, the JSX changed and the Python did not. |
 | **The model ignored the pin and the turn died as `empty reply`** | **Fixed 2026-11-30.** The allowlist refused a tool the model chose instead — `calls[].ms == 0` with `ok: false` and `refused: true` is that signature. The trace now says `wrong tool: called X while pinned to Y` and the error the user sees names both tools. No longer mislabelled as an empty answer. |
-| **The chat locked up when I picked a tool** | **Fixed 2026-11-30.** A pin outside `_CHAT_TOOLS` was a 400 raised *before* any model call, so no reply came back and the panel stayed busy until a refresh. It now falls back to `-auto-` and prefixes the reply with `(pin X is not offered…)`. The dropdown offers `run_cypher_template` ("Cypher template"); `run_cypher` is never pinnable, and is added under `-auto-` only for a model in `models.CYPHER_MODELS`. |
-| **The model used raw Cypher when a template would do** | ⚠️ `models.CYPHER_MODELS` is a **caution calibrated on one local box**, not a design limit. Remove a model from it if it proves able here, or add one after measuring. Unknown models are trusted, so a dev's own model already gets the tool. |
+| **The chat locked up when I picked a tool** | **Fixed 2026-11-30.** A pin outside `_CHAT_TOOLS` was a 400 raised *before* any model call, so no reply came back and the panel stayed busy until a refresh. It now falls back to `-auto-` and prefixes the reply with `(pin X is not offered…)`. The dropdown offers `run_cypher_template` ("Cypher template"); `run_cypher` is never pinnable, and is added under `-auto-` only for a model in `models.RAW_CYPHER_MODELS`. |
+| **The model used raw Cypher when a template would do** | ⚠️ `models.RAW_CYPHER_MODELS` is a **caution calibrated on one local box**, not a design limit. Remove a model from it if it proves able here, or add one after measuring. Unknown models are trusted, so a dev's own model already gets the tool. |
 | **A tool returned 20 hits but the model only saw 3** | `calls[].fed_chars` vs `calls[].n`. `_for_model` shrinks anything over `MAX_TOOL_CHARS` (2,500) to a summary with three samples; `fed_truncated: true` says so. |
 | **The answer pass exceeds `num_ctx`** | `answer_chars` near 8,192. Ollama truncates from the front, so the **system prompt is what disappears** — the model then hallucinates the schema. The budget is asserted in `tests/test_chat.py::test_the_answer_pass_fits_the_context_window`; if that fails, lower `MAX_TOOL_CHARS` or `theme.chat.history.maxChars`, not the prompt. |
 | Chat is very slow | `think: false` not applied, or `num_predict` unset. `more_docs/Ollama.md` §1. |
@@ -474,7 +473,7 @@ each ask. Every path and command here is real; the § column is where the detail
 | *"tweak an extraction leg and run its test"* | edit `relate_comms/adapters/<name>.py`; run `pytest tests/test_<name>*.py -q`; fixtures in `tests/fixtures/` | §13; `tests/README.md` |
 | *"tweak these Cypher templates and test"* | edit `relate_comms/templates.py`; `pytest tests/test_templates.py -q`; then `python -m tools.llm_template_bench --choose --only <id>` | §13; `SEARCH.md` §3–4 |
 | *"is the search behaving?"* | `python -m tools.search_bench --seed 7` (Viewer rows) and `python -m tools.mcp_eval --seed 7` (what a model receives) | §10; `tools/` |
-| *"wire in my other Ollama model for the UI"* | edit `MODELS` in `relate_comms/models.py` (also drives the chat dropdown); `CYPHER_MODELS` gates the raw-Cypher pin | SETUP §3 |
+| *"wire in my other Ollama model for the UI"* | edit `MODELS` in `relate_comms/models.py` (also drives the chat dropdown); add it to `RAW_CYPHER_MODELS` if it writes this schema, which is the only change that enables raw Cypher under `-auto-`; then `python -m tools.probe_chat --model <tag>` | SETUP §3; `Ollama.md` §7 |
 | *"the canvas / a glow / a theme value is wrong"* | check `theme.js` vs `GraphCanvas.jsx`; **rebuild** (`npm run build`), hard-refresh | UIREADME §1, §10; §7 above |
 | *"why is the store locked / a job stuck?"* | `GET /api/jobs`; `storage locked` is another surface holding the file | §8 |
 
@@ -667,6 +666,14 @@ their socials) · [`more_docs/Ollama.md`](more_docs/Ollama.md) (models and setti
 [`more_docs/EmbedQueryResearch.md`](more_docs/EmbedQueryResearch.md) (**current**: the retrieval
 research behind `SEARCH.md` §4 — model choice, prefixes, non-GPU settings, agent test questions,
 band measurements, and how to re-calibrate with `tools/embed_bands.py`).
+
+**Bench output goes to `store/bench/`, not `store/profile/`.** The `tools/*_bench.py` and
+`tools/mcp_eval.py` runs each append one JSON line per trial to
+`store/bench/<name>.jsonl` — `search_bench`, `mcp_eval`, `llm_template_bench`,
+`llm_choice_bench`, `kb_bench`. They are **self-pruning to 200 rows** via
+`relate_comms/bench_log.py`, because a bench file that grows forever is a disk leak.
+`profile/` stays the app's runtime state at rest — `identity.json`, `ingested.json`,
+`mcp.json`, the heartbeat, the activity traces — and nothing there is bench output.
 
 **Archive — history, not current.** `more_docs/` holds design records kept so old links
 resolve (e.g. `detacheable_graph.md`). **Do not treat anything there as describing the app today.**

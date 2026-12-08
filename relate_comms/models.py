@@ -1,20 +1,17 @@
 """Which Ollama model this project uses, and when.
 
-One place to change the default. Every call site goes through here so a model swap is
-a one-line edit, not a grep.
+**Everything model-specific in this app is in this file and nowhere else.** A fork replaces
+`MODELS` with its own tags and is done — that tuple drives the chat dropdown, the default, and
+the health response. No UI control is greyed out by model choice.
 
-Measured on this box (Lenovo17, i5-12500H, CPU only, 8 sample messages, 2026-11-14):
+`RAW_CYPHER_MODELS` is the separate raw-Cypher opt-in (see the note beside it). It is empty here
+because the models installed on this machine are small and mangle Cypher; a fork adds its own
+once measured.
 
-    model          json    median wall clock   decode
-    qwen3.5:4b     8/8     4.12 s              8.5 tok/s
-    lfm2.5:8b      8/8     1.99 s              21.3 tok/s
-
-lfm2.5:8b is an 8B MoE with ~1B active per token. On a CPU that is the whole point:
-you read one eighth of the weights per token, and decode is bandwidth-bound.
-
-CAVEAT: 8 easy messages is not a benchmark. Both scored perfectly, but the samples were
-unambiguous. Re-run tools/compare_models.py against ~50 real redacted messages before
-trusting the default on hard input.
+**The three entries in `MODELS` are not a recommendation.** They are what one CPU-only machine
+happened to have. Pick your own with `tools/probe_chat.py`, which checks the two things that
+actually matter: does the model call tools at all, and does it finish before its token budget
+runs out.
 """
 from __future__ import annotations
 
@@ -23,48 +20,34 @@ from __future__ import annotations
 # can pick for a turn. The tuple is the single source for both `pick()` and the
 # `/api/chat` health->models list, so a model swap is one line here.
 #
-# ⚠️ **These are the models this one CPU-only box happened to have, not a
-# recommendation.** Measured 2026-12-01: only `qwen3.5:4b` completed a turn reasonably.
-# A stronger model — local or hosted — will do better at tool calling and constrained
-# selection, and a fork should measure its own hardware before trusting this order.
+# ⚠️ **These three are what one CPU-only machine happened to have installed.** They are not
+# a recommendation and the app is not tuned to them. **Replace this tuple with your own
+# models**; a fork on better hardware should. Nothing else in the app needs editing — the
+# dropdown, `pick()` and the health response all read this tuple.
 MODELS = (
-    # 1 — **the default, and the one that works here.** Dense, tool-calling, and small
-    #     enough to answer inside a CPU-only box's patience. Measured 2026-12-01: the only
-    #     model of the three that completed a chat turn reasonably.
     "qwen3.5:4b",
-    # 2 — 5.2 GB, native tool calling, and the strongest available locally on paper. In
-    #     practice it stalled on a template pin (21 tokens, `done_reason: stop`, no call)
-    #     while the 4B answered the same prompt correctly. A bigger count is not a
-    #     better router. Kept as the second choice for a machine with more headroom.
     "qwen3:8b",
-    # 3 — a reasoning-only MoE with no switch to turn the chain off. Measured 2026-12-01:
-    #     it reasons for ~60 s, calls the tool correctly, then is cut off mid-thought and
-    #     returns an empty reply. Kept because a user may want to watch it try.
     "lfm2.5:8b",
 )
 
-# **Which models are shown the raw-Cypher tool under `-auto-`.**
+# **Which models are offered the raw-Cypher tool under `-auto-`.**
 #
-# ⚠️ **THIS IS A CAUTION CALIBRATED ON ONE LOCAL MACHINE, NOT A DESIGN LIMIT.**
+# **Empty on this machine, and that is the expected state.** Every model installed here is
+# a small one, and a small model writing Cypher fails *silently*: `MATCH (p:Product {name:
+# 'Zoom'})` returns zero rows and raises nothing (the property is `display_name`), so "nothing
+# found" is reported over data that exists. That is why `run_cypher` is withheld from `-auto-`
+# here and why the templates exist.
 #
-# A model that cannot write Cypher fails in a way that looks like empty data:
-# `MATCH (p:Product {name: 'Zoom'})` returns zero rows and raises nothing — the
-# property is `display_name` — so "nothing found" is reported over data that exists.
-# Measured here (Lenovo17, i5-12500H, CPU only, 2026-11-30): `lfm2.5:8b` produced four
-# differently-wrong queries in four turns (a non-existent label, a non-existent property,
-# unparseable syntax, then giving up); `qwen3:1.7b` printed the call as JSON rather than
-# making one. 8B is the floor *for these models on this box*.
+# **A fork SHOULD add its own models to this tuple.** A stronger local model — or any model
+# that has proved it writes this schema correctly — goes here and gets `run_cypher` under
+# `-auto-`. This is a one-line change; there is nothing else to edit, and no UI change: no pin
+# is ever greyed out. Measure before adding (a wrong query looks like an empty store, not an
+# error), but measure on YOUR hardware — model size is not the rule.
 #
-# **A new dev should re-measure on their own hardware and edit this tuple by their own
-# results** — a 4B may be fine on a box with a GPU, and a model added here that cannot do
-# it will not fail loudly, it will answer confidently from zero rows. That is the whole
-# reason the list exists; nothing else depends on it, and it never blocks a call.
-#
-# What it actually gates: whether `run_cypher` appears in the `-auto-` tool list at all
-# (`app/routers/chat.py`). It does **not** gate the pin, because the pin no longer exists:
-# the UI offers `run_cypher_template` (templates) only. `run_cypher` stays available to devs through
-# MCP and through `-auto-` for a capable or unknown model.
-CYPHER_MODELS = ("lfm2.5:8b", "qwen3:8b")
+# What it gates: whether `run_cypher` appears in the `-auto-` tool list at all
+# (`app/routers/chat.py`). It never gates the pin — `run_cypher` is not pinnable, because a pin
+# would freeze a model onto its weakest tool. `run_cypher_template` is always available.
+RAW_CYPHER_MODELS: tuple[str, ...] = ()
 
 # **Every model is allowed to name the node to open.** There is no list here any more:
 # measured 2026-11-30, `qwen3.5:4b` copied `messenger:9000004` out of a tool result
@@ -80,16 +63,16 @@ CYPHER_MODELS = ("lfm2.5:8b", "qwen3:8b")
 def cypher_capable(model: str | None) -> bool:
     """May this model be offered the raw-Cypher tool under `-auto-`?
 
-    ⚠️ **A local caution, not a design limit — see the note on `CYPHER_MODELS`.** The
+    ⚠️ **A local caution, not a design limit — see the note on `RAW_CYPHER_MODELS`.** The
     server never refuses a call on this; it decides only whether `run_cypher` is put in
     front of the model at all, so a weak model cannot invent labels it will never be
     corrected on.
 
     **An unknown model is trusted.** A dev who has pulled their own text-to-cypher model
     should get the tool without editing a list they were never in; re-measure and add it
-    to `CYPHER_MODELS` if it later proves it needs the reminder.
+    to `RAW_CYPHER_MODELS` if it later proves it needs the reminder.
     """
-    return model is None or model not in MODELS or model in CYPHER_MODELS
+    return model is None or model not in MODELS or model in RAW_CYPHER_MODELS
 
 # The embedding model. **`nomic-embed-text` since 2026-12-07** — 768d, a drop-in for the
 # index dimension. Swapped from `embeddinggemma` because the latter could not separate real

@@ -98,7 +98,13 @@ not messages and are counted separately.
 > already contains `messages.csv` — verified 2026-11-14 on a real archive: 292
 > messages across 205 conversations, 216 KB.
 
-**You get:** `Basic_LinkedInDataExport_<date>.zip`.
+**You get:** `Basic_LinkedInDataExport_<date>.zip.zip`.
+
+The **double `.zip` is normal** — LinkedIn's own naming, not a broken download. The archive
+name already ends in `.zip` and the server appends a `.zip` extension on top, so it arrives
+as `.zip.zip`. Do not strip the second one or re-zip it; drop it into Ingest as-is. (A
+`(1)`/`(2)` in the middle of the name is a different thing — your browser's duplicate-download
+suffix.)
 
 | What it looks like inside |
 |---|
@@ -208,7 +214,7 @@ You get a line per file:
 
 ```
   ok       whatsapp  Downloads/+1 (555) 000-0111.zip  160 msgs, 2 attach
-  ok       linkedin  Downloads/Basic_LinkedInDataExport_11-14-2026.zip  292 msgs
+  ok       linkedin  Downloads/Basic_LinkedInDataExport_11-14-2026.zip.zip  292 msgs
   ok       messenger Downloads/facebook-davidmorgan796-...zip  10,605 msgs, 14 attach
   ok       outlook   Downloads/backup.pst  1,204 msgs, 18 attach
 ```
