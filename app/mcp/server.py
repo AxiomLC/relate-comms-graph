@@ -168,6 +168,15 @@ def _allowed(level: str | None) -> tuple[str, ...]:
     return ()
 
 
+def _mcp_strip(result: Any) -> Any:
+    """The tool result minus its UI-only `timings`.
+
+    `tools._strip_timings` is the one implementation; this alias exists so the call site
+    reads as an MCP-boundary decision rather than a tools detail.
+    """
+    return tools._strip_timings(result)
+
+
 # ---------------------------------------------------------------- binding
 
 def _bind(name: str, level: str) -> Callable[..., Any]:
@@ -230,8 +239,17 @@ def _bind(name: str, level: str) -> Callable[..., Any]:
         config.push_activity(
             f"{name}({_summarise(kwargs)})",
             ms=(time.perf_counter() - started) * 1000,
+            # The split rides out of band, in `detail`, so the row text keeps its
+            # one-line shape. Read from the result rather than a local: only the read
+            # tools return it, and a tool that does not simply gets no `detail`.
+            detail={"timings": result[tools.TIMINGS_KEY]}
+            if isinstance(result, dict) and tools.TIMINGS_KEY in result
+            else None,
         )
-        return result
+        # **`timings` is UI-only.** The row above carries the split for the Activity feed;
+        # the MCP response does not. A model reading its own latency pays context tokens for
+        # a fact it can do nothing with.
+        return _mcp_strip(result)
 
     call.__name__ = name
     call.__doc__ = tool.description

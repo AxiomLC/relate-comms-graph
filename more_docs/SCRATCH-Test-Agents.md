@@ -235,3 +235,40 @@ warning (`CYPHER_MODELS`) whose own doc calls it a caution "calibrated on one lo
   Read the enum before calling a miss a miss.
 - **Bench output:** `store/bench/<name>.jsonl`, self-pruning to 200 rows
   (`relate_comms/bench_log.py`). Not `store/profile/` — that is runtime state at rest.
+
+---
+
+## Known failure — `outlook_pst` Inbox/Sent collapse (2026-12-08)
+
+**Not caused by the timing work.** Found while running the suite after the Activity-feed
+timing split; it fails on a tree that has no timing changes in it.
+
+```
+tests/test_outlook_ingest.py::test_inbox_and_sent_copies_collapse_to_one_row  FAILED
+```
+
+**The test:** `outlook_pst.parse()` must report a skipped reason containing
+`"duplicate copy in another folder"` — the sample `.pst` files the same five messages in
+Inbox and in Sent Items, and the adapter is supposed to recognise the Sent copy as a
+duplicate.
+
+**The failure:** `assert any("duplicate copy in another folder" in reason for reason in
+result.skipped)` is `False`. So nothing in `skipped` says it. Consequence: the Sent copies
+are no longer being collapsed, and the comment above the test says what that means — keying
+on Message-ID alone produces **ten rows for five messages**, because the Sent copies carry no
+transport headers at all.
+
+**Where:** `relate_comms/adapters/outlook_pst.py`. Nothing else in the repo was touched by
+the timing work except the test runner itself.
+
+**Confirmed pre-existing?** Not yet checked against a clean tree. The check is:
+
+```bash
+git stash && python -m pytest tests/test_outlook_ingest.py -q -m "" -k collapse
+```
+
+If it fails there, it predates 2026-12-08 and is unrelated work.
+
+**Guess, not a finding:** the reason string the adapter emits may have been reworded, or the
+Sent-copy detection may key on a header the committed fixture no longer has. Both would be a
+one-line fix, but neither has been looked at — do not assume.

@@ -207,7 +207,7 @@ textarea::placeholder {
   pointer-events: none;
   color: var(--muted);
 }
-.search-spinner .spin {
+.spin {
   animation: spin 0.9s linear infinite;
 }
 @keyframes spin {
@@ -589,13 +589,13 @@ textarea::placeholder {
 }
 .activity {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
+  left: 4px;
+  bottom: 4px;
   z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: min(420px, 60vw);
+  max-width: min(588px, 70vw);
   pointer-events: auto;
 }
 .activity-head {
@@ -694,6 +694,29 @@ textarea::placeholder {
   margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+.activity-timings {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+}
+.activity-timings .divider {
+  margin-right: 4px;
+  color: var(--hairline-strong);
+}
+.activity-timings .slot {
+  margin-left: 4px;
+}
+.activity-timings .slot .value {
+  color: var(--orange-text, #d97a2b);
+}
+.activity-timings .slot .label {
+  color: var(--muted);
+  opacity: 0.75;
 }
 .activity-clear {
   align-self: flex-start;
@@ -1049,6 +1072,13 @@ textarea::placeholder {
   color: var(--muted);
   border-left: 2px solid var(--blue-line);
   padding-left: 8px;
+  margin-top: 2px;
+}
+.turn-timing {
+  font-size: 9.5px;
+  color: var(--muted);
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
 .trace summary {

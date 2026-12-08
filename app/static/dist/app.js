@@ -12231,15 +12231,15 @@
       function estimateBandwidth() {
         if ("function" === typeof performance.getEntriesByType) {
           for (var count = 0, bits = 0, resourceEntries = performance.getEntriesByType("resource"), i = 0; i < resourceEntries.length; i++) {
-            var entry = resourceEntries[i], transferSize = entry.transferSize, initiatorType = entry.initiatorType, duration = entry.duration;
-            if (transferSize && duration && isLikelyStaticResource(initiatorType)) {
+            var entry = resourceEntries[i], transferSize = entry.transferSize, initiatorType = entry.initiatorType, duration2 = entry.duration;
+            if (transferSize && duration2 && isLikelyStaticResource(initiatorType)) {
               initiatorType = 0;
-              duration = entry.responseEnd;
+              duration2 = entry.responseEnd;
               for (i += 1; i < resourceEntries.length; i++) {
                 var overlapEntry = resourceEntries[i], overlapStartTime = overlapEntry.startTime;
-                if (overlapStartTime > duration) break;
+                if (overlapStartTime > duration2) break;
                 var overlapTransferSize = overlapEntry.transferSize, overlapInitiatorType = overlapEntry.initiatorType;
-                overlapTransferSize && isLikelyStaticResource(overlapInitiatorType) && (overlapEntry = overlapEntry.responseEnd, initiatorType += overlapTransferSize * (overlapEntry < duration ? 1 : (duration - overlapStartTime) / (overlapEntry - overlapStartTime)));
+                overlapTransferSize && isLikelyStaticResource(overlapInitiatorType) && (overlapEntry = overlapEntry.responseEnd, initiatorType += overlapTransferSize * (overlapEntry < duration2 ? 1 : (duration2 - overlapStartTime) / (overlapEntry - overlapStartTime)));
               }
               --i;
               bits += 8 * (transferSize + initiatorType) / (entry.duration / 1e3);
@@ -15287,7 +15287,30 @@
   // app/ui/src/components/ActivityLog.jsx
   var import_react2 = __toESM(require_react(), 1);
   var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
-  var MAX = 40;
+  var MAX = 20;
+  var SLOT_ORDER = ["embed", "vector", "bm25", "cypher", "graph", "open"];
+  function duration(ms) {
+    if (ms >= 1e3) return `${(ms / 1e3).toFixed(2)}s`;
+    if (ms >= 100) return `${Math.round(ms)}ms`;
+    return `${ms.toFixed(1)}ms`;
+  }
+  function Timings({ timings }) {
+    if (!timings) return null;
+    const slots = SLOT_ORDER.filter((slot) => timings[slot] != null);
+    if (!slots.length) return null;
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "activity-timings", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "divider", children: "|" }),
+      slots.map((slot) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "slot", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "value", children: duration(timings[slot]) }),
+        " ",
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "label", children: slot })
+      ] }, slot))
+    ] });
+  }
+  function sourceLabel(entry) {
+    if (entry.source === "chat" && entry.tool) return "chat tool";
+    return entry.source;
+  }
   function useActivity() {
     const [entries, setEntries] = (0, import_react2.useState)([]);
     const idRef = (0, import_react2.useRef)(0);
@@ -15329,12 +15352,9 @@
             minute: "2-digit",
             hour12: false
           }) : "" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `activity-src ${entry.source}`, children: entry.source }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `activity-src ${entry.source}${entry.tool ? " tool" : ""}`, children: sourceLabel(entry) }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "activity-text", children: entry.text }),
-          entry.ms != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: "activity-ms", children: [
-            Math.round(entry.ms),
-            "ms"
-          ] })
+          entry.source === "chat" && !entry.tool ? null : entry.timings ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Timings, { timings: entry.timings }) : entry.ms != null ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "activity-ms", children: duration(entry.ms) }) : null
         ] }, entry.id)) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "activity-clear", onClick: onClear, children: "clear" })
       ] })
@@ -16026,7 +16046,12 @@
           onActivity?.({
             source: "chat",
             text: `${call.name}(${JSON.stringify(call.args || {})})`,
-            tool: call.name
+            tool: call.name,
+            // **The split the server measured.** `chat.py` reads it off the tool result
+            // before stripping it for the model, so the feed shows `12ms embed · 9ms cypher`
+            // on a hybrid call and the model never sees the numbers.
+            timings: call.timings,
+            ms: call.ms
           });
         }
         onActivity?.({
@@ -16034,7 +16059,10 @@
           // **The reply row names the tool(s) too.** "reply · 1 tool call(s)" made the
           // reader open the details to learn what ran; the name is the one fact wanted.
           text: `reply \xB7 ${(result.tool_calls || []).length ? result.tool_calls.map((c) => c.name).join(", ") : "no tool"}`,
-          tool: result.tool_calls?.[0]?.name,
+          // **No `tool` here, deliberately.** `ActivityLog.sourceLabel` tags a row
+          // `chat tool` when it carries one, and this row is the model *writing*, not a
+          // function running — tagging it after a tool round made the reply read as a
+          // second tool call. The tool's own name is already in the text above.
           ms: performance.now() - started
         });
         setTranscript((prev) => [
@@ -16043,7 +16071,13 @@
             role: "assistant",
             content: result.reply,
             toolCalls: result.tool_calls || [],
-            model: result.model
+            model: result.model,
+            // **The turn's own cost, kept on the turn.** `result.timings` is the server's
+            // measurement of the two Ollama passes; the browser's `started` is the whole
+            // round trip. Both are stored so the bubble can show the model's share without
+            // implying it is the only thing that took time.
+            timings: result.timings,
+            roundTripMs: Math.round(performance.now() - started)
           }
         ]);
         const fired = lastRowCall(result.tool_calls || []);
@@ -16178,6 +16212,10 @@
         ] }),
         transcript.map((turn, index) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: `turn ${turn.role}`, children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "bubble", children: turn.content }),
+          turn.role === "assistant" && turn.roundTripMs > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "turn-timing", children: [
+            (turn.roundTripMs / 1e3).toFixed(1),
+            "s"
+          ] }),
           turn.toolCalls?.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { className: "trace", children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { children: [
               turn.toolCalls.length,
@@ -20783,6 +20821,12 @@
               source: row.source || "mcp",
               text: row.text,
               ms: row.ms,
+              // **The split rides in `detail`.** `config.push_activity` accepts `detail`
+              // as extra rows; the MCP binder puts the tool's `timings` there under
+              // `detail.timings`, so the feed can show `22ms cypher` instead of a single
+              // wall time that mixes a 12 ms embed with a 9 ms query.
+              timings: row.detail?.timings,
+              tool: row.tool,
               status: row.status === "error" ? "error" : row.status === "warn" ? "warn" : void 0
             });
           });

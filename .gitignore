@@ -111,3 +111,6 @@ desktop.ini
 
 # Local Ollama model scratch
 Modelfile
+
+# Local video-planning scratch — keep on disk, never commit.
+more_docs/SCRATCH-VidScripts.md

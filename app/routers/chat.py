@@ -158,16 +158,17 @@ TOOLS (pick by the question):
 - a structural question = run_cypher_template, ONE bare id + its slots (a slot takes the
   NAME the Viewer shows, never a key; a near miss is resolved): who_topic_h `topic` ·
   entity_topic_h · messages_topic_h · merged_people `min_platforms` · entity_alongside
-  `person_a,person_b` · entity_neighbours `entity` · silent_people `topic,since`.
-  No Cypher here. None fits = say so.
+  `person_a,person_b` · silent_people `topic,since`.
+  No Cypher here. None fits = say so. A person's own threads = search_fulltext by name.
 - a word you know is in a message = search_fulltext. Meaning = search_vector.
 - nothing fits = say so; do not approximate.
-TURNS: each chat turn = ONE tool call, then your answer. A later user message may call a tool
-again. Do not re-run the same call with the same arguments.
+REFUSED = wrong choice: retry search_fulltext, never invent a template id.
+TURNS: each turn = ONE tool call, then your answer; a later message may call a tool again.
+Do not re-run the same call.
 RESULTS: rows are already in the Viewer; do not repeat them. `search_*` returns message
 rows: `thread_key` = the Thread (`platform:threadid`), `msg` = the Message
 (`platform:threadid:msgid`). A `person:`/`place:`/`organization:`/`product:` key opens
-the node instead.
+the node.
 SHOW: "show/display/open/view" = end the reply with `SHOW:<key>`, normally the row's
 `thread_key`. A node key only if they asked for that person or entity.
 RAW CYPHER: if `run_cypher` is among your tools and no template fits, write the query.
@@ -557,6 +558,16 @@ def chat(request: ChatRequest) -> dict:
         "tool_calls": trace,
         "model": model,
         "shown": shown,
+        # **The turn's own cost, for the bubble.** `decision_ms` is the model choosing a
+        # tool, `answer_ms` is the model writing the reply; `total_ms` includes both and
+        # the tool time between them. They were already measured (see `_run_turn`) and
+        # recorded to `chat_trace`, but never returned, so the UI could show a grey 11.2s
+        # under a bubble that took 11.2s and had no way to say so.
+        "timings": {
+            "decision_ms": round(timings.get("decision_ms", 0.0), 1),
+            "answer_ms": round(timings.get("answer_ms", 0.0), 1),
+            "total_ms": round((time.perf_counter() - turn_started) * 1000, 1),
+        },
     }
 
 
@@ -905,6 +916,12 @@ def _run_turn(
         arguments = (call.get("function") or {}).get("arguments") or {}
         call_started = time.perf_counter()
         result = _call_tool(name, arguments, allowed)
+        # **The feed wants the split; the model must not see it.** Read it before the
+        # `_for_model` shrink, and strip it from what is sent back to Ollama's context —
+        # the same boundary rule as MCP (`tools._strip_timings`).
+        result_timings = (
+            result.get(tools.TIMINGS_KEY) if isinstance(result, dict) else None
+        ) or None
         refused = (
             isinstance(result, dict)
             and "not available in this session" in str(result.get("error", ""))
@@ -912,7 +929,8 @@ def _run_turn(
         trace.append({
             "name": name,
             "args": arguments,
-            "result": result,
+            "result": tools._strip_timings(result),
+            "timings": result_timings,
             "ms": round((time.perf_counter() - call_started) * 1000, 1),
             "ok": not (isinstance(result, dict) and "error" in result),
             # **A pin the model ignored, started from here.** Measured twice (20:54,
@@ -922,7 +940,7 @@ def _run_turn(
             # call so `chat()` can say which happened without re-deriving it.
             "refused": refused,
         })
-        fed = _for_model(name, result)
+        fed = _for_model(name, tools._strip_timings(result))
         # **What the model was actually shown**, not just what the tool returned.
         # `_for_model` shrinks anything over `MAX_TOOL_CHARS` to three sample rows —
         # so the model can be handed 10 hits and shown 3, or a top score and no

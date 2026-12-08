@@ -152,8 +152,20 @@ def activity_path() -> Path:
     return paths.profile_dir() / "mcp.activity.jsonl"
 
 
-def push_activity(text: str, *, status: str = "ok", ms: float | None = None) -> None:
+def push_activity(
+    text: str,
+    *,
+    status: str = "ok",
+    ms: float | None = None,
+    detail: dict[str, Any] | None = None,
+) -> None:
     """Append one row to the trace the UI reads.
+
+    **`detail` is for numbers that must not lengthen the row text.** The timing split is the
+    case: `22ms cypher` belongs in a right-hand column, not inside the sentence describing
+    the call, and `text` is capped at 300 chars so it cannot grow to carry a dict anyway.
+    `ui_log.append` takes the same parameter with the same name, so the UI reads one shape
+    whichever surface wrote the row.
 
     Best-effort: a failure here must never break a tool call. The row is capped at 300
     chars because the UI has a fixed row height and a long Cypher query would push the
@@ -167,6 +179,8 @@ def push_activity(text: str, *, status: str = "ok", ms: float | None = None) -> 
     }
     if ms is not None:
         row["ms"] = round(ms, 1)
+    if detail:
+        row["detail"] = {k: v for k, v in detail.items() if v is not None}
     try:
         path = activity_path()
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -13,7 +13,66 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * Entries are capped at `MAX` so a long chat session cannot grow the DOM without bound.
  */
-const MAX = 40;
+const MAX = 20;
+
+/**
+ * The order the timing slots are written in, always the same.
+ *
+ * **Fixed order, only the ones that fired.** A `bm25`-only row says `bm25`; a hybrid row
+ * says `embed · cypher`. Keeping the order constant means a reader scans the same position
+ * every time even though the set varies — which is what lets the block sit at the row's
+ * right edge with no column headers.
+ *
+ * `embed` first because it is the only one that is not Relate: it goes out to Ollama and
+ * comes back before any graph work starts. Reading left to right is reading the pipeline.
+ */
+const SLOT_ORDER = ["embed", "vector", "bm25", "cypher", "graph", "open"];
+
+/**
+ * A duration with the unit that keeps it to three significant figures.
+ *
+ * **`ms` under a second, `s` above it.** `3458` is four digits of precision nobody
+ * reads at a glance and the one number a reader cares about ("three and a half seconds") is
+ * buried in it. Under 1000 stays in ms because 89ms and 0.089s are not the same claim —
+ * the first is exact, the second implies false precision on a timer this coarse.
+ */
+function duration(ms) {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`;
+  if (ms >= 100) return `${Math.round(ms)}ms`;
+  return `${ms.toFixed(1)}ms`;
+}
+
+/** One row of `|89ms embed|1.21s open|22ms cypher`. Nothing when there is no timing. */
+function Timings({ timings }) {
+  if (!timings) return null;
+  const slots = SLOT_ORDER.filter((slot) => timings[slot] != null);
+  if (!slots.length) return null;
+  return (
+    <span className="activity-timings">
+      <span className="divider">|</span>
+      {slots.map((slot) => (
+        <span key={slot} className="slot">
+          <span className="value">{duration(timings[slot])}</span>{" "}
+          <span className="label">{slot}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The row's left-hand tag.
+ *
+ * **`CHAT tool` is a different thing from `CHAT`** and the feed must not blur them: a
+ * `CHAT tool` row is one function that ran against the store, a `CHAT` row is the model
+ * writing words. They carry different numbers and different trust, so they carry different
+ * labels — derived here rather than stored, because `source` is still `chat` for both and
+ * a second field would have to be set at every call site.
+ */
+function sourceLabel(entry) {
+  if (entry.source === "chat" && entry.tool) return "chat tool";
+  return entry.source;
+}
 
 export function useActivity() {
   const [entries, setEntries] = useState([]);
@@ -79,11 +138,25 @@ export function ActivityLog({ entries, onClear }) {
                       })
                     : ""}
                 </span>
-                <span className={`activity-src ${entry.source}`}>{entry.source}</span>
+                <span className={`activity-src ${entry.source}${entry.tool ? " tool" : ""}`}>
+                  {sourceLabel(entry)}
+                </span>
                 <span className="activity-text">{entry.text}</span>
-                {entry.ms != null && (
-                  <span className="activity-ms">{Math.round(entry.ms)}ms</span>
-                )}
+                {/* **The one legacy `ms`, for rows with no breakdown.** An ingest phase or
+                    a UI button has a single wall time and nothing to split, so it keeps
+                    the slot it always had. A row that has `timings` uses those instead —
+                    showing both would double-count the same milliseconds.
+
+                    **A plain `chat` row shows neither.** It is the model writing a reply,
+                    and the same number already sits under its bubble in the chat panel;
+                    repeating it here put two clocks on one action. A `chat tool` row keeps
+                    its time, because that is the tool's own duration and exists nowhere
+                    else. */}
+                {entry.source === "chat" && !entry.tool ? null : entry.timings ? (
+                  <Timings timings={entry.timings} />
+                ) : entry.ms != null ? (
+                  <span className="activity-ms">{duration(entry.ms)}</span>
+                ) : null}
               </div>
             ))}
           </div>

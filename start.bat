@@ -105,16 +105,42 @@ if errorlevel 1 (
 REM --- 4. Port free? ---------------------------------------------------------
 REM  8000 is taken on this machine by another app, which is why this uses 8100.
 REM  A stale server from a previous run is the usual cause of a bind failure.
-netstat -ano | findstr /r /c:":%PORT% .*LISTENING" >nul 2>&1
-if not errorlevel 1 (
-  echo   [!] Port %PORT% is already in use.
+REM
+REM  **A stale server is killed, not reported.** Owner ask 2026-12-08. The old
+REM  behaviour refused to start and told the user to close the other window, which
+REM  is correct advice for a *different* app and useless here: pressing Enter at
+REM  the closing `pause` lets this batch exit while the python child keeps the port,
+REM  so "run start.bat again" hit the refusal forever with no window to close. There
+REM  is exactly one app on this port and its only lifecycle is this script, so the
+REM  server holding 8100 came from this repo — kill it and continue.
+REM
+REM  `/F` is deliberate. A graceful signal is not available for a detached
+REM  console child, and the store is single-writer: leaving it up would make every
+REM  query in the new process fail with `storage locked`.
+set STALE_PID=
+REM  Take the LAST line seen, not the first: a machine with a v6 listener reports
+REM  the same port twice, and either PID would do, but the loop's own overwrite is
+REM  the simplest way to not care which.
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr /r /c:":%PORT% .*LISTENING"') do (
+  set STALE_PID=%%P
+)
+
+if defined STALE_PID (
+  echo   [!] Port %PORT% is held by an old server - PID %STALE_PID% - stopping it.
+  taskkill /PID %STALE_PID% /F >nul 2>&1
+  if errorlevel 1 (
+    echo   [X] Could not stop PID %STALE_PID%.
+    echo       Close that window, or stop it yourself:
+    echo         taskkill /PID %STALE_PID% /F
+    echo.
+    pause
+    exit /b 1
+  )
+  REM  The socket lingers briefly after the process dies. Without this wait the
+  REM  next bind races the TIME_WAIT entry and fails on the port it just freed.
+  ping -n 3 127.0.0.1 >nul
+  echo       Stopped. Starting fresh.
   echo.
-  echo       If this app is already running in another window, use that one.
-  echo       Otherwise close whatever holds the port, or run:
-  echo         python -m app --port 8110
-  echo.
-  pause
-  exit /b 1
 )
 
 REM --- 5. Store present? -----------------------------------------------------
@@ -146,7 +172,12 @@ REM  JS edit only needs `npm run build` and a browser refresh.
 python -m app --port %PORT%
 
 REM --- 7. If the server exits on its own, say so and hold the window ---------
+REM  **The `pause` must not swallow the server.** Pressing Enter here used to let
+REM  the batch exit while a still-running `python -m app` kept port 8100 as an
+REM  orphan — measured 2026-12-08, the next start.bat then refused to start with no
+REM  window to close. `taskkill` above now reaps that orphan, but this note stays
+REM  because the trap is in Windows' console tree, not in the script.
 echo.
-echo   The server stopped.
+echo   The server stopped. Press a key to close this window.
 pause
 endlocal

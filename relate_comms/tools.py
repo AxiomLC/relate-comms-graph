@@ -304,6 +304,83 @@ def _session(*, read_only: bool = True) -> Iterator[Any]:
             pass
 
 
+# ----------------------------------------------------------- timing (UI only)
+#
+# Every read tool may return a `timings` dict, and ONLY the Activity feed renders it.
+# The keys name the **boundary** the time was spent crossing, because those are the only
+# splits that are measured rather than invented:
+#
+#   embed   Ollama, a different process on loopback
+#   vector  a Relate vector index search
+#   bm25    a Relate full-text index search
+#   cypher  the rest of the statement, on Relate
+#   graph   node + edge reads (`graph_slice`)
+#   open    opening the store file (~120 ms, and often 90% of a fast call)
+#
+# **Never split further than these.** "the vector leg took 4 ms, the RRF 1 ms" is not
+# something a cursor can report; a number invented there would be a lie in the one place
+# the demo points at. Times inside one `_fetch` stay in one key.
+#
+# Stripped at the MCP and chat boundaries (`_strip_timings`): a model reading its own
+# latency pays tokens for it and can do nothing with the fact.
+TIMINGS_KEY = "timings"
+
+_clock = time.perf_counter
+
+
+def _ms(started: float) -> float:
+    """Elapsed milliseconds since a `_clock()` mark, to 0.1 ms."""
+    return round((_clock() - started) * 1000, 1)
+
+
+def _embed_keep_alive() -> str:
+    """How long Ollama keeps the embedder resident, from `models.EMBED_KEEP_ALIVE`.
+
+    Read through a function rather than imported at module scope so a test can set the
+    constant without reloading the module, and so the fallback is explicit: a models
+    module from a checkout that predates this key still embeds, just with `5m`.
+    """
+    from . import models
+
+    return getattr(models, "EMBED_KEEP_ALIVE", models.KEEP_ALIVE)
+
+
+@contextmanager
+def _timed_session(
+    timings: dict[str, float] | None, *, read_only: bool = True,
+) -> Iterator[Any]:
+    """`_session`, recording how long the store open took into `timings["open"]`.
+
+    **`open` is the one number a tool cannot measure around itself.** Opening the store is
+    ~120 ms and happens inside `_session` before the tool body runs, so a tool that timed
+    only its own `_fetch` calls would report 9 ms while the user waited 130 — the exact
+    reading this feed exists to prevent. Measured 2026-12-08: on `run_cypher` the open was
+    93% of the wall time.
+
+    `timings=None` behaves exactly like `_session`, for the callers that do not report.
+    """
+    if timings is None:
+        with _session(read_only=read_only) as conn:
+            yield conn
+        return
+    opened = _clock()
+    with _session(read_only=read_only) as conn:
+        timings["open"] = _ms(opened)
+        yield conn
+
+
+def _strip_timings(result: Any) -> Any:
+    """Drop `timings` from a tool result — the MCP and chat surfaces call this.
+
+    A shallow copy, not an in-place `pop`: the result may be a dict the tool already
+    handed back to a caller that wanted the numbers (the UI path), and mutating it here
+    would remove them from a row already being rendered.
+    """
+    if isinstance(result, dict) and TIMINGS_KEY in result:
+        return {k: v for k, v in result.items() if k != TIMINGS_KEY}
+    return result
+
+
 def _fetch(conn: Any, cypher: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Run one statement on an open connection and return plain dicts."""
     try:
@@ -825,8 +902,10 @@ def graph_slice(
     edges: list[dict[str, Any]] = []
     skipped = 0
     total = 0
+    timings: dict[str, float] = {}
 
-    with _session() as conn:
+    with _timed_session(timings) as conn:
+        graph_started = _clock()
         for node_type in wanted_nodes:
             # Count first, so the UI can say "showing 2,000 of 12,499" instead of
             # leaving the user to guess what the cutoff hid.
@@ -873,6 +952,9 @@ def graph_slice(
                     edges.append(row)
                 else:
                     skipped += 1
+        # `graph` is every node and edge read on the connection — the number that answers
+        # "how fast is the canvas", which is what makes it worth its own key.
+        timings["graph"] = _ms(graph_started)
 
     return {
         "nodes": nodes,
@@ -885,6 +967,7 @@ def graph_slice(
         "sort": key,
         "truncated": truncated,
         "edges_skipped": skipped,
+        TIMINGS_KEY: timings,
     }
 
 
@@ -1405,7 +1488,8 @@ def search_fulltext(
 
     # Writable, because the index may not exist yet on a store written before this
     # feature. The query itself is still read-only.
-    with _session(read_only=False) as conn:
+    timings: dict[str, float] = {}
+    with _timed_session(timings, read_only=False) as conn:
         ensure_fulltext_index(conn)
         name_hits = _name_matches(conn, needle, params)
         # **Nodes whose name matches rank above message bodies, as in `search_vector`.**
@@ -1413,6 +1497,9 @@ def search_fulltext(
         # node, so the entity the corpus actually names was invisible — the user had to
         # guess it existed. Same rule as vector, so the two modes agree on shape.
         node_hits = _node_matches(conn, needle, params)
+        # **`bm25` is the index search alone**, on the same rule as `vector`: the name
+        # passes around it are Cypher too but are not credited to the full-text index.
+        bm25_started = _clock()
         rows = _fetch(
             conn,
             f"MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX {FULLTEXT_INDEX} "
@@ -1424,6 +1511,7 @@ def search_fulltext(
             "ORDER BY score DESC",
             params,
         )
+        timings["bm25"] = _ms(bm25_started)
         context = _message_context(conn, [row["key"] for row in rows])
 
     body_hits = [
@@ -1474,6 +1562,7 @@ def search_fulltext(
         "body_matches": len(body_hits),
         "limit": limit,
         "truncated": len(hits) > limit,
+        TIMINGS_KEY: timings,
     }
 
 
@@ -1709,7 +1798,12 @@ def _embed_chunk(host: str, model: str, chunk: list[str]) -> list[list[float]]:
         return []
     response = httpx.post(
         f"{host}/api/embed",
-        json={"model": model, "input": chunk},
+        # **`keep_alive` is what stops an 87-second first search.** Measured 2026-12-08: the
+        # Activity feed showed `search_vector` at 87,000 ms, and the whole of it was a cold
+        # load of the embedder — `/api/embed` sends no keep-alive unless asked, so Ollama
+        # used its default and evicted the model after every pause. 140 MB held in RAM is
+        # the cheap side of this trade, unlike the 5 GB chat model's.
+        json={"model": model, "input": chunk, "keep_alive": _embed_keep_alive()},
         timeout=600.0,
     )
     if response.status_code == 400 and len(chunk) > 1:
@@ -2485,7 +2579,10 @@ def search_vector(
             "vector store empty — run embeds in the Ingest modal, then try again"
         )
 
+    timings: dict[str, float] = {}
+    embed_started = _clock()
     vector = _embed([_query_text(needle)])[0]
+    timings["embed"] = _ms(embed_started)
 
     # `q` is for `_name_matches`, which shares the params dict.
     params: dict[str, Any] = {"q": needle, "vec": vector, "n": limit}
@@ -2498,7 +2595,7 @@ def search_vector(
         clauses.append(platform_clause)
     where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
 
-    with _session(read_only=False) as conn:
+    with _timed_session(timings, read_only=False) as conn:
         ensure_vector_index(conn)
         # Names first, for the same reason as `search_fulltext`: a person's name is
         # not in any message body, so a vector search for it would miss the person.
@@ -2509,6 +2606,11 @@ def search_vector(
         # through a sender's email address. Only `Message` has a vector, so a node cannot
         # be scored — but it can be matched by its name, which is what a typed word means.
         node_hits = _node_matches(conn, needle, params)
+        # **`vector` is the index search alone.** The timing wraps this one `_fetch` and
+        # nothing else, so "9 ms of vector search" is a claim about Relate, not about the
+        # two name passes above it — those are Cypher too, and they stay in the call's
+        # wall time rather than being credited to the vector index.
+        vector_started = _clock()
         rows = _fetch(
             conn,
             "CALL db.index.vector.queryNodes('msg_emb', $n, $vec) "
@@ -2520,6 +2622,7 @@ def search_vector(
             "ORDER BY score DESC",
             params,
         )
+        timings["vector"] = _ms(vector_started)
         context = _message_context(conn, [row["key"] for row in rows])
 
     body_hits = [
@@ -2595,6 +2698,7 @@ def search_vector(
         "limit": limit,
         "truncated": len(hits) > limit,
         "coverage": {"embedded": status["embedded"], "total": status["total"]},
+        TIMINGS_KEY: timings,
     }
 
 
@@ -3011,7 +3115,9 @@ def run_cypher(
 
     # A write statement needs a writable connection, or the engine refuses it with
     # `WriteOnReadOnlyAccessDatabase` — a worse message than the one above.
-    with _session(read_only=not write_enabled) as conn:
+    timings: dict[str, float] = {}
+    with _timed_session(timings, read_only=not write_enabled) as conn:
+        cypher_started = _clock()
         try:
             cur = conn.cursor()
             cur.execute(text, params or {})
@@ -3021,6 +3127,7 @@ def run_cypher(
             raise
         except Exception as exc:  # noqa: BLE001
             raise ToolError(f"cypher failed: {type(exc).__name__}: {exc}") from exc
+        timings["cypher"] = _ms(cypher_started)
 
     truncated = len(rows) > limit
     shown = rows[:limit]
@@ -3044,6 +3151,7 @@ def run_cypher(
         "returned": min(len(rows), limit),
         "limit": limit,
         "truncated": truncated,
+        TIMINGS_KEY: timings,
     }
     if not rows:
         # **A zero-row result is not evidence about the data.** Measured twice on

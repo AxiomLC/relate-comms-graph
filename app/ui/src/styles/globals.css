@@ -255,7 +255,12 @@ textarea::placeholder {
   color: var(--muted);
 }
 
-.search-spinner .spin {
+/* **`.spin` is global, not scoped to a parent.** It was written as `.search-spinner .spin`,
+   so the rule applied only to the CommandBar's spinner — the chat bubble's
+   `<Loader2 className="spin" />` had no animation at all and sat frozen while a CPU model
+   took 30-90 s to answer, which reads as "nothing is happening". Any icon with this class
+   now turns. */
+.spin {
   animation: spin 0.9s linear infinite;
 }
 
@@ -733,13 +738,18 @@ textarea::placeholder {
    chips because it is meant to be read at a glance. */
 .activity {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
+  /* Owner ask 2026-12-08: pull the box left. The 12px left inset plus `.activity-row`'s
+     own padding left a visible gutter before the timestamp; 4px is the visual alignment
+     against the canvas edge, not a design number. */
+  left: 4px;
+  bottom: 4px;
   z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: min(420px, 60vw);
+  /* 40% wider than the old 420px cap: three timing slots plus a wrapped query need it,
+     and the timing column is now the reason the text column has a right edge at all. */
+  max-width: min(588px, 70vw);
   pointer-events: auto;
 }
 
@@ -861,6 +871,42 @@ textarea::placeholder {
   margin-left: auto;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* **The timing block: right edge of every row.** One flex cell sized to its content, so
+   a `bm25`-only row gives the text more width and a three-slot row takes it back. The
+   `|` is the divider the owner asked for: text ends, then the numbers, flush right.
+   `nowrap` because "89ms embed|121ms open|22ms cypher" broken across lines is unreadable.
+   `min-width` is not set on purpose — that was the fixed-cells design, and it made every
+   short row waste the space a one-slot row should return. */
+.activity-timings {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+}
+
+.activity-timings .divider {
+  margin-right: 4px;
+  color: var(--hairline-strong);
+}
+
+.activity-timings .slot {
+  margin-left: 4px;
+}
+
+/* The number is the point; the word that names the boundary is not. Accent on the value
+   and the separator, dim label — this is the half of the row the demo points at. */
+.activity-timings .slot .value {
+  color: var(--orange-text, #d97a2b);
+}
+
+.activity-timings .slot .label {
+  color: var(--muted);
+  opacity: 0.75;
 }
 
 .activity-clear {
@@ -1308,6 +1354,17 @@ textarea::placeholder {
   color: var(--muted);
   border-left: 2px solid var(--blue-line);
   padding-left: 8px;
+  margin-top: 2px;
+}
+
+/* **The turn's cost, under its bubble.** One step dimmer than `.trace`, no border of its
+   own, so it reads as a footnote to the answer rather than a third element in the turn.
+   Tabular numbers so a column of turns can be compared by eye. */
+.turn-timing {
+  font-size: 9.5px;
+  color: var(--muted);
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
 

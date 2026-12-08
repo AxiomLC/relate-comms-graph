@@ -218,6 +218,12 @@ export default function App() {
               source: row.source || "mcp",
               text: row.text,
               ms: row.ms,
+              // **The split rides in `detail`.** `config.push_activity` accepts `detail`
+              // as extra rows; the MCP binder puts the tool's `timings` there under
+              // `detail.timings`, so the feed can show `22ms cypher` instead of a single
+              // wall time that mixes a 12 ms embed with a 9 ms query.
+              timings: row.detail?.timings,
+              tool: row.tool,
               status:
                 row.status === "error" ? "error"
                 : row.status === "warn" ? "warn"

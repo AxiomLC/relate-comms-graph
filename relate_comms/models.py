@@ -121,6 +121,17 @@ OPTIONS = {
 # second is worth more.
 KEEP_ALIVE = "5m"
 
+# **The embedder's own keep-alive, and it is deliberately longer than the chat model's.**
+# They are different costs: the chat model holds ~5 GB and deserves eviction, the embedder
+# holds ~140 MB and does not. Sent on every `/api/embed` request, on the same rule as
+# `KEEP_ALIVE` — the request wins, so the env var cannot fix a cold start this file asks
+# for.
+#
+# Measured 2026-12-08: `search_vector` logged **87,000 ms** in the Activity feed, and the
+# time was a cold load of `nomic-embed-text`, not a Relate query. Without this the model is
+# evicted after every idle pause and the next semantic search pays the load again.
+EMBED_KEEP_ALIVE = "20m"
+
 
 def pick(task: str, explicit: str | None = None) -> str:
     """Choose a model for a task.

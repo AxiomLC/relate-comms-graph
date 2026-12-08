@@ -90,16 +90,23 @@ def run_cypher_template(
     limit: int = tpl.TOP_N,
     write_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Start here for almost every question about the user's messages. Pick one template id,
-    fill its slots — never write Cypher.
+    """A **structural** question about the messages: counting, grouping or joining.
+    Pick one template id, fill its slots — never write Cypher.
 
-    A template answers **topic** questions ("anything about my car?"), **who** questions ("who do
-    I talk to about money?"), **what-changed** questions ("who did I stop talking to?") and
-    **what-is-related** questions ("which subjects come up together?") — the questions
-    `search_vector` and `search_fulltext` cannot answer, because they rank messages rather than
-    counting, grouping or joining. Reach for those two **only** when the user gave an exact word
-    to find. If the question is about a person, a topic, a change over time or a relationship
-    between two things, it belongs here.
+    **Use this for shape, not for finding.** Reach for it when the answer is a set or a
+    count — "who do I talk to about X", "which people span platforms", "who stopped". For
+    **one named person's conversations**, or "find the messages that mention X", use
+    `search_fulltext` (exact words) or `search_vector` (meaning) instead: those return rows
+    the Viewer opens, which a template does not.
+
+    **There is no template for a person's threads.** A query like `threads_with_person`
+    does not exist and must not be invented — `search_fulltext` with the person's name
+    finds their threads. A refused template is a wrong choice, not a wrong argument: retry
+    with a search tool, never with another guessed id.
+
+    The seven real ids, and nothing else: `who_topic_h`, `entity_topic_h`,
+    `messages_topic_h`, `merged_people`, `entity_alongside`, `silent_people`,
+    `bridged_threads_h`.
 
     Each id in `template` is `name(slot)` followed by what it answers. **Pass each slot as its
     own argument** (`query=…`, `person=…`, `date_from=…`), not inside an object; the slots a
@@ -112,9 +119,12 @@ def run_cypher_template(
     user's question — `car servicing`, not "anything about getting my car fixed?". A `person`
     slot is the other party by name; an `entity` slot is a company, brand, place or product.
 
-    **Choosing among the person templates.** `find_person` looks them up; `threads_with_person`
-    gives their conversations; `messages_with_person` their recent messages; `person_entities`
-    what they discuss; `messages_between` adds a date range.
+    **There is no person-template family.** `find_person`, `threads_with_person`,
+    `messages_with_person`, `person_entities` and `messages_between` do **not** exist — earlier
+    text here listed them and a 4B then invented them (`threads_with_person`, refused, 0 rows,
+    nothing in the Viewer). A person's conversations are found with `search_fulltext` on their
+    name, which returns their threads as rows; their discussion topics come from
+    `entity_topic_h(person=…)`.
 
     **Read a single result from a semantic topic as uncertain.** Words and meaning are both used,
     but a topic that has **no exact word** in the messages (e.g. "cameras" when people only say
@@ -178,10 +188,20 @@ def run_cypher_template(
     for slot, kind in declared.items():
         bound[slot] = _coerce(slot, kind, supplied.get(slot))
 
+    # Imported here rather than at module level: `tools` imports `query` for the templates,
+    # so a top-level import either way would be circular. It is hoisted above the embed block
+    # because the timers below need it. 
+    from relate_comms import tools as tools_module
+
     # **`$vec` from the model's own words.** Only for a template that names it, so nothing
     # else pays an embed call. The empty-store case is reported as a refusal rather than
     # allowed through: `SEARCH` on an empty vector index returns nothing and says nothing,
     # which is the 0-rows-with-no-error trap a template exists to prevent.
+    #
+    # Timed separately because it crosses a process boundary: this is Ollama, every
+    # millisecond below it is Relate. The Activity feed shows the two side by side, which
+    # is the whole argument — a 12 ms embed and a 9 ms hybrid query, not one 21 ms blob.
+    timings: dict[str, float] = {}
     if "$vec" in found["cypher"]:
         # **The text to embed is whichever `text` slot the template declared**, because the
         # slot was renamed `query` → `topic` (SCRATCH §3) and this line was still reading
@@ -193,7 +213,9 @@ def run_cypher_template(
             None,
         )
         embed_text = bound.get(text_slot, "") if text_slot else bound.get("query", "")
+        embed_started = tools_module._clock()
         bound["vec"] = _embed_query(embed_text)
+        timings["embed"] = tools_module._ms(embed_started)
 
     # **`$floor`: the vector-relevance gate (`templates.VECTOR_FLOOR`, now 0.0).** A `SEARCH`
     # returns a score with no relevance floor, so the template's `WHERE s >= $floor` is the only
@@ -217,8 +239,6 @@ def run_cypher_template(
         bound["window"] = min(bound["limit"] * 10, 200)
 
     bound["limit"] = max(1, min(int(limit or tpl.TOP_N), tpl.TOP_N))
-
-    from relate_comms import tools as tools_module
 
     # **Names are checked against the store before the query runs** — a key in a name slot is
     # refused with the name to use instead, and a name that belongs to two nodes is reported as
@@ -270,6 +290,11 @@ def run_cypher_template(
     # (`SCRATCH-template-scheme` §1), so each row gets those four fields added if missing, and
     # `sections` is recomputed over the normalised rows rather than the raw columns.
     rows = [_project_template_row(r) for r in (result.get("rows") or [])]
+    # `run_cypher` below this already reported its own `timings.cypher`; the embed above is
+    # only known here. Merged rather than overwritten, so a hybrid row reads
+    # `embed 12ms · cypher 9ms` and a non-hybrid template reads just `cypher`.
+    if timings:
+        result["timings"] = {**timings, **(result.get("timings") or {})}
     return {
         **result,
         "rows": rows,

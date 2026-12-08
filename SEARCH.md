@@ -74,6 +74,29 @@ call these; agents use `viewer_node`), `screen_body` (the embed gate), `types_pr
 `evidence_counts` (UI panels + the KB). `search_messages` (the legacy substring scan) was
 deleted — `search_fulltext` ranks and finds nodes, it does not.
 
+### `timings` — the UI-only breakdown (2026-12-08)
+
+The five read tools (`search_fulltext`, `search_vector`, `run_cypher`, `run_cypher_template`,
+`graph_slice`) also return a `timings` dict naming **the boundary the time was spent
+crossing**. This is the one place a millisecond is attributed, so the vocabulary is closed:
+
+| key | who did the work | shown by |
+|---|---|---|
+| `embed` | Ollama — the query vector, a different process on loopback | `search_vector`, hybrid templates |
+| `vector` | Relate, the vector index search alone | `search_vector` |
+| `bm25` | Relate, the full-text index search alone | `search_fulltext` |
+| `cypher` | Relate, the rest of the statement | `run_cypher`, every template |
+| `graph` | Relate, node + edge reads | `graph_slice` |
+| `open` | opening the store file (~120–470 ms) | any of them |
+
+**Never split finer than these.** "The vector leg took 4 ms and the RRF 1 ms" is not
+something a cursor reports; a number invented there would be a lie in the exact place the
+demo points. Everything inside one `_fetch` stays in one key.
+
+**Stripped at the MCP and chat boundaries** (`tools._strip_timings`): the Activity feed
+renders it, a model never sees it. A model paying context tokens for its own latency gains
+nothing.
+
 ### The four searches, one result shape
 
 Every producer returns the **same two-section shape** — this is settled and load-bearing:

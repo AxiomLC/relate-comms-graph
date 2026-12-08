@@ -253,6 +253,11 @@ export default function ChatPanel({
           source: "chat",
           text: `${call.name}(${JSON.stringify(call.args || {})})`,
           tool: call.name,
+          // **The split the server measured.** `chat.py` reads it off the tool result
+          // before stripping it for the model, so the feed shows `12ms embed · 9ms cypher`
+          // on a hybrid call and the model never sees the numbers.
+          timings: call.timings,
+          ms: call.ms,
         });
       }
       onActivity?.({
@@ -262,7 +267,10 @@ export default function ChatPanel({
         text: `reply · ${(result.tool_calls || []).length
           ? result.tool_calls.map((c) => c.name).join(", ")
           : "no tool"}`,
-        tool: result.tool_calls?.[0]?.name,
+        // **No `tool` here, deliberately.** `ActivityLog.sourceLabel` tags a row
+        // `chat tool` when it carries one, and this row is the model *writing*, not a
+        // function running — tagging it after a tool round made the reply read as a
+        // second tool call. The tool's own name is already in the text above.
         ms: performance.now() - started,
       });
 
@@ -274,6 +282,12 @@ export default function ChatPanel({
           content: result.reply,
           toolCalls: result.tool_calls || [],
           model: result.model,
+          // **The turn's own cost, kept on the turn.** `result.timings` is the server's
+          // measurement of the two Ollama passes; the browser's `started` is the whole
+          // round trip. Both are stored so the bubble can show the model's share without
+          // implying it is the only thing that took time.
+          timings: result.timings,
+          roundTripMs: Math.round(performance.now() - started),
         },
       ]);
 
@@ -458,6 +472,16 @@ export default function ChatPanel({
         {transcript.map((turn, index) => (
           <div key={index} className={`turn ${turn.role}`}>
             <div className="bubble">{turn.content}</div>
+            {/* **One number: how long the turn took.** Not `decision`/`answer` — those
+                named LLM steps a reader has no way to interpret, and a turn with no tool
+                round reported its only pass as "decide". The per-tool breakdown lives in
+                the Activity feed, where each call is its own row. `roundTripMs` is what the
+                user actually waited for; `timings.total_ms` would omit the HTTP hop. */}
+            {turn.role === "assistant" && turn.roundTripMs > 0 && (
+              <div className="turn-timing">
+                {(turn.roundTripMs / 1000).toFixed(1)}s
+              </div>
+            )}
             {turn.toolCalls?.length > 0 && (
               <details className="trace">
                 <summary>
