@@ -404,6 +404,28 @@ def test_the_zero_row_note_lists_labels_from_the_store(store):
         assert label in note
 
 
+def test_the_zero_row_note_says_to_count_the_label_first(store):
+    """**The line that saves the calls.** Measured across four cold-agent sessions
+    (2026-12-09): every one burned 3–4 queries proving a negative, because a 0 from a wrong
+    traversal and a 0 from absent data look identical. Each agent found the same fix for
+    itself — count the label first — so the note now says it, in the result the model is
+    already reading.
+    """
+    note = tools.run_cypher("MATCH (n:Zzz) RETURN n")["note"]
+
+    assert "count the label" in note
+    assert "MATCH (n:Place) RETURN count(n)" in note
+    # And the second half of the same lesson: the corpus's wording is not the user's.
+    assert "sample a body" in note
+
+
+def test_the_zero_row_note_stays_short(store):
+    """It is appended to every empty result, so it costs context on a small model.
+    The chat shrinks a tool result at `MAX_TOOL_CHARS`; this note must not be the reason."""
+    note = tools.run_cypher("MATCH (n:Zzz) RETURN n")["note"]
+    assert len(note) < 800, f"the note is {len(note)} chars"
+
+
 def test_a_non_empty_result_carries_no_note(store):
     """The note is for a zero; adding it to every answer is noise on a small model."""
     result = tools.run_cypher("MATCH (t:Thread) RETURN t.key AS key LIMIT 1")

@@ -144,6 +144,40 @@ def test_a_query_that_matches_nothing_says_so():
     assert result["app_sections"], "the index is still offered"
 
 
+def test_the_vectors_section_names_every_profile_index():
+    """**The gap this section closes.** `graph-schema` — the doc an agent is told to read
+    before writing Cypher — contained no mention of `vector`, `SEARCH`, `index` or
+    `emb_profile` at all. So an agent that followed the instruction learned the graph shape
+    and nothing about how to search it, and concluded (from `search_vector`'s own docstring)
+    that only Messages carry a vector.
+
+    Every index name must be here, because a wrong or missing index name is a silent zero
+    rows — the engine cannot tell a typo from an empty result.
+    """
+    doc = kb.section("vectors")["doc"]
+    for name, _label, _prop in tools.PROFILE_INDEXES:
+        assert name in doc, f"{name} is not named in the vectors section"
+    assert "msg_emb" in doc
+    assert "embed_query" in doc, "the $v factory must be named, or the query cannot run"
+    assert "SEARCH" in doc
+
+
+def test_the_vectors_section_routes_a_meaning_question_to_itself():
+    """BM25 must send a node-search question here, not to `graph-schema` or `ingest`."""
+    for query in ("which vector index holds places",
+                  "can I vector search a correspondent",
+                  "how do I search a place by meaning"):
+        ids = [s["id"] for s in kb.search(query)]
+        assert ids and ids[0] == "vectors", (query, ids)
+
+
+def test_the_vectors_section_does_not_steal_the_embeddings_question():
+    """The one routing that was already right must stay right: turning embeds ON is an
+    ingest-modal action, not a query syntax question."""
+    ids = [s["id"] for s in kb.search("how do I turn on embeddings")]
+    assert ids[0] == "ingest", ids
+
+
 def test_the_description_tells_a_model_when_to_call_it():
     """The docstring IS the tool description, so it has to carry the routing rule."""
     description = tools.REGISTRY["kb"].schema["description"]

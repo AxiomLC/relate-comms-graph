@@ -88,7 +88,7 @@ back; importing the library must not pull in FastAPI.
 | `scrub.py` | `Verdict` (keep/hide/block), `AliasMap` (memory-only), Luhn check. |
 | `identity.py` · `manifest.py` | Who the **Owner** is (with `tz_offsets`) · what has been ingested (sampled fingerprint, a shortcut never the authority). |
 | `tools.py` | **The tool layer.** Schema from each signature. `DRAWABLE_NODE_TYPES` / `DRAWABLE_EDGE_TYPES` derive from the write table filtered by `PRODUCT_ENABLED`, never hand-listed. `_NODE_QUERIES`, `_EDGE_QUERIES`, `_SORTS`. Search: `search_fulltext` (BM25, default), `search_vector` (semantic), `viewer_node` (open a key), `embed_status`, `embed_messages`. `kb` wraps `evidence_counts` and adds the app spec. |
-| `kb.py` | **The Knowledge Base.** `SECTIONS` (15 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
+| `kb.py` | **The Knowledge Base.** `SECTIONS` (20 topics, each ≤`DOC_BUDGET` = 1,100 chars), `index()`, `section(id)`, `kb(section=None)`, `APP_VERSION` / `APP_SPEC_DATE`. `graph-schema` is the one an agent must read before writing Cypher; `vectors` is the one it must read before searching by meaning. Stats are read live from the store; the prose is a deliberate copy of `README.md`, version-stamped. |
 | `models.py` · `cli.py` | Ollama model choice (`THINK = False`) · `python -m relate_comms`. **`MODELS` is the dropdown and the default; `RAW_CYPHER_MODELS` decides who is offered raw Cypher under `-auto-` (empty here — add your own); `EMBED_MODEL` is the vector model. Host comes from `OLLAMA_HOST`, default `http://127.0.0.1:11434` — so a non-default Ollama works without a code edit, but a differently-tagged local model needs an edit to `MODELS`.** |
 | `adapters/` | `parse(export_path, **kw)` + `detect(path)`. Built: `telegram`, `whatsapp`, `whatsapp_html`, `messenger`, `linkedin`, `email_imap`, `outlook_pst`, `sms`. **WhatsApp has two dialects** — native `chat.txt` and the extension's HTML — both reporting `whatsapp`; `_parser_for()` picks per file. |
 
@@ -696,12 +696,12 @@ is a map.
 |---|---|---|
 | `test_chat.py` | 49 | routing, the one-round contract, the prompt budget and its every claim, `SHOW:` handling, pin fallback, `run_cypher` gating |
 | `test_chat_trace.py` | 24 | the trace schema, and the **Python mirror of the browser's `collectHits`** |
-| `test_tools.py` | 46 | registry, cypher guard surface, `graph_slice`, `_node_matches`, write gating |
+| `test_tools.py` | 50 | registry, cypher guard surface, `graph_slice`, `_node_matches`, write gating, the zero-row note |
 | `test_templates.py` | 26 | all 7 templates run; no template regresses to a known mistake; thread-key check |
-| `test_search.py` | 14 | BM25, name matching, `screen_body` |
+| `test_search.py` | 45 | BM25, name matching, `screen_body`, the vector docstring's claims |
 | `test_search_nodes.py` | 4 | **node rows first, in both modes**, and the `type` a row needs to open |
 | `test_search_bench.py` | 4 | the bench reports the Viewer's rule, not its own |
-| `test_kb.py` | 12 | 15 sections, `DOC_BUDGET`, live stats |
+| `test_kb.py` | 17 | 20 sections, `DOC_BUDGET`, live stats, BM25 routing, the `vectors` section |
 | `test_cypher_guard.py` | 5 | the write-keyword scan, and that it does not refuse `:Merged` |
 | `test_jobs.py` | 9 | the ingest job registry |
 

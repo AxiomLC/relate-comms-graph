@@ -340,6 +340,25 @@ and a client launches from its own folder.
 
 The title bar shows a yellow pulsing **MCP being accessed** badge while a client is connected.
 
+### Give the agent a skill, not just a tool list
+
+A tool list says *what* exists. It does not say **which tool answers which question**, and
+the difference is the whole cost of a bad session: an agent that guesses at Cypher
+vocabulary burns a dozen calls proving a negative.
+
+Relate publishes a skill for exactly this. Install it into your IDE's skills directory and
+the agent reads the retrieval pattern before it queries:
+
+- Template and install: <https://relatedb.ai/skills/relate-graphrag>
+- The pattern it teaches (fuse vector + full-text on rank):
+  <https://relatedb.ai/cookbook/hybrid-recall/index.md>
+
+This repo's own version lives at `~/.agents/skills/cypher-hybrid-queries/SKILL.md` — the
+upstream pattern in Part 1, and this store's six indexes and tool-choice table in Part 2.
+
+**A skill is not a substitute for the read key.** It tells the agent how to ask; the key
+decides what it may see.
+
 > **The write key is god mode.** It can delete the graph. Keep it out of any agent that takes
 > instructions from text it reads from the store.
 

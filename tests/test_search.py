@@ -271,6 +271,46 @@ def test_flush_deletes_emb_profile_too(store):
     assert tools.run_cypher("MATCH (m:Message) RETURN count(m) AS n")["rows"][0]["n"] == 2
 
 
+def test_search_vector_says_nodes_are_searchable_by_meaning():
+    """**The false claim this pins.** `search_vector`'s docstring said, twice, that only
+    `Message` carries a vector — true before `embed_profiles` existed, false since. An agent
+    reading it concluded node vector search was impossible and never tried
+    `place_profile_emb`.
+
+    The docstring is the tool description a model reads, so it must name the profile indexes
+    and say plainly that this tool does not search them.
+    """
+    description = tools.REGISTRY["search_vector"].schema["description"]
+    assert "only `Message`" not in description.lower(), (
+        "the stale claim is back: nodes do carry a vector, in emb_profile"
+    )
+    for name, _label, _prop in tools.PROFILE_INDEXES:
+        assert name in description, f"{name} is not named in the search_vector description"
+    assert "embed_query" in description
+
+
+def test_search_vector_reports_node_name_matches_under_an_honest_key(store):
+    """`node_count` read as "nodes the vector search found". It never was — it is a name
+    match. The honest key is `node_name_matches`; `node_count` stays only so an existing
+    bench log still parses."""
+    chat = _chat("telegram", "c1", "Alicia Moreno", ("Alicia Moreno", "Mark Jones"))
+    _write(store, IngestResult(
+        platform="telegram", export_path="fixture", chats=[chat],
+        messages=[_message(chat, 0, "Alicia Moreno", "the trial starts Tuesday")],
+    ))
+    vec = [0.01] * tools.EMBED_DIMENSIONS
+    conn = writer.connect(store)
+    try:
+        conn.cursor().execute("MATCH (m:Message) SET m.emb = $v", {"v": vec})
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = tools.search_vector("Moreno", limit=5)
+    assert result["node_name_matches"] == result["node_count"]
+    assert result["node_name_matches"] >= 1
+
+
 def test_search_works_immediately_after_a_flush(store):
     """The rebuild copies nodes and edges, not indexes — so it must recreate them.
 
@@ -439,6 +479,42 @@ def test_embed_status_counts_skipped_separately(store):
     assert status["skipped"] == 0
     assert status["missing"] == 1
     assert status["ready"] is False
+
+
+def test_a_fully_embedded_store_is_ready(store):
+    """**The bug this pins.** `ready` tested `profile_embedded == 0`, so a store with
+    every profile embedded reported `ready: false` — and `scripts/reembed.py` exited 1
+    on a correctly embedded store. Measured on the live store: `missing: 0`,
+    `profile_embedded: 668`, `ready: false`.
+
+    "Ready" means *nothing left to do*, so it is `missing == 0 and profile_missing == 0`.
+    A flushed store is the opposite of ready, and that is the other test.
+    """
+    chat = _chat("telegram", "c1", "Alicia Moreno", ("Alicia Moreno", "Mark Jones"))
+    _write(store, IngestResult(
+        platform="telegram", export_path="fixture", chats=[chat],
+        messages=[_message(chat, 0, "Alicia Moreno", "the trial starts Tuesday")],
+    ))
+
+    # Stamp both passes complete, exactly as the two embed passes would leave the store.
+    vec = [0.01] * tools.EMBED_DIMENSIONS
+    conn = writer.connect(store)
+    try:
+        conn.cursor().execute("MATCH (m:Message) SET m.emb = $v", {"v": vec})
+        conn.cursor().execute("MATCH (t:Thread) SET t.emb_profile = $v", {"v": vec})
+        conn.cursor().execute("MATCH (c:Correspondent) SET c.emb_profile = $v", {"v": vec})
+        conn.commit()
+    finally:
+        conn.close()
+
+    status = tools.embed_status()
+    assert status["missing"] == 0, status
+    assert status["profile_embedded"] > 0, status
+    assert status["profile_missing"] == 0, status
+    assert status["ready"] is True, (
+        "a store with every message and every profile embedded is ready; "
+        "`ready` must not test `profile_embedded == 0`"
+    )
 
 
 # ------------------------------------------------------------------ L2 profiles

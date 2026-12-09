@@ -1910,6 +1910,10 @@ def ensure_profile_indexes(conn: Any) -> None:
 def embed_status() -> dict[str, Any]:
     """How much of the store is embedded, and how much disk the vectors cost.
 
+    Two passes, two counts: `missing` is what `embed_messages` would still do,
+    `profile_missing` is what `embed_profiles` would still do. `ready` is true only
+    when both are zero — it means *nothing left to do*, not *no vectors present*.
+
     `store_bytes` is the whole `.rl` file, because Relate has no per-property size
     query and the file is the honest number: a store with vectors is ~15x the size
     of the same store without them.
@@ -1932,6 +1936,24 @@ def embed_status() -> dict[str, Any]:
         profile_embedded = _scalar(
             conn, "MATCH (n) WHERE n.emb_profile IS NOT NULL RETURN count(n) AS n"
         ) or 0
+        # **What the profile pass would still do.** `ready` used to test
+        # `profile_embedded == 0`, which is backwards: a store with every profile
+        # embedded reported `ready: false`, and `scripts/reembed.py` exited 1 on a
+        # correctly embedded store. "Ready" means *nothing left to do*, so the
+        # question is how many nodes are still pending — the same five queries
+        # `embed_profiles` uses to report `remaining`, measured at under 4 ms each.
+        profile_missing = sum(
+            _scalar(conn, query) or 0
+            for query in (
+                "MATCH (:Thread)-[:WITH]->(c:Correspondent) "
+                "WHERE c.emb_profile IS NULL RETURN count(DISTINCT c) AS n",
+                "MATCH (t:Thread) WHERE t.emb_profile IS NULL "
+                "AND (t)<-[:IN]-(:Message) RETURN count(DISTINCT t) AS n",
+                "MATCH (e:Place) WHERE e.emb_profile IS NULL RETURN count(e) AS n",
+                "MATCH (e:Organization) WHERE e.emb_profile IS NULL RETURN count(e) AS n",
+                "MATCH (e:Product) WHERE e.emb_profile IS NULL RETURN count(e) AS n",
+            )
+        )
     from . import models
 
     path = store_path()
@@ -1940,16 +1962,18 @@ def embed_status() -> dict[str, Any]:
     # `missing` counts only what the pass would still do, so a store where every
     # meaningful body is embedded reads as ready even though the greetings are not.
     missing = max(0, total - done - skipped)
-    # **`ready` requires BOTH vector kinds to be gone/complete.** A message pass at
-    # `missing: 0` with profile vectors still present is not a clean store; the file
-    # still carries profile bytes and a flush has not reclaimed them.
+    # **`ready` means both passes have nothing left to do.** It is not "no vectors
+    # exist" — that is what a flush leaves behind, and a flushed store is the opposite
+    # of ready. `profile_missing` is the profile pass's own pending count, so this is
+    # the same question `embed_profiles` answers with `done`.
     return {
         "total": total,
         "embedded": done,
         "skipped": skipped,
         "missing": missing,
         "profile_embedded": profile_embedded,
-        "ready": total > 0 and missing == 0 and profile_embedded == 0,
+        "profile_missing": profile_missing,
+        "ready": total > 0 and missing == 0 and profile_missing == 0,
         "model": models.EMBED_MODEL,
         "store_bytes": store_bytes,
         "store_mb": round(store_bytes / 1_000_000, 1),
@@ -2543,9 +2567,9 @@ def flush_embeddings(
 
 # `search_vector` returns at most this many **message** rows, after the node rows — and
 # at most one per thread (see `per_thread` in `search_vector`), so this is a cap on
-# *distinct conversations*, not on messages. Only `Message` carries a vector, so the search
-# always finds `limit` messages relevant or not; measured 2026-12-01, 40 of them drowned the
-# node rows that answered the question. A query that matches no node still gets ten.
+# *distinct conversations*, not on messages. The vector leg always finds `limit` messages
+# relevant or not; measured 2026-12-01, 40 of them drowned the node rows that answered the
+# question. A query that matches no node still gets ten.
 MSG_CAP = 10
 
 
@@ -2567,6 +2591,22 @@ def search_vector(
     passage — "what do I talk about", "who stopped calling", "what goes with what" — use
     `run_cypher_template`; it fuses this same vector leg with words and graph hops. Use this raw
     tool only when you want bare message similarity with no structure.
+
+    **The node rows here are NAME matches, not semantic ones.** `node_count` and
+    `name_matches` count nodes whose `display_name`/`title` contains the query text. This tool
+    searches `msg_emb` only — it never touches a profile index.
+
+    **Nodes ARE searchable by meaning, just not by this tool.** Thread, Correspondent, Place,
+    Organization and Product each carry `emb_profile` and their own index
+    (`thread_profile_emb`, `corr_profile_emb`, `place_profile_emb`, `org_profile_emb`,
+    `product_profile_emb`). To search one, use `run_cypher` with
+    `SEARCH p IN (VECTOR INDEX place_profile_emb FOR $v LIMIT 20)` and a `$v` from
+    `embed_query`; `kb(query="search a place by meaning")` has the full statement.
+
+    **But a node vector is a NAME, not a topic.** The profile embeds the node's name and
+    kind, so it finds a name you half-remember and never what the thing does: 'Cloudflare'
+    matches "cloud infrastructure company", while "car brands" returns Department of
+    Transport. For a topic, search messages here and hop to the entity.
     """
     if not query or not str(query).strip():
         raise ToolError("query is required")
@@ -2603,8 +2643,10 @@ def search_vector(
         # **Full nodes carrying the term rank above every message.** Measured 2026-12-01:
         # `garmin` returned five real Garmin Fenix messages and nothing else, so nothing
         # said Garmin Fenix is a Product; `elastic` found the Organisation only by luck,
-        # through a sender's email address. Only `Message` has a vector, so a node cannot
-        # be scored — but it can be matched by its name, which is what a typed word means.
+        # through a sender's email address. This pass is a **name** match, not a semantic
+        # one — it is the only way a node reaches this tool's rows, because the vector leg
+        # below searches `msg_emb` and nothing else. Node *meaning* search is a separate
+        # index per label; see `kb("vectors")` and the docstring.
         node_hits = _node_matches(conn, needle, params)
         # **`vector` is the index search alone.** The timing wraps this one `_fetch` and
         # nothing else, so "9 ms of vector search" is a claim about Relate, not about the
@@ -2692,6 +2734,11 @@ def search_vector(
         # `len(body_hits)`, which at `limit=200` reported 200 messages while ten rows came
         # back — and the UI and a 4B both read this number as "messages found".
         "count": len(per_thread[:MSG_CAP]),
+        # **`node_name_matches` is the honest name.** It counts nodes whose *name* contains
+        # the query text — not nodes found by meaning, which this tool cannot do. The old
+        # `node_count` read as "nodes the vector search found" and was kept only so an
+        # existing bench log still parses; nothing should read it.
+        "node_name_matches": node_count,
         "node_count": node_count,
         "name_matches": len(name_hits),
         "body_matches": len(body_hits),
@@ -3171,6 +3218,12 @@ def _zero_row_note() -> str:
     cannot drift from the store. The property hint is a short reminder of the two names
     that keep being guessed wrong — it is a pointer to `kb("graph-schema")`, not a
     substitute for it.
+
+    **The last line is the one that saves the calls.** Measured across four cold-agent
+    sessions (2026-12-09): every one of them burned 3–4 queries proving a negative, because
+    a 0 from a wrong traversal and a 0 from absent data look identical. The fix each agent
+    found for itself was to count the label first — so the note now says it, in the result
+    the model is already reading.
     """
     labels: list[str] = []
     rels: list[str] = []
@@ -3181,7 +3234,10 @@ def _zero_row_note() -> str:
     except Exception:  # noqa: BLE001 - the note is a courtesy, never a failure
         return (
             "0 rows. A misspelled label, edge or property also returns 0 rows with no "
-            "error — read kb(section='graph-schema') and check the names."
+            "error — read kb(section='graph-schema') and check the names. "
+            "Before concluding the data is absent, count the label: "
+            "`MATCH (n:Place) RETURN count(n)` — a non-zero count means the traversal is "
+            "wrong, not the data."
         )
 
     return (
@@ -3191,7 +3247,10 @@ def _zero_row_note() -> str:
         f"Edges: {', '.join(sorted(rels))}. "
         "There is no `Person`, no `Platform` label and no `MERGED` edge — platforms are a "
         "`platforms` list property, `:Merged` is a label not an edge. Entities use "
-        "`display_name`, not `name`."
+        "`display_name`, not `name`. "
+        "**Before concluding the data is absent, count the label** — "
+        "`MATCH (n:Place) RETURN count(n)`. A non-zero count means the traversal is wrong, "
+        "not the data; then sample a body to learn the real wording."
     )
 
 

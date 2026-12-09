@@ -28,8 +28,8 @@ from . import tools
 
 # **A string counter, incremented by 0.1 per spec change.** `"2.10"` and `"2.1"` compare
 # equal as floats, so this is never parsed as one — it is a label, not a number.
-APP_VERSION = "2.1"
-APP_SPEC_DATE = "2026-12-06"
+APP_VERSION = "2.2"
+APP_SPEC_DATE = "2026-12-09"
 
 # Every section: `id` is stable and machine-matched, `title` carries the phrasing hint a
 # model matches against, `gist` is one line for the index, `doc` is the full answer.
@@ -97,6 +97,38 @@ SECTIONS: tuple[dict[str, str], ...] = (
             "EXAMPLE\n"
             "MATCH (t:Thread {key:$k})<-[:IN]-(m:Message)-[:MENTIONS]->(e:Merged) "
             "RETURN labels(e)[0], e.display_name, count(m) ORDER BY count(m) DESC"
+        ),
+    },
+    {
+        "id": "vectors",
+        "title": "Searching by meaning (vectors)",
+        "gist": "Vector indexes: msg_emb for messages, and emb_profile on Thread, Correspondent, Place, Organization and Product. How to search a node by meaning.",
+        "doc": (
+            "Two vector indexes, one per kind of thing you can search by meaning.\n\n"
+            "MESSAGES have `msg_emb`. Thread, Correspondent, Place, Organization and Product "
+            "have `emb_profile`.\n\n"
+            "INDEXES\n"
+            "- msg_emb - Message\n"
+            "- thread_profile_emb - Thread\n"
+            "- corr_profile_emb - Correspondent\n"
+            "- place_profile_emb - Place\n"
+            "- org_profile_emb - Organization\n"
+            "- product_profile_emb - Product\n\n"
+            "SEARCHING A NODE\n"
+            "MATCH (p:Place) SEARCH p IN (VECTOR INDEX place_profile_emb FOR $v LIMIT 20) "
+            "SCORE AS s RETURN p.display_name, s ORDER BY s DESC\n\n"
+            "The label and the index must agree. `msg_emb` holds only Messages; "
+            "`place_profile_emb` only Places.\n\n"
+            "WHEN TO USE IT\n"
+            "Search messages for what was said. Search a node when you half-remember a NAME "
+            "and want the exact one.\n\n"
+            "A profile embeds the name and kind, not what the thing does. 'Cloudflare' "
+            "matches 'cloud infrastructure company'; 'car brands' returns Department of "
+            "Transport. A node search never finds a topic - for that, search messages and "
+            "hop to the entity.\n\n"
+            "THE VECTOR\n"
+            "No embed() in Cypher. Call embed_query, then bind its vector as $v. "
+            "A hand-built list returns zero rows and no error."
         ),
     },
     {
@@ -357,7 +389,11 @@ SECTIONS: tuple[dict[str, str], ...] = (
             "3. Start the client once. Keys are generated on the first connection, not at "
             "install — nothing prompts you. Paste a key from the `mcp.json` it wrote.\n\n"
             "To rotate keys, delete that file. Restart the client fully after a config "
-            "edit — a window reload does not re-spawn child processes."
+            "edit — a window reload does not re-spawn child processes.\n\n"
+            "A SKILL HELPS\n"
+            "A tool list says what exists, not which tool answers which question. Relate "
+            "publishes a skill for that: relatedb.ai/skills/relate-graphrag. Install it in "
+            "your IDE's skills directory and the agent reads the retrieval pattern first."
         ),
     },
     {
@@ -467,7 +503,7 @@ def index() -> list[dict[str, str]]:
     return [{"id": s["id"], "title": s["title"], "gist": s["gist"]} for s in SECTIONS]
 
 
-# **BM25 over the 18 sections, so the model does not have to guess an id.**
+# **BM25 over the 20 sections, so the model does not have to guess an id.**
 #
 # Measured 2026-12-08: a 4B given the index still called `kb(section="ollama-models")` for
 # "how do I turn on embeddings" — the right answer is in the `ingest` section, and it picked
