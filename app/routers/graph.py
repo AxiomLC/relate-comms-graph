@@ -1,7 +1,7 @@
 """The canvas and the Viewer.
 
 `/api/graph` is the whole drawing; `/api/thread/{key}` is one thread's messages,
-paged. The canvas never asks for messages — 12,499 nodes is not drawable — and the
+paged. The canvas never asks for messages — a whole message set is not drawable — and the
 Viewer never asks for the whole graph.
 """
 from __future__ import annotations

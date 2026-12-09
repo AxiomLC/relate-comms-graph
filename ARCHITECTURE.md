@@ -226,7 +226,7 @@ junk Organization we ever saw. Reported as a warning, never an error.
 | **Nulling a property frees no disk** | Relate is append-only and has no compaction API. `SET m.emb = null`, `REMOVE m.emb` and `DROP INDEX` all leave the bytes. Only rewriting the store reclaims — `flush_embeddings()` does that, and it must replay `writer._SCHEMA` afterwards because a rebuild copies nodes and edges, **not indexes**. |
 | **The flush rewrite is guarded by a fidelity test** | `test_flush_is_byte_identical_for_every_node_and_edge` diffs every node property and every edge before and after. It has already caught two real bugs. Change `flush_embeddings` only with that test green. |
 | **A scratch store's name must end in `.rl`** | `graph.rl.flush` is read as a **directory** store: the rebuild writes into a folder and the swap produces an empty graph that reports success. Use `graph.flush.rl`. |
-| **An unlabelled `MATCH (a {key: …})` scans every node** | Grouping edges by endpoint labels took a 3,183-edge rebuild from 83 s to under a second. |
+| **An unlabelled `MATCH (a {key: …})` scans every node** | Grouping edges by endpoint labels took a rebuild from 83 s to under a second. |
 | **A WhatsApp chat downloaded both ways is one thread, not two** | `_chat_id()` hashes the chat *title*; `message_key()` truncates to the **minute**. Measured: 46 of 47 keys identical. |
 | **A failed leg restarts, it does not resume** | Continue re-runs the whole ingest without the failed leg. |
 | **A fixed-name export is replaced, not skipped** | `backup.pst` and `email_eml/` keep their name across a re-export, so a second drop collides. Skipping meant the new snapshot never landed and the ingest re-read the old one — the delta then found nothing new, forever, silently. |
@@ -431,7 +431,7 @@ modal, or `localStorage.removeItem("relate.graphStyle.overrides")`.
 | **The answer pass exceeds `num_ctx`** | `answer_chars` near 8,192. Ollama truncates from the front, so the **system prompt is what disappears** — the model then hallucinates the schema. The budget is asserted in `tests/test_chat.py::test_the_answer_pass_fits_the_context_window`; if that fails, lower `MAX_TOOL_CHARS` or `theme.chat.history.maxChars`, not the prompt. |
 | Chat is very slow | `think: false` not applied, or `num_predict` unset. `more_docs/Ollama.md` §1. |
 | **A search logged 87,000 ms in the Activity feed** | The embedder was cold, not the store. `search_vector`/`run_cypher_template` embed the query through Ollama *before* any Cypher; `/api/embed` used to send no `keep_alive`, so the model was evicted after every pause and the next search paid the load. **Fixed 2026-12-08:** `models.EMBED_KEEP_ALIVE = "20m"` is sent on every embed. The feed now shows `embed` and `vector`/`cypher` separately, so a slow first search reads as `1208ms embed · 8ms vector` instead of one 1216 ms number that looks like the database. |
-| The Activity feed shows a big number and I want to know which part | Read the slots: `embed` is Ollama, `vector`/`bm25`/`cypher`/`graph` are Relate, `open` is opening the store (~120–470 ms and often 90% of a fast call). **The split is UI-only** — MCP and chat strip it, so a model never sees it. |
+| The Activity feed shows a big number and I want to know which part | Read the slots: `embed` is Ollama, `vector`/`bm25`/`cypher`/`graph` are Relate, `open` is opening the store. **`open` happens on every query and is not cacheable.** Relate loads the whole graph into RAM on `connect()` and has no buffer pool, so the open scales with the store — a few hundred ms on a graph of a few thousand nodes, most of it vectors. It cannot be cached: a Relate connection is **thread-affine** (`threadsafety = 1`), so a connection opened on one thread raises `Relate connection used from a thread other than the one that opened it` on any other, and FastAPI serves sync routes from a worker pool. The lever is store size, not caching: `flush_embeddings` rewrites the file without vectors and the open drops with it. **The split is UI-only** — MCP and chat strip it, so a model never sees it. |
 | Port 8100 "already in use" | `netstat -ano \| findstr :8100`, then `taskkill /PID <pid> /F`. |
 | Ingest reports 0 messages but exits 0 | `verify_ingest` is the check that matters. |
 | **`storage locked`** | Another surface holds the store. `tools._connect()` retries ~2.75 s; a long ingest is the case it cannot clear. `GET /api/jobs` says whether one is running. |
@@ -498,11 +498,11 @@ the main thread with the repo open.
   `DROP INDEX` frees nothing; `flush()` and `close()` free nothing; `db.checkpoint` is
   listed by `SHOW PROCEDURES` but is not callable (`ProcedureNotFound`). Relate is
   append-only, so the only way to reclaim space is to **rewrite the graph into a fresh
-  `.rl`** — which is what `tools.flush_embeddings()` does, in Python, at 1.5 s for
-  3,113 nodes and 3,183 edges. **This is a real limitation worth reporting upstream:**
-  there is no surgical way to drop a large property (a 768-float vector is ~30 KB on
-  disk) without copying the whole store. See `tests/README.md` for the fidelity test
-  that guards the rewrite.
+  `.rl`** — which is what `tools.flush_embeddings()` does, in Python, in about two seconds
+  on a few thousand nodes. **This is a real limitation worth reporting upstream:**
+  there is no surgical way to drop a large property (a 768-float vector is ~6 KB of data
+  and more on disk) without copying the whole store. See `tests/README.md` for the
+  fidelity test that guards the rewrite.
 - Vector indexes are native (`CREATE VECTOR INDEX … OPTIONS {indexConfig: …}`,
   `db.index.vector.queryNodes`). There is **no inline `cosine_similarity()`**, so hybrid
   search is "vector query, then traverse".

@@ -87,7 +87,21 @@ crossing**. This is the one place a millisecond is attributed, so the vocabulary
 | `bm25` | Relate, the full-text index search alone | `search_fulltext` |
 | `cypher` | Relate, the rest of the statement | `run_cypher`, every template |
 | `graph` | Relate, node + edge reads | `graph_slice` |
-| `open` | opening the store file (~120–470 ms) | any of them |
+| `open` | opening the store file — **on every query, and it cannot be cached** | any of them |
+
+**`open` happens on every query.** Relate loads the whole graph into RAM on `connect()` and has
+no buffer pool, so the open scales with the store. On a graph of a few thousand nodes it is a
+few hundred milliseconds, and most of that is vectors — a 768-float embedding is ~6 KB, so
+embeds dominate both the file and the load.
+
+**A connection cannot be reused across threads.** Relate's Python client is thread-affine
+(DB-API `threadsafety = 1`); using a connection from another thread raises
+`Relate connection used from a thread other than the one that opened it`. FastAPI serves sync
+routes from a worker pool, so a process-wide cache is impossible, and a per-thread cache costs
+one full graph copy per thread. Neither is worth it — the store is opened per call.
+
+**The lever is store size, not caching.** `flush_embeddings` rewrites the file without vectors
+and the open drops with it, at the cost of re-embedding.
 
 **Never split finer than these.** "The vector leg took 4 ms and the RRF 1 ms" is not
 something a cursor reports; a number invented there would be a lie in the exact place the

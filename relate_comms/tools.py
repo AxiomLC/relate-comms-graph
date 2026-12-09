@@ -528,8 +528,8 @@ def _snippet(body: str, needle: str, width: int = 160) -> str:
 
 # --------------------------------------------------------------- read tools
 
-# The canvas draws these and nothing else (UI-Cytoscape.md §3): 955 threads is
-# drawable, 12,499 messages is not. Asking for `Message` is explicit, never default.
+# The canvas draws these and nothing else (UI-Cytoscape.md §3): threads are drawable,
+# every message is not. Asking for `Message` is explicit, never default.
 #
 # **`Place` is the first extracted kind to be drawn.** The other three (Person,
 # Organization, Product) are still queryable-but-not-drawn: they have zero rows until
@@ -782,7 +782,7 @@ _EDGE_PLATFORM_ALIAS: dict[str, str] = {
 
 # Edges whose endpoints are both in the default node set. `IN`, `REPLY_TO` and
 # `HAS_ATTACHMENT` all start at a Message, so with the default nodes they can only
-# ever be dropped — 12,611 of them. They are available on request, never by default.
+# ever be dropped — every one of them. They are available on request, never by default.
 #
 # **Derived from the writer's own table, not from `canon.KINDS` or `link.ENTITY_LABELS`.**
 # All three disagree today: `canon.KINDS` lists every kind it can canonicalise (including
@@ -873,7 +873,7 @@ def graph_slice(
     """The canvas payload: nodes and edges, ready to hand to graphology.
 
     `node_types=None` draws every type the canvas draws — Thread and
-    Correspondent. Messages are excluded by default because 12,499 nodes is not
+    Correspondent. Messages are excluded by default because a whole message set is not
     drawable; ask for `["Message"]` explicitly if you want them.
 
     `edge_types=None` draws every edge whose two endpoints are both drawn.
@@ -907,7 +907,7 @@ def graph_slice(
     with _timed_session(timings) as conn:
         graph_started = _clock()
         for node_type in wanted_nodes:
-            # Count first, so the UI can say "showing 2,000 of 12,499" instead of
+            # Count first, so the UI can say "showing 2,000 of N" instead of
             # leaving the user to guess what the cutoff hid.
             count_params: dict[str, Any] = {}
             count_where = _node_where(node_type, count_params)
@@ -1611,9 +1611,9 @@ def _query_text(needle: str) -> str:
 # --------------------------------------------------------------- embed screening
 
 # A body with no subject and no predicate carries no meaning to embed. Measured on
-# the live store: 1,185 distinct bodies, and a large tail of `hi`, `ok`, `thanks`.
-# Those embed to nearly the same vector, so they crowd every semantic result — the
-# "money I owe someone" query returned `hi` three times before this existed.
+# real stores: a large tail of `hi`, `ok`, `thanks`. Those embed to nearly the same
+# vector, so they crowd every semantic result — the "money I owe someone" query
+# returned `hi` three times before this existed.
 #
 # The test is spaCy POS, not length: `what time is it at` is 19 chars and worthless,
 # while `Hetzner is down` is 15 chars and worth keeping. Length alone would drop the
@@ -1930,7 +1930,7 @@ def embed_status() -> dict[str, Any]:
         # **The SECOND vector property must be counted, or a flush that leaves profiles
         # behind looks clean.** `embed_profiles` writes `emb_profile` on Thread /
         # Correspondent / entity nodes; before this, `embed_status` reported
-        # `embedded: 0` while 838 profile vectors were still on disk (measured
+        # `embedded: 0` while hundreds of profile vectors were still on disk (measured
         # 2026-12-07). Reported separately because they are a different pass over
         # different nodes, but a reader must be able to see both.
         profile_embedded = _scalar(
@@ -2309,11 +2309,11 @@ def flush_embeddings(
     **All THREE vector properties are stripped.** `emb` is the Message vector;
     `emb_profile` is the Thread/Correspondent/entity profile vector written by
     `embed_profiles`; `emb_skipped` is the screener's stamp. Omitting `emb_profile` from
-    the strip left 838 profile vectors behind on a real store (42.9 MB -> only 28.7 MB
-    after "delete every vector", measured 2026-12-07).
+    the strip left hundreds of profile vectors behind on a real store, which stayed tens
+    of megabytes above its clean size after "delete every vector" (measured 2026-12-07).
 
-    **Measured on the live store: 64.7 MB -> 3.6 MB in 1.9 s**, 3,113 nodes and
-    3,183 edges kept. Three things made it fast, each found by timing a phase:
+    **Measured on a real store: 64.7 MB -> 3.6 MB in 1.9 s**, every node and edge kept.
+    Three things made it fast, each found by timing a phase:
 
     1. One `UNWIND` per label, not one `execute()` per node (207 s -> 51 s).
     2. Edges grouped by **endpoint labels**, so the planner uses the key index
@@ -2401,8 +2401,8 @@ def flush_embeddings(
                 # **`emb_profile` MUST be here.** It is the second vector property
                 # (`embed_profiles` writes Thread/Correspondent/entity vectors). Leaving it
                 # out of this strip list meant a "delete every vector" flush silently kept
-                # 838 profile vectors and the store stayed ~26 MB above its clean size —
-                # measured 2026-12-07: 42.9 -> 28.7 MB instead of -> ~3 MB. `emb` is the
+                # hundreds of profile vectors and the store stayed tens of megabytes above
+                # its clean size (measured 2026-12-07). `emb` is the
                 # Message vector, `emb_profile` the node-profile vector, `emb_skipped` the
                 # screener's stamp; all three are vector-pass state and none is graph data.
                 if key not in ("emb", "emb_profile", "emb_skipped")

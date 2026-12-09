@@ -222,8 +222,8 @@ def test_flush_keeps_the_graph_and_reclaims_disk(store):
 
 def test_flush_deletes_emb_profile_too(store):
     """**The bug this pins.** `flush_embeddings` stripped `emb`/`emb_skipped` but NOT
-    `emb_profile`, so "delete every vector" left 838 profile vectors on the real store and
-    it stayed ~26 MB above its clean size (measured 2026-12-07: 42.9 -> 28.7 MB).
+    `emb_profile`, so "delete every vector" left hundreds of profile vectors on a real
+    store and it stayed tens of megabytes above its clean size (measured 2026-12-07).
 
     Both vector properties must be gone after a flush, and `embed_status` must report both.
     """

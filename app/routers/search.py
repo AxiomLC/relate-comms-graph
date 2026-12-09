@@ -107,7 +107,7 @@ def flush_embeds(request: EmbedRequest) -> dict:
 
     Rewrites the store rather than nulling a property: measured on this engine,
     `SET m.emb = null` frees nothing and `DROP INDEX` frees nothing. Only a fresh
-    write reclaims. Measured 64.7 MB -> 3.6 MB in 1.9 s on the live store.
+    write reclaims.
 
     **The step-by-step record is written by `tools.flush_embeddings` itself**, not here:
     the failure this button once caused was a truncated store, and the only useful
