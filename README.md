@@ -26,15 +26,14 @@ a deal closed. **This makes that visible** — one graph on your own disk, query
 **Getting the messages out is the hard part, and it is done.** Tools like PingCRM, Tapestry,
 Orbit and oopz each solve part of it; what is still missing is **self-hosted, manual-control
  ingestion of your most-used messaging apps into one flexible in-RAM graph you can traverse.**
-Delta ingest is wired, so a refresh only writes what is new (measured: 2.6 s for 500 new
-messages against 10,000 stored). Schedule the export with n8n / OpenClaw-style automation and it
-becomes a standing, self-updating graph of your whole history — on your machine.
+Delta ingest is wired, so a refresh only writes what is new. Schedule the export with n8n /
+OpenClaw-style automation and it becomes a standing, self-updating graph of your whole history —
+on your machine.
 
 **And it builds the relationships, not just the messages.** Places, organizations and products
 are extracted from message bodies deterministically — no LLM, no cloud call — then linked
-(`(message)-[:MENTIONS]->(entity)`) and de-duplicated across platforms. On the sample world:
-**96 Places, 109 Organizations, 116 Products, 650 mention edges, 17 merged identities.** Most
-tools stop at the messages; this one makes the things *inside* them walkable.
+(`(message)-[:MENTIONS]->(entity)`) and de-duplicated across platforms. Most tools stop at the
+messages; this one makes the things *inside* them walkable.
 
 ---
 
@@ -64,19 +63,44 @@ Two question shapes only the graph answers:
 ## How it uses Relate
 
 **Mode: single file.** The whole graph is `store/graph.rl` — one file, no server, no port, no
-Bolt. [`Relate`](https://relate.neo4j.com/) is Neo4j's embedded engine:
+Bolt. [`Relate`](https://relatedb.ai/) is Neo4j's embedded engine:
 `relate.connect("store/graph.rl")` takes a filesystem path.
+
+**Why this mode.** The store is the deliverable. A judge clones the repo and the graph is
+*there* — no import step, no seed script, no credentials. It also matches the privacy claim:
+one file on your disk is a thing you can inspect, copy and delete, and a server you did not
+start is not.
+
+**What the graph models.** Seven platforms folded into one structure — `Thread` (a
+conversation), `Correspondent` (the other party, identity-folded across platforms), `Message`,
+`Place` / `Organization` / `Product` (entities named in a body), `Attachment` (metadata only).
+Edges: `(Message)-[:IN]->(Thread)`, `(Thread)-[:WITH]->(Correspondent)`,
+`(Message)-[:MENTIONS]->(entity)`, `(Message)-[:HAS_ATTACHMENT]->(Attachment)`.
 
 - **Cypher 25**, the real dialect — `MATCH`, `UNWIND`, `MERGE`, `CALL {}` subqueries.
 - **Native vector and full-text indexes in the same file** — `CREATE VECTOR INDEX` for meaning,
   `CREATE FULLTEXT INDEX` for words. Both are used, and fused by reciprocal rank in one
   statement.
-- **~7,000 messages/second** on batched `UNWIND` writes; ~1,500 bytes per message on disk.
+- **Batched `UNWIND` writes** — thousands of messages a second, because the cost is the round
+  trip, not the row.
 
-**It stays in the Neo4j ecosystem.** MCP is live today; a Neo4j connector (`relate pull` to
-bring a subgraph down from Neo4j/Aura, `relate serve --bolt` to serve the local store to any
-Neo4j driver) is how a larger graph would seed this one. The data model is the triple model every
-graph engine accepts — see [`SETUP.md` §6](SETUP.md) for the port surface.
+**Size, in the shape it takes rather than a number.** A store of a few thousand nodes runs to
+tens of megabytes, and **the vectors are most of it** — a 768-float embedding is ~6 KB, so a
+graph with embeddings is roughly 15× the same graph without them. The file is append-only, so
+it also holds dead history until `flush_embeddings` rewrites it. In RAM the graph costs more
+than its logical size (Relate's own tally of live nodes, edges and properties), and the whole
+thing is loaded on every open — see [`SEARCH.md` §2](SEARCH.md).
+
+**It stays in the Neo4j ecosystem, and that is a one-command bridge, not a rewrite.** The same
+Cypher runs unchanged on Neo4j; `relate push` copies a scoped subgraph up to Neo4j or Aura over
+the HTTP Query API, and `relate serve --bolt` / `--http` expose this store to any Neo4j driver.
+The data model is the triple model every graph engine accepts — see [`SETUP.md` §6](SETUP.md)
+for the port surface.
+
+> **The Aura push is a proof, not a feature.** It is the one thing here that sends messages off
+the machine, it is not wired into the app, and it is documented as "do not run this with your
+own data". It exists so a judge can see the same graph answering Cypher in Neo4j's console —
+the privacy claim is the product, and the push is how it is demonstrated rather than asserted.
 
 ## What it can answer
 
@@ -131,6 +155,10 @@ the routine weekly refresh are all in **[`SETUP.md`](SETUP.md)**.
 conversations, zero real history. Your own data never leaves your machine and is never
 committed; the real store is local-only by design.
 
+**Its size is not a claim about anything.** The committed file is whatever the last
+`sample_writer` run produced, and it changes whenever the sample world is regenerated — the
+numbers in this README are deliberately about *shape*, not about that file.
+
 ```bash
 python -m app                    # opens the committed store
 python -m sample_writer          # or build a fresh world into sample_writer/out/
@@ -162,7 +190,7 @@ bind the same functions and differ only in policy:
 |---|---|---|
 | **UI** | search, canvas, Viewer, ingest | a person browsing the graph |
 | **AI chat** | 4 read tools (`kb`, `search_vector`, `search_fulltext`, `run_cypher_template`) | a local model answering with a shown tool trace |
-| **MCP** | the read set (read key) or all 22 (write key) | your IDE's agent reading the graph |
+| **MCP** | the read set (14 tools, read key) or all 21 (write key) | your IDE's agent reading the graph |
 
 **MCP is the demo surface.** `relate-comms-mcp` speaks MCP over stdio; your IDE launches it and
 it dies with the session. Two keys live in `store/profile/mcp.json` — a `read_key` (full read,
@@ -198,14 +226,19 @@ scaffolding for weak local models, not the ceiling. See
 
 ## Status
 
-`pytest tests -q -m ""` → **819 passed, 11 skipped, 0 failures**, on relate-db 1.5.0.
+`pytest tests -q -m ""` → **554 passed, 1 skipped, 0 failures**, on relate-db 1.5.0.
 
 **Built:** seven adapters + live IMAP, parallel parse → resolve → scrub → serialised write →
 verify → prune, body-entity extraction, delta ingest, BM25 + gated vector search, seven hybrid
 templates, the job registry, the MCP surface, the AI chat, and the UI.
 
-**Not built:** multi-mailbox support (one mailbox at a time), non-English extraction, and a
-standalone Neo4j connector (`relate pull` / `relate serve --bolt`).
+**Not built:** multi-mailbox support (one mailbox at a time) and non-English extraction.
+
+The Neo4j bridge is **not** ours to build — `relate push`, `relate pull` and `relate serve`
+ship with the engine. `scripts/neo4j_push.py` is the wiring: this store has plain `key`
+indexes and no uniqueness constraints, so `relate push` would report every label `(unkeyed)`
+and send nothing until those constraints exist. The script adds them on a temp copy and
+pushes — **for the demo only**; see [`SETUP.md` §6](SETUP.md).
 
 ## Docs
 

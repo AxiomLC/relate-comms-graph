@@ -372,12 +372,15 @@ Once configured, the loop is:
 2. Drop it on **Ingest**.
 3. Done. Only new messages are written.
 
-Measured on a realistic weekly case — 10,000 stored + 500 new:
+Measured on a realistic weekly case — a graph of ~10,000 stored messages plus 500 new:
 
 | run | time |
 |---|---|
 | full re-process | 25.7 s |
 | only the new mail | 2.6 s |
+
+**The ratio is the point, not the seconds.** A delta run costs what the *new* messages cost,
+not what the store holds — so the refresh time stays flat as the graph grows.
 
 **A savvy architect can automate this.** Most platforms email a download link on request, and
 several can be scripted — a cron job that requests the export, polls for the link, and drops
@@ -427,3 +430,67 @@ accepts as written. See `ARCHITECTURE.md` §9 for the verified Relate API surfac
 
 > **The store is one file.** Copy `store/graph.rl` to back up an entire graph; there is no
 > server, no credentials, and nothing to export.
+
+### Pushing the graph to Neo4j / Aura — for the demo, not for users
+
+**This is the one thing in the repo that sends your messages off the machine.** It exists to
+prove the model is portable: the same nodes, edges and properties run unchanged on Neo4j. It
+is **not** a feature, it is not wired into the app, and no UI control calls it. If you are
+using this app for its actual purpose — your own comms, private — do not run it.
+
+What leaves: every message body, sender name, and entity name, in the clear. The scrub gate
+has already replaced phone numbers, addresses and card numbers with aliases (`PHONE-1`), so
+the aliases travel, not the originals. Everything else is exactly as it was in the store.
+
+**The committed store is synthetic**, so a push from a fresh clone exposes nothing real.
+
+```bash
+# .env already holds the four NEO4J_* lines (see below)
+python scripts/neo4j_push.py --dry-run     # plan only, contacts nothing
+python scripts/neo4j_push.py --apply       # pushes the whole graph
+```
+
+`relate push` takes each label's merge key from a **uniqueness constraint**, and
+`writer._SCHEMA` creates only plain `key` indexes — so a first dry run reports every label
+`(unkeyed)` and sends nothing. The script closes that gap on a **temp copy** of the store:
+it drops each `key` index, creates the matching constraint, nulls `emb` / `emb_profile`
+(768-float vectors Aura cannot use, and a third of the payload), then shells out.
+
+**`--merge-key` is per label, and push groups by the whole label set.** A node labelled
+`Correspondent:Merged` is a different entity from `Correspondent`, so `Merged` needs its own
+key — without it, every merged node and every `MENTIONS` edge into one is skipped as `(unkeyed)`
+even though every base label is keyed. A constraint cannot express this (`FOR (n:A:B)` is a parse
+error, `A|B` is refused), so the flag is the only route. The script passes all seven.
+
+**Credentials go in `.env`**, the same file the Ingest modal writes IMAP keys into:
+
+```
+NEO4J_URI=neo4j+s://<instance-id>.databases.neo4j.io
+NEO4J_USERNAME=<instance-id>
+NEO4J_PASSWORD=<shown once, at instance creation>
+NEO4J_DATABASE=<instance-id>
+```
+
+**All three take the instance ID** — the subdomain of the Connection URI (`<id>` in
+`neo4j+s://<id>.databases.neo4j.io`). Measured against a live AuraDB Free instance
+(2026-12-09): `<id>`/`<id>` returns `RETURN 1`; `<id>`/`neo4j` is
+`DatabaseNotFound`; `neo4j`/`<id>` is `Invalid credential`. Aura's docs and most
+tutorials show `neo4j`/`neo4j`, which is the default for a self-managed instance — do not
+assume it for Aura. Copy the three values from the console rather than guessing.
+
+Sharing `.env` with the IMAP keys is safe: `app/routers/ingest.py::_write_dotenv` replaces
+only the keys it is given and appends the ones that are missing, so a mailbox save from the
+modal cannot drop the `NEO4J_*` lines. The file is git-ignored either way.
+
+**The `relate` CLI is required** and is not part of the `relate-db` Python package:
+`irm https://relatedb.ai/install.ps1 | iex` (PowerShell). The script looks in
+`%LOCALAPPDATA%\Programs\relate\relate.exe` when it is not on PATH.
+
+**What does not survive the push:** the vector and full-text indexes. Neo4j's DDL differs
+(`db.index.vector.queryNodes`, full-text index procedures), so the Aura copy is the
+*structure* — nodes, edges, properties — not the hybrid search. That stays local, which is
+also why the push is a proof and not a deployment.
+
+**AuraDB Free** allows one instance per account, caps at 200k nodes / 400k relationships,
+pauses after 3 days without a write, and is **deleted after 30 days paused**. Treat the Aura
+copy as a snapshot, not a mirror.
