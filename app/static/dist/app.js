@@ -18183,7 +18183,7 @@
           "% match"
         ] }),
         match != null ? " \xB7 " : "",
-        row.platform_count > 1 ? `${row.platform_count} platforms` : platformLabel(platform),
+        platformsOf(row).length > 1 ? platformsOf(row).map(platformLabel).join(" \xB7 ") : row.platform_count > 1 ? `${row.platform_count} platforms` : platformLabel(platform),
         row.ts_utc ? ` \xB7 ${formatDateTime(row.ts_utc)}` : "",
         who ? ` \xB7 ${who}` : "",
         row.is_self ? " \xB7 you" : ""
@@ -18522,8 +18522,24 @@
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("h1", { className: "viewer-title", children: entry.label }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "viewer-sub", children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill kind", children: "Correspondent" }),
-          entry.platform && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill platform", style: { color: platformColor(entry.platform) }, children: platformLabel(entry.platform) }),
-          entry.merged && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill merged", children: "Merged" }),
+          platformsOf(entry).map((platform) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            "span",
+            {
+              className: "pill platform",
+              style: { color: platformColor(platform) },
+              title: `Seen on ${platformLabel(platform)}`,
+              children: platformLabel(platform)
+            },
+            platform
+          )),
+          entry.merged && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            "span",
+            {
+              className: "pill merged",
+              title: `Same canonical name seen on ${platformsOf(entry).length} platforms \u2014 a spelling match, not a verified identity`,
+              children: "Merged"
+            }
+          ),
           isPlaceholder(entry.label) && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "pill", children: "placeholder account" })
         ] }),
         entry.notDrawn && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "viewer-warn", children: "This node is not visible on the canvas." })

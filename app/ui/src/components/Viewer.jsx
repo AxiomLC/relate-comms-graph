@@ -337,10 +337,17 @@ function ResultRow({ row, onOpen, onHalo, onFocus }) {
             comes from `_project_template_row` for template rows whose only platform
             data is the `platforms` list; rendering `platformLabel("")` read as
             "unknown" — measured 2026-12-04 on the `who_topic_h`("refrigerator") rows,
-            where every merged Correspondent showed a blank. */}
-        {row.platform_count > 1
-          ? `${row.platform_count} platforms`
-          : platformLabel(platform)}
+            where every merged Correspondent showed a blank.
+
+            **Name them when the row carries the list.** "3 platforms" is a count, not
+            an answer — the question a merged row exists to raise is *which* three. A
+            search row from `search_vector`/`search_fulltext` carries `platforms`; a
+            template row may carry only the count, so both paths are kept. */}
+        {platformsOf(row).length > 1
+          ? platformsOf(row).map(platformLabel).join(" · ")
+          : row.platform_count > 1
+            ? `${row.platform_count} platforms`
+            : platformLabel(platform)}
         {row.ts_utc ? ` · ${formatDateTime(row.ts_utc)}` : ""}
         {who ? ` · ${who}` : ""}
         {row.is_self ? " · you" : ""}
@@ -782,19 +789,36 @@ function CorrespondentView({ entry, onOpen, onHalo, onFocus }) {
         <h1 className="viewer-title">{entry.label}</h1>
         <div className="viewer-sub">
           <span className="pill kind">Correspondent</span>
-          {/* One platform line, like Thread/Entity/Message.
+          {/* **One pill per platform, from the list.** `platform` is the single
+              first-by-date string the source filter reads; `platforms` is the full
+              list. A merged Correspondent carries both and they disagree on purpose,
+              so rendering `entry.platform` showed one pill on a three-platform person
+              and the node looked single-platform — the exact claim the merged glyph
+              exists to make.
 
-              This used to render one pill per entry in `platforms`, on top of each
-              thread row's own `· Platform` meta — so a merged or graph-opened
-              Correspondent showed the platform twice. The single string matches the
-              other node kinds: the header states the platform once, the rows carry
-              their own. */}
-          {entry.platform && (
-            <span className="pill platform" style={{ color: platformColor(entry.platform) }}>
-              {platformLabel(entry.platform)}
+              The old comment here argued for one line "like Thread/Entity/Message".
+              That was wrong twice: `EntityView` already renders one pill per platform,
+              and a Thread genuinely has one platform while a merged Correspondent does
+              not. The rows below still carry their own `· Platform`, which is a
+              different fact (which thread) and does not duplicate this. */}
+          {platformsOf(entry).map((platform) => (
+            <span
+              key={platform}
+              className="pill platform"
+              style={{ color: platformColor(platform) }}
+              title={`Seen on ${platformLabel(platform)}`}
+            >
+              {platformLabel(platform)}
+            </span>
+          ))}
+          {entry.merged && (
+            <span
+              className="pill merged"
+              title={`Same canonical name seen on ${platformsOf(entry).length} platforms — a spelling match, not a verified identity`}
+            >
+              Merged
             </span>
           )}
-          {entry.merged && <span className="pill merged">Merged</span>}
           {isPlaceholder(entry.label) && <span className="pill">placeholder account</span>}
         </div>
 
