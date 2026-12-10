@@ -15,9 +15,10 @@ from . import config, fuzz
 # --------------------------------------------------------------------------- topics
 
 TOPIC_WORDS = {
-    "dog": ["the dog", "Biscuit", "the vet", "walkies", "the lead", "kennel"],
+    "dog": ["the dog", "the vet", "walkies", "the lead", "kennel"],
     "baseball": ["the game", "the Sox", "the season", "tickets", "the bullpen", "Saturday's match"],
-    "cola": ["the Coca-Cola thing", "the Coke account", "the campaign", "the vending machine"],
+    "cola": ["the vending machine", "the office kitchen", "the supply reorder",
+             "the facilities request"],
     "mary": ["Jackie Jones", "Mary's birthday", "Jackie's place"],
     "boeing": ["Boeing Co", "the Boeing contract", "the Boeing invoice", "their accounts team"],
     "invoice": ["the invoice", "the payment run", "the statement", "the remittance"],
@@ -337,45 +338,50 @@ PRODUCTS_TECH = [
 # service, the new sofa, the watch on a wishlist. Model names over bare brands, because
 # `Toyota` alone is a company and would exercise the Organisation leg, not this one.
 PRODUCTS_DURABLE = [
-    # cars — model names, which are unambiguous
-    "Toyota Highlander", "Honda Civic", "Ford Escape", "Mazda CX-5", "Tesla Model 3",
-    "BMW 3 Series", "Volkswagen Golf", "Audi A4", "Subaru Outback", "Jeep Wrangler",
-    "Range Rover Sport", "Volvo XC90", "Hyundai Tucson", "Kia Sportage",
-    "Mercedes C-Class", "Porsche 911", "Mini Cooper", "Land Cruiser", "Ford Ranger",
+    # cars — the new-car conversation, plus the daily driver
+    "Toyota Highlander", "Honda Civic", "Mazda CX-5", "Tesla Model 3",
+    "BMW 3 Series", "BMW M3", "BMW X5", "Subaru Outback", "Jeep Wrangler",
+    "Volvo XC90", "Porsche 911", "Ford F-150", "Ford Ranger", "Rivian R1T",
+    "Mercedes C-Class", "Audi A4", "Ford Escape", "Mini Cooper",
+    "Volkswagen Golf", "Range Rover Sport", "Hyundai Tucson", "Kia Sportage",
+    "Land Cruiser",
     # bikes, boats, vehicles
     "Specialized Roubaix", "Trek Domane", "Brompton", "Vespa Primavera",
-    "Yamaha MT-07", "Sea-Doo",
     # watches and jewellery
-    "Rolex Submariner", "Omega Seamaster", "Tag Heuer Carrera", "Apple Watch Ultra",
-    "Garmin Fenix", "Cartier Santos", "Tiffany necklace",
-    # shoes and clothing
-    "Nike Air Max", "Nike Jordans", "Adidas Samba", "New Balance 990",
-    "Doc Martens", "Barbour jacket", "Patagonia fleece", "North Face jacket",
-    "Levi 501", "Ray-Ban Wayfarer", "Hermes scarf", "Uniqlo down jacket",
+    "Rolex Submariner", "Rolex Datejust", "Omega Speedmaster", "Omega Seamaster",
+    "Tag Heuer Carrera", "Apple Watch Ultra", "Garmin Fenix", "Cartier Santos",
+    # shoes and clothing — the everyday, plus the luxury tier
+    "Nike Air Max", "Adidas Samba", "New Balance 990", "Doc Martens",
+    "Patagonia fleece", "North Face jacket", "Arc'teryx Beta",
+    "Canada Goose Expedition Parka", "Moncler Maya",
+    "Levi 501", "Ray-Ban Wayfarer", "Louis Vuitton Neverfull", "Hermès Birkin",
     # furniture and home
-    "Ikea Billy", "Ikea Kallax", "Herman Miller Aeron", "Vitra Eames chair",
-    "Le Creuset pan", "Dyson vacuum", "Nespresso machine", "KitchenAid mixer",
-    "Sub-Zero fridge", "Tempur mattress", "Benjamin Moore paint", "Farrow and Ball paint",
-    "Persian rug", "Weber kettle", "Big Green Egg",
-    # electronics and photography
-    "Sony PlayStation", "Xbox Series X", "Nintendo Switch", "Sonos speaker",
-    "Bose headphones", "LG OLED", "4k television", "Nikon D850", "Canon EOS R5",
-    "Fujifilm X100", "GoPro Hero", "DJI Mavic", "Kindle Paperwhite", "iPad Pro",
-    "Peloton bike", "Ring doorbell", "Philips Hue",
-    # property and big-ticket
-    "NYC condo", "Brooklyn brownstone", "colonial mansion", "beach house",
-    "Honda generator", "DeWalt drill", "Makita saw",
-    # other expensive interests
-    "Glock 19", "Browning shotgun", "Gibson Les Paul", "Fender Stratocaster",
-    "Yamaha piano", "Steinway grand",
+    "Ikea Billy", "Herman Miller Aeron", "Herman Miller Embody", "Steelcase Gesture",
+    "Vitra Eames chair", "Le Creuset pan", "Dyson vacuum", "Nespresso machine",
+    "KitchenAid mixer", "Sub-Zero fridge", "Tempur mattress", "Benjamin Moore paint",
+    "Weber Kettle", "Big Green Egg",
+    # electronics and photography — including the GPU laptop and the drone
+    "Sony PlayStation", "Xbox Series X", "Nintendo Switch", "Sonos Arc",
+    "Bose headphones", "LG OLED", "Nikon D850", "Canon EOS R5", "Sony A7 IV",
+    "Leica Q3", "GoPro Hero", "DJI Mavic", "Razer Blade", "Asus ROG Zephyrus",
+    "Framework Laptop", "Peloton bike", "Ring Doorbell", "Philips Hue",
+    # tools and the garage — home maintenance the owner actually does
+    "Honda generator", "DeWalt Drill", "Makita Impact Driver", "Milwaukee M18",
+    "Bosch Professional", "Dyson V15", "Roomba", "Instant Pot", "Vitamix",
+    "Google Nest",
+    # travel kit
+    "Rimowa Essential", "Tumi Alpha",
 ]
 
 # --- food and drink -------------------------------------------------------------
+# **Reduced 2026-12-10.** This was 20 items at the highest draw weight of any product
+# kind, so biscuits and cola outsized a tech professional's hardware and travel. Only
+# what is both real in a US week AND in `products._PLAIN` survives: `Coca-Cola`,
+# `Diet Coke`, `Sprite`, `Fanta`, `Powerade`, `Monster Energy`, `Peroni` and `Guinness`
+# are gone — cheap, ubiquitous, and they make the graph look like a supermarket shelf.
 PRODUCTS_FOOD = [
-    "Coca-Cola", "Diet Coke", "Sprite", "Fanta", "Powerade", "Monster Energy",
-    "Weetabix", "Marmite", "Irn-Bru", "Yorkshire Tea", "Bovril", "Lucozade",
-    "Cadbury Dairy Milk", "Walkers crisps", "Heinz beans", "Nando's sauce",
-    "Toblerone", "Green and Black's", "Peroni", "Guinness",
+    "Nespresso Vertuo", "Yorkshire Tea", "Moccamaster",
+    "Heinz beans", "Walkers crisps", "Cadbury Dairy Milk", "Toblerone",
 ]
 
 PRODUCTS = [*PRODUCTS_TECH, *PRODUCTS_DURABLE, *PRODUCTS_FOOD]

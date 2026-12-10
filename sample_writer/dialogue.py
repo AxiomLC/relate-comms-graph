@@ -151,11 +151,47 @@ VEHICLE_FRAMES = [
     "someone scratched the {product} in the car park.",
 ]
 
+# Buying a car is its own conversation: a trade-in, a test drive, a lease quote. The
+# owner's stated life includes \"buying a new car\", and the shared durable frames never
+# said so — they describe a thing already owned.
+CAR_BUYING_FRAMES = [
+    "we're test driving the {product} on Saturday.",
+    "what did they quote you on the {product}?",
+    "the dealer's knocking £800 off the {product}.",
+    "we're part-exchanging the old one for the {product}.",
+    "did the {product} finance get approved?",
+    "I'm still deciding between the {product} and a smaller one.",
+    "the {product} works out cheaper on a lease.",
+    "they want too much for the {product} with that mileage.",
+]
+
+# Appliances and fixtures: repaired and replaced, never bought for fun. `the dishwasher
+# needs a new pump` is the sentence; `the dishwasher arrived and it's lovely` is not.
+APPLIANCE_FRAMES = [
+    "the {product} is making a noise again.",
+    "can you get someone out to look at the {product}?",
+    "the {product} needs replacing this year.",
+    "who did your {product} install?",
+    "the {product} is still under warranty, right?",
+    "we had the {product} serviced and it's fine now.",
+    "the {product} quote came in higher than I expected.",
+    "is the {product} on the home insurance?",
+]
+
 CARS = frozenset({
     "Toyota Highlander", "Honda Civic", "Ford Escape", "Mazda CX-5", "Tesla Model 3",
     "BMW 3 Series", "Volkswagen Golf", "Audi A4", "Subaru Outback", "Jeep Wrangler",
     "Range Rover Sport", "Volvo XC90", "Hyundai Tucson", "Kia Sportage",
     "Mercedes C-Class", "Porsche 911", "Mini Cooper", "Land Cruiser", "Ford Ranger",
+})
+
+# Home goods that are installed and repaired. Kept beside CARS for the same reason: the
+# frame set is a fact about the object, and only a list can say which object is which.
+APPLIANCES = frozenset({
+    "Rheem water heater", "Carrier furnace", "Bosch dishwasher", "Samsung washer",
+    "Whirlpool dryer", "GE fridge", "Nest thermostat", "Ring alarm system",
+    "Gutter guard kit", "Karcher pressure washer", "Trex decking",
+    "Andersen windows", "Moen faucet",
 })
 
 # Which frame set a given product takes. The section is declared in `world.py` next to the
@@ -166,9 +202,12 @@ CARS = frozenset({
 # answer would make the corpus easier than a real export.
 def product_frames(name: str) -> list[str]:
     """The sentence frames this product may appear in."""
-    if product_section(name) == "durable" and name in CARS:
-        return DURABLE_FRAMES + VEHICLE_FRAMES
-    return _FRAMES_BY_SECTION.get(product_section(name), INDUSTRIAL_FRAMES)
+    section = product_section(name)
+    if section == "durable" and name in CARS:
+        return DURABLE_FRAMES + VEHICLE_FRAMES + CAR_BUYING_FRAMES
+    if section == "durable" and name in APPLIANCES:
+        return DURABLE_FRAMES + APPLIANCE_FRAMES
+    return _FRAMES_BY_SECTION.get(section, INDUSTRIAL_FRAMES)
 
 
 _FRAMES_BY_SECTION = {

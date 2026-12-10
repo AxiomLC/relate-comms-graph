@@ -233,6 +233,30 @@ replace. Other platforms are untouched.
 
 ---
 
+### Tuning extraction to your world
+
+**The entity extractor ships tuned for a general English professional corpus, and yours will
+differ.** That is expected, and it is the one part of the pipeline you should expect to
+adjust once you have your own data in.
+
+What happens on ingest: spaCy's `en_core_web_sm` labels spans in a message body, then
+`relate_comms/extract.py` decides what each label really is, then
+`relate_comms/products.py` decides whether a span is a `Product`. Three things follow:
+
+| symptom | cause | fix |
+|---|---|---|
+| a name you use constantly has **no node** | not in the model's vocabulary or the shipped dictionaries | add it to `PLACE_DICTIONARY` / `ORG_DICTIONARY` in `relate_comms/extract.py`, or `_PLAIN` in `relate_comms/products.py` |
+| a junk node (`sent`, `Federal`) | a model error or a greeting prefix | already filtered as far as grammar allows; see `_is_not_a_name`'s known limits |
+| a node exists but sits on one platform | ordinary — most things are said twice, on one app | nothing; only a name seen on 2+ platforms is `:Merged` |
+
+**`lookup()` is an exact key match, never fuzzy.** `DJI Mavic 3` will not match the index
+entry `DJI Mavic`. If you add a product, add the spelling your correspondents actually type.
+
+Re-ingest after a list change. Extraction is deterministic, so the same export and the same
+lists give the same graph.
+
+---
+
 ## 3. The AI chat
 
 Install [Ollama](https://ollama.com) and pull a model with native tool calling, then put its

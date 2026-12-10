@@ -58,7 +58,8 @@ guessed key returns 0 rows and raises nothing — indistinguishable from missing
 ## 2. The tool registry — one surface, three ways in
 
 **18 tools**, defined once in `relate_comms/tools.py` and reached from the UI, the chat, and
-MCP. Each carries an access level, and the surface enforces it.
+MCP. Each carries an access level, and the surface enforces it. MCP exposes 16 of them under the
+read key (the registry's read tools plus three surface-only helpers) and 23 under the write key.
 
 | access | tools |
 |---|---|

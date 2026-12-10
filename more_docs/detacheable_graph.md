@@ -1,6 +1,6 @@
 # The graph payload as a detachable module
 
-**Status:** researched, not built. HANDOVER.md §1 points here for the detail.
+**Status:** researched, not built.
 **Question it answers:** how much work is it to make `/api/graph` a renderer-neutral
 payload, so Cytoscape/fcose could be swapped for `2d-force-graph`, `3d-force-graph`
 or React Flow without touching ingest, the store, or the tool layer?

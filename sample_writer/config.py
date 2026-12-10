@@ -194,21 +194,21 @@ PLACEHOLDER_THREADS = {"messenger": 3, "linkedin": 1}
 
 # Correspondents: sender display names.
 CORR_FUZZY = 0.07               # share spelled one alternate way
-CORR_MULTI_PLATFORM = 0.05      # .04 default, share appearing on 2+ platforms
+CORR_MULTI_PLATFORM = 0.10      # .04 default, share appearing on 2+ platforms
 
 # Bodies: how often each kind is chosen for a body line. A share, not a count — the draw
 # is weighted by share x pool size, so a bigger list is not penalised. 0 stops that kind
 # being named at all; the pool stays in the world.
-BODY_ENTITY_SHARE = {"org": 1.0, "place": 0.7, "product": 1.6}
+BODY_ENTITY_SHARE = {"org": 1.2, "place": 0.7, "product": 1.8}
 
 BODY_FUZZY = 0.15               # share of items spelled an alternate way
 BODY_MULTI_MENTION = 0.13      # .13 default, share named 2+ times on ONE platform
-BODY_MULTI_PLATFORM = 0.06    # .04 default, share named on 2+ platforms
+BODY_MULTI_PLATFORM = 0.10    # .04 default, share named on 2+ platforms
 MENTIONS_MULTI = (2, 5)         # (min, max) mentions for a multi-mention item
 
 # Entity lines forced into the opening of every thread. This, not the pool size, sets how
 # often a name reaches the corpus: total slots are AVG_THREADS_PER_PLATFORM x this.
-BODY_ENTITY_LINES = 4
+BODY_ENTITY_LINES = 6
 
 # One sender, two spellings inside ONE export. A shape of its own, not implied above.
 FUZZ_SENDERS_INTRA = 4
